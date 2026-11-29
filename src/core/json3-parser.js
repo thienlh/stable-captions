@@ -226,7 +226,8 @@
         let endMs = block.endMs;
         const cutoff = nextNewWordMs.get(windowId);
         if (!hasOffsets && cutoff > startMs && cutoff < endMs) endMs = cutoff;
-        const eventWords = this._eventWords(event, startMs, endMs, lastLineMs).slice(block.drop);
+        // Grouped only now: window overlap and manual-line detection count real words.
+        const eventWords = this._groupSoundTags(this._eventWords(event, startMs, endMs, lastLineMs).slice(block.drop));
         if (block.carriedSpeaker && eventWords.length) eventWords[0] = { ...eventWords[0], speakerStart: true };
         block.words = eventWords;
         if (!eventWords.length) continue;
@@ -257,10 +258,11 @@
         // Manual word intervals span the authored cue continuously. Capping
         // those would invent silence inside a slow cue when it is chunked.
         if (!word.estimated) {
-          word.endMs = Math.min(word.endMs, word.startMs + (word.timed ? 1200 : 2000));
+          word.endMs = Math.min(word.endMs, (word.lastStartMs ?? word.startMs) + (word.timed ? 1200 : 2000));
         }
         if (word.endMs <= word.startMs) word.endMs = word.startMs + 300;
         delete word.timed;
+        delete word.lastStartMs;
         // The newline in a formatted cue is how YouTube fits the window, not a
         // second line we should show. Short chunks replace it.
         if (formatted) delete word.lineBreak;
@@ -381,6 +383,17 @@
       // Punctuation can arrive as its own seg (", " or " !"). Fold it across the whole
       // event, so a repeated window tokenizes the same however its segs are cut.
       return this._attachPunctuation(out);
+    }
+
+    /**
+     * A sound tag is one sound, so one word. Spread over a long last seg, the words
+     * of "[ca hát]" would otherwise straddle the next event's speech once sorted.
+     * The tag lasts as long as its last word would have (`lastStartMs`).
+     */
+    _groupSoundTags(words) {
+      return this.text.groupSoundTags(words, (first, last, text) => ({
+        ...first, text, endMs: last.endMs, timed: last.timed, lastStartMs: last.startMs,
+      }));
     }
 
     /**
