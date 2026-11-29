@@ -393,3 +393,45 @@ test('a separately carried marker starts a new turn even when its text extends t
   ] }, { asr: true });
   assert.equal(globalThis.YTSC.TextUtils.captionText(words), '>> Was >> Was bedeutet');
 });
+
+test('a timed multi-word sound tag stays one token and does not straddle the next event', () => {
+  // Real ASR (vi): the tag is the event's last seg, so it spans the whole 4.8 s
+  // display time, while the next event's speech starts 0.8 s later.
+  const words = new Json3Parser().parseWords({
+    events: [
+      { tStartMs: 20700, dDurationMs: 4845, wWinId: 1, segs: [{ utf8: '>> Đừng' }, { utf8: ' [ca hát]', tOffsetMs: 260 }] },
+      { tStartMs: 21500, dDurationMs: 6300, wWinId: 1, segs: [{ utf8: 'khóc,' }, { utf8: ' đừng', tOffsetMs: 1400 }, { utf8: ' buồn', tOffsetMs: 1700 }] },
+      { tStartMs: 30800, dDurationMs: 5100, wWinId: 1, segs: [{ utf8: 'Tan' }, { utf8: ' [âm nhạc][ca hát]', tOffsetMs: 640 }, { utf8: ' nay', tOffsetMs: 900 }] },
+    ],
+  }, { asr: true });
+  assert.deepEqual(words.map((w) => w.text), ['Đừng', '[ca hát]', 'khóc,', 'đừng', 'buồn', 'Tan', '[âm nhạc]', '[ca hát]', 'nay']);
+});
+
+test('sound tag grouping leaves speaker changes, rolling windows and manual lines alone', () => {
+  const text = (words) => words.map((w) => `${w.speakerStart ? '>> ' : ''}${w.text}`).join(' ');
+  const parser = new Json3Parser();
+  // A speaker change inside brackets is not one tag: the turn must survive.
+  assert.equal(text(parser.parseWords({ events: [
+    { tStartMs: 0, dDurationMs: 2000, segs: [{ utf8: '[crowd ' }, { utf8: 'cheering] Hello', isSpeakerChange: true }] },
+  ] })), '[crowd >> cheering] Hello');
+  // A window that grows through a tag still overlaps word by word.
+  assert.equal(text(parser.parseWords({ events: [
+    { tStartMs: 0, dDurationMs: 1000, wWinId: 1, segs: [{ utf8: 'Listen [crowd' }] },
+    { tStartMs: 1000, dDurationMs: 1500, wWinId: 1, segs: [{ utf8: 'Listen [crowd cheering] now' }] },
+  ] }, { asr: true })), 'Listen [crowd cheering] now');
+  // "[soft music]" is a two-word line, so this is a manual track and "Ah" is sung.
+  const manual = parser.parseWords({ events: [
+    { tStartMs: 0, dDurationMs: 2000, segs: [{ utf8: '[soft music]' }] },
+    { tStartMs: 2000, dDurationMs: 2000, segs: [{ utf8: 'Ah' }] },
+    { tStartMs: 4000, dDurationMs: 2000, segs: [{ utf8: 'Stay' }] },
+  ] });
+  assert.ok(manual.every((w) => w.estimated));
+});
+
+test('a sound tag timed across segs lasts until its last word ends', () => {
+  const words = new Json3Parser().parseWords({ events: [
+    { tStartMs: 0, dDurationMs: 3000, segs: [{ utf8: '[âm' }, { utf8: ' nhạc]', tOffsetMs: 1500 }, { utf8: ' Next', tOffsetMs: 2500 }] },
+  ] }, { asr: true });
+  assert.deepEqual(words.map((w) => [w.text, w.startMs, w.endMs]), [['[âm nhạc]', 0, 2500], ['Next', 2500, 3000]]);
+  assert.ok(words.every((w) => !('lastStartMs' in w) && !('timed' in w)));
+});

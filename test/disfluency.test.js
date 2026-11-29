@@ -151,6 +151,17 @@ test('strict cleaning drops every sound tag, [Music] included', () => {
   assert.equal(strictText('[indistinct chatter in the background] hi'), 'hi', 'long tag');
 });
 
+test('strict cleaning drops one-token and glued Vietnamese sound tags', () => {
+  const words = [
+    { text: 'Tan', startMs: 0, endMs: 400 },
+    { text: '[âm nhạc]', startMs: 400, endMs: 640 },
+    { text: '[ca hát]', startMs: 640, endMs: 900 },
+    { text: 'nay', startMs: 900, endMs: 1200 },
+  ];
+  assert.deepEqual(new Disfluency().clean(words, { strict: true }).map((w) => w.text), ['Tan', 'nay']);
+  assert.deepEqual(new Disfluency().clean(words).map((w) => w.text), ['Tan', '♪', '[ca hát]', 'nay']);
+});
+
 test('strict cleaning keeps a tag’s stop, and bleeped words', () => {
   assert.equal(strictText('and that was it [Laughter]. So'), 'and that was it. So');
   assert.equal(strictText('It ended. [Applause]. Next'), 'It ended. Next');

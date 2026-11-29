@@ -30,7 +30,9 @@
     }
 
     static splitWords(text) {
-      const n = TextUtils.normalize(text);
+      // ASR glues back-to-back sound tags ("[âm nhạc][ca hát]"): two tags, not one
+      // word. Only tags that open a word; "matrix[row][column]" stays as written.
+      const n = TextUtils.normalize(text).replace(/(?<=(?:^|\s)(?:\[[^[\]]*\])+)(?=\[)/g, ' ');
       return n ? TextUtils.attachPunctuation(n.split(/\s+/)) : [];
     }
 
@@ -69,13 +71,16 @@
       return -1;
     }
 
-    /** Keep a sound description intact when applying caption size limits. */
-    static groupSoundTags(words) {
+    /**
+     * Keep a sound description intact when applying caption size limits.
+     * `merge(first, last, text)` builds the grouped word.
+     */
+    static groupSoundTags(words, merge = (first, last, text) => ({ ...first, text, endMs: last.endMs })) {
       const out = [];
       for (let i = 0; i < words.length; i++) {
         const end = TextUtils.soundTagEnd(words, i);
         if (end > i) {
-          out.push({ ...words[i], text: words.slice(i, end + 1).map(w => w.text).join(' '), endMs: words[end].endMs });
+          out.push(merge(words[i], words[end], words.slice(i, end + 1).map(w => w.text).join(' ')));
           i = end;
         } else out.push(words[i]);
       }

@@ -60,3 +60,12 @@ test('pauseAfter knows Latin, full-width and Arabic sentence and clause marks', 
 test('splitWords folds a spaced Arabic comma or question mark into the word before it', () => {
   assert.deepEqual(TextUtils.splitWords('مرحبا ، كيف حالك ؟'), ['مرحبا،', 'كيف', 'حالك؟']);
 });
+
+test('splitWords separates sound tags ASR glued together', () => {
+  assert.deepEqual(TextUtils.splitWords('Tan đêm [âm nhạc][ca hát] nay'), ['Tan', 'đêm', '[âm', 'nhạc]', '[ca', 'hát]', 'nay']);
+});
+
+test('splitWords keeps brackets inside an ordinary word', () => {
+  assert.deepEqual(TextUtils.splitWords('Read matrix[row][column] now'), ['Read', 'matrix[row][column]', 'now']);
+  assert.deepEqual(TextUtils.splitWords('[a][b][c]'), ['[a]', '[b]', '[c]']);
+});
