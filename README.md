@@ -62,6 +62,9 @@ cd yt-stable-captions
 npm test
 ```
 
+The controller's async races (navigation, player downloads, our fetch, Shift+L,
+the on/off switch) are also model-checked in TLA+: see [docs/tla](docs/tla/README.md).
+
 ## Memory benchmarks
 
 See [the memory optimization project](docs/memory-optimization.md) for the measured

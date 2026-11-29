@@ -700,3 +700,177 @@ test('a fully cleaned live chunk clears the previous caption immediately', () =>
     else dataset.ytscClean = oldClean;
   }
 });
+
+// ---- Races found by the TLA+ model (docs/tla), one test per counterexample ----
+
+/** Live mode with a do-nothing source, and a player whose setOption only records. */
+function withLiveAndPlayer(controller, run) {
+  const { LiveDomSource, LiveChunker } = globalThis.YTSC;
+  globalThis.YTSC.LiveDomSource = class { start() {} stop() {} observe() {} };
+  globalThis.YTSC.LiveChunker = class { setStyle() {} };
+  controller.provider.getPlayer = () => ({ setOption() {} });
+  return Promise.resolve(run()).finally(() => {
+    controller.settlePending(false); // clears the switch's timers
+    controller.stop();
+    globalThis.YTSC.LiveDomSource = LiveDomSource;
+    globalThis.YTSC.LiveChunker = LiveChunker;
+  });
+}
+
+/** What Shift+L asks the player for. */
+const selection = (lang) => ({
+  track: { languageCode: lang, baseUrl: `https://yt/api/timedtext?v=A&lang=${lang}&signed=1` },
+  translationLanguage: null,
+});
+
+test('our fetch finishing during a Shift+L switch does not replace its live captions', async () => {
+  const { controller, fetches } = makeController();
+  await withLiveAndPlayer(controller, async () => {
+    controller.reload();
+    await settle(); // our fetch is in flight
+    await controller.onTap(tap('en'));
+    controller.switchPlayerCaptions(selection('de'));
+    assert.equal(controller.mode, 'live');
+
+    fetches[0].resolve(payload('best-track-en'));
+    await settle();
+    assert.equal(controller.mode, 'live', 'German is on its way: English must not show meanwhile');
+    assert.equal(shown(controller), '');
+  });
+});
+
+test('a reload still polling for tracks leaves a Shift+L switch alone', async () => {
+  const { controller, fetches } = makeController({ tracksAfter: 2 });
+  await withLiveAndPlayer(controller, async () => {
+    const booting = controller.reload();
+    globalThis.__ytscTimedtext = tap('en');
+    await controller.onTap(tap('en')); // arrives before the player lists its tracks
+    controller.switchPlayerCaptions(selection('de'));
+    await booting;
+    assert.equal(controller.mode, 'live', 'the download of the language left is not reloaded');
+    assert.equal(shown(controller), '');
+    assert.equal(fetches.length, 0);
+    assert.ok(controller.pendingSelection, 'the switch is still waiting for German');
+  });
+});
+
+test('a same-video reload does not drop the language the viewer just picked', async () => {
+  const { controller, fetches, refetches } = makeController();
+  controller.reload();
+  await settle();
+  fetches[0].resolve(payload('best-track-en'));
+  await settle();
+
+  const tapping = controller.onTap(xmlTap('de')); // picked in YouTube's menu, refetched as json3
+  await controller.reload(); // yt-navigate-finish again for this video
+  await settle();
+  refetches[0].resolve(payload('tapped-de'));
+  await tapping;
+  assert.equal(shown(controller), 'tapped-de');
+});
+
+test('switching off and on while a new language downloads shows the new language', async () => {
+  const { controller, refetches } = makeController();
+  try {
+    await controller.onTap(tap('en'));
+    const tapping = controller.onTap(xmlTap('de')); // picked in YouTube's menu, refetched as json3
+
+    document.documentElement.dataset.ytscEnabled = 'false';
+    await controller.reload();
+    refetches[0].resolve(payload('tapped-de'));
+    await tapping;
+    assert.equal(controller.mode, 'off');
+
+    document.documentElement.dataset.ytscEnabled = 'true';
+    const resuming = controller.reload();
+    await settle();
+    assert.equal(refetches.length, 2, 'back on with the German download, not the English one');
+    refetches[1].resolve(payload('tapped-de'));
+    await resuming;
+    assert.equal(shown(controller), 'tapped-de');
+  } finally {
+    document.documentElement.dataset.ytscEnabled = 'true';
+  }
+});
+
+// `order` numbers the player's requests as timedtext-tap.js does, when they start.
+const ordered = (entry, order) => ({ ...entry, order });
+
+test('going back to the language showing cancels the download of the one left', async () => {
+  const { controller, refetches } = makeController();
+  await controller.onTap(ordered(tap('en'), 1));
+  const tapping = controller.onTap(ordered(xmlTap('de'), 2)); // German picked, refetched as json3
+  await controller.onTap(ordered(tap('en'), 3)); // English picked again: the same download as showing
+  refetches[0].resolve(payload('tapped-de'));
+  await tapping;
+  assert.equal(shown(controller), 'tapped-en');
+});
+
+test('a slow response to an older request does not undo the language picked since', async () => {
+  const { controller, refetches } = makeController();
+  await controller.onTap(ordered(tap('en'), 1));
+  // English is requested again (CC toggled), then German is picked. German arrives first.
+  const tapping = controller.onTap(ordered(xmlTap('de'), 3));
+  await controller.onTap(ordered(tap('en'), 2)); // the older English request finishes late
+  refetches[0].resolve(payload('tapped-de'));
+  await tapping;
+  assert.equal(shown(controller), 'tapped-de');
+
+  // Switching off and on also shows German, not the late English response.
+  try {
+    document.documentElement.dataset.ytscEnabled = 'false';
+    await controller.reload();
+    document.documentElement.dataset.ytscEnabled = 'true';
+    const resuming = controller.reload();
+    await settle();
+    refetches.at(-1).resolve(payload('tapped-de'));
+    await resuming;
+    assert.equal(shown(controller), 'tapped-de');
+  } finally {
+    document.documentElement.dataset.ytscEnabled = 'true';
+  }
+});
+
+test('a download from an earlier visit to a video does not land on a later visit', async () => {
+  const { controller, fetches, refetches } = makeController();
+  controller.reload();
+  await settle();
+  const tapping = controller.onTap(xmlTap('de')); // refetched as json3, still in flight
+  watch('B');
+  controller.reload();
+  await settle();
+  fetches[1].resolve(payload('captions-B'));
+  await settle();
+  watch('A');
+  controller.reload();
+  await settle();
+  fetches[2].resolve(payload('captions-A-again'));
+  await settle();
+
+  refetches[0].resolve(payload('tapped-de'));
+  await tapping;
+  assert.equal(shown(controller), 'captions-A-again');
+});
+
+test('a Shift+L the player rejects does not change what switching back on shows', async () => {
+  const { controller } = makeController();
+  try {
+    await controller.onTap(ordered(tap('de'), 1));
+    await controller.onTap(ordered(tap('en'), 2));
+    // Shift+L back to German, answered from the player's cache.
+    await controller.loadFromTap(controller.taps.find((t) => t.lang === 'de'));
+    assert.equal(shown(controller), 'tapped-de');
+
+    controller.provider.getPlayer = () => ({ setOption() { throw new Error('player busy'); } });
+    assert.equal(controller.switchPlayerCaptions(selection('en')), null);
+    assert.equal(shown(controller), 'tapped-de');
+
+    document.documentElement.dataset.ytscEnabled = 'false';
+    await controller.reload();
+    document.documentElement.dataset.ytscEnabled = 'true';
+    await controller.reload();
+    assert.equal(shown(controller), 'tapped-de', 'what was showing, as before the failed switch');
+  } finally {
+    document.documentElement.dataset.ytscEnabled = 'true';
+  }
+});

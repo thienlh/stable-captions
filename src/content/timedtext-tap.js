@@ -16,7 +16,11 @@
 
   const isTimedtext = (url) => /\/api\/timedtext/.test(String(url || ''));
 
-  const publish = (url, body) => {
+  // Responses can finish out of order. Numbering requests when they start lets
+  // the controller tell an older, slow response from the viewer's latest choice.
+  let requests = 0;
+
+  const publish = (url, body, order) => {
     if (typeof body !== 'string' || !body.trim()) return;
     let videoId = null;
     let lang = null;
@@ -25,8 +29,9 @@
       videoId = u.searchParams.get('v');
       lang = u.searchParams.get('tlang') || u.searchParams.get('lang');
     } catch { /* keep nulls */ }
-    const entry = { url: String(url), body, videoId, lang, at: Date.now() };
-    window.__ytscTimedtext = entry;
+    const entry = { url: String(url), body, videoId, lang, order, at: Date.now() };
+    // The global is what a later load() picks up: never an older request's response.
+    if (!(window.__ytscTimedtext?.order > order)) window.__ytscTimedtext = entry;
     window.dispatchEvent(new CustomEvent('ytsc:timedtext', { detail: entry }));
   };
 
@@ -35,9 +40,10 @@
     const promise = origFetch.apply(this, arguments);
     const url = input instanceof Request ? input.url : String(input);
     if (isTimedtext(url) && !init?.ytscOwn) {
+      const order = ++requests;
       promise
         .then((res) => res.clone().text())
-        .then((body) => publish(url, body))
+        .then((body) => publish(url, body, order))
         .catch(() => {});
     }
     return promise;
@@ -52,6 +58,7 @@
   const origSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function () {
     if (isTimedtext(this.__ytscUrl)) {
+      const order = ++requests;
       this.addEventListener('load', () => {
         try {
           const t = this.responseType;
@@ -61,7 +68,7 @@
               : t === 'json' && this.response
                 ? JSON.stringify(this.response)
                 : null;
-          publish(this.responseURL || this.__ytscUrl, body);
+          publish(this.responseURL || this.__ytscUrl, body, order);
         } catch { /* ignore */ }
       });
     }
