@@ -13,9 +13,11 @@
    *   none      nothing to show for this video (native captions untouched)
    *   off       switched off in the popup (native captions untouched)
    * Async steps can finish out of order, so each checks it is still wanted:
-   *  - `gen` counts navigations; anything started for an earlier page is dropped.
-   *  - The player's own download (a tap) outranks our fetch: our fetch never
-   *    replaces a tapped timeline, and among taps only the newest one installs.
+   *  - `gen` counts reloads; a reload or load started before the latest is dropped.
+   *  - The player's own download (a tap) outranks our fetch: our fetch only fills
+   *    the loading state, and among taps only the newest one installs (`tapSeq`).
+   *  - Taps are ordered by when the player requested them, not when they arrived.
+   * docs/tla model-checks these races.
    */
   class StableCaptionsController {
     constructor({
@@ -56,6 +58,9 @@
       this.selectionTimeoutMs = 10000;
       this.cacheMissRefetchMs = 250; // let a normal player download win before refetching
       this.resumeUrl = null; // the download to show again when switched back on
+      this.loadedSeq = 0; // tapSeq of the tap load that installed what is showing
+      this.tapLoadSeq = 0; // tapSeq of the latest tap load started
+      this.newestTapOrder = 0; // request order of the newest tap accepted
       this.taps = []; // this video's tapped downloads, reused when the player answers from its cache
       this.tapCacheLimit = 4;
       this.tapCacheCharLimit = 1000000; // total UTF-16 code units, not eight unbounded bodies
@@ -175,13 +180,21 @@
         return;
       }
       this.rememberTap(entry);
-      // Switched off (or not known yet): keep the download, the newest is what
-      // YouTube shows, so switching back on shows it too.
-      if (!this.switchedOn()) {
-        this.resumeUrl = entry.url;
+      // A response to an older request than one already seen (e.g. a slow
+      // download of the language the viewer just left) is not what YouTube shows.
+      // It stays cached for Shift+L.
+      if (entry.order < this.newestTapOrder) return;
+      if (entry.order) this.newestTapOrder = entry.order;
+      // The newest download is what YouTube shows, so switching back on shows it
+      // too. Switched off (or not known yet), that is all there is to do.
+      this.resumeUrl = entry.url;
+      if (!this.switchedOn()) return;
+      // Already showing. A load of another download still in flight is older than
+      // this one (the viewer went back to this language), so it must not land.
+      if (entry.url === this.loadedUrl) {
+        this.tapSeq++;
         return;
       }
-      if (entry.url === this.loadedUrl) return;
       const pending = this.pendingSelection;
       if (!pending) {
         const previousLanguage = this.activeCaptionLanguage;
@@ -282,14 +295,23 @@
       pending.resolve?.(result);
     }
 
+    /**
+     * After a download: still on this video, still switched on, and no newer tap
+     * load or language switch started. Not `gen`: a reload that keeps this video's
+     * timeline must not drop the viewer's newer language still downloading.
+     */
+    tapStillWanted(entry, seq) {
+      return seq === this.tapSeq && entry.videoId === this.currentVideoId() && this.switchedOn();
+    }
+
     async loadFromTap(entry, payloadPromise = null) {
-      const gen = this.gen;
       const seq = ++this.tapSeq;
+      this.tapLoadSeq = seq;
       let payload = null;
       try {
         if (payloadPromise) {
           payload = await payloadPromise;
-          if (gen !== this.gen || seq !== this.tapSeq) return false;
+          if (!this.tapStillWanted(entry, seq)) return false;
         } else {
           payload = JSON.parse(entry.body);
         }
@@ -305,17 +327,21 @@
           this.log(`[ytsc] tap refetch failed: ${err?.message || err}`);
           return false;
         }
-        // Navigated, or a newer tap or language switch started while this downloaded.
-        if (gen !== this.gen || seq !== this.tapSeq) return false;
+        // Navigated, switched off, or a newer tap or language switch started while this downloaded.
+        if (!this.tapStillWanted(entry, seq)) return false;
       }
       if (!this.useTimeline(payload, entry.url, `tap lang=${entry.lang}`, 'tap')) return false;
       this.videoId = entry.videoId;
+      this.loadedSeq = seq;
       return true;
     }
 
-    /** Our own fetch is no longer wanted: the page changed, or the player's download is showing. */
+    /**
+     * Our own fetch is no longer wanted: the page changed, or something else is
+     * showing (the player's download, or live captions bridging a Shift+L switch).
+     */
     superseded(gen) {
-      return gen !== this.gen || this.source === 'tap';
+      return gen !== this.gen || this.source === 'tap' || this.mode !== 'loading';
     }
 
     useTimeline(payload, url, label, source) {
@@ -835,7 +861,9 @@
         if (gen !== this.gen) return; // navigated again
       }
       if (gen !== this.gen || this.currentVideoId() !== id) return;
-      if (id === this.videoId && this.mode === 'timeline') {
+      // Already showing this video, or a Shift+L switch for it brings its own
+      // captions (live until they load): a load now would show the language left.
+      if (id === this.videoId && (this.mode === 'timeline' || this.pendingSelection?.videoId === id)) {
         this.attachVideo();
         return;
       }
@@ -853,6 +881,7 @@
         this.captionChoiceAt = 0;
         this.settlePending(false);
         this.pruneTapCache(videoId);
+        this.tapSeq++; // a tap load from an earlier visit must not land on this one
       }
       this.videoId = videoId;
       try {
@@ -1003,8 +1032,10 @@
      */
     switchOff(videoId) {
       // Shift+L can show a cached download that is not the player's latest:
-      // remember which one was showing.
-      if (this.mode === 'timeline' && this.source === 'tap') this.resumeUrl = this.loadedUrl;
+      // remember which one was showing, unless a newer download started loading.
+      if (this.mode === 'timeline' && this.source === 'tap' && this.loadedSeq === this.tapLoadSeq) {
+        this.resumeUrl = this.loadedUrl;
+      }
       this.settlePending('cancelled'); // a Shift+L switch in flight: no toast, YouTube's captions show
       this.stop();
       this.mode = 'off';
