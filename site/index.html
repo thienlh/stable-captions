@@ -129,7 +129,8 @@
   .install {
     display: inline-flex;
     align-items: center;
-    padding: 9px 12px 9px 16px;
+    height: 36px;
+    padding: 0 12px 0 16px;
     border-radius: 999px 0 0 999px;
     background: var(--paper);
     color: var(--ink);
@@ -152,6 +153,7 @@
   .browser-picker summary {
     display: flex;
     align-items: center;
+    height: 36px;
     padding: 0 14px 0 11px;
     border-left: 1px solid rgba(28, 28, 32, 0.14);
     border-radius: 0 999px 999px 0;
@@ -196,40 +198,26 @@
   }
   .browser-options a:hover { background: rgba(251, 250, 248, 0.1); }
   .browser-options small { color: var(--blue-soft); font-size: 12px; }
+  /* BuckMe, the Vice City payment app: flat violet, white speed-line b, lowercase wordmark. */
   .tip-btn {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    width: calc(8ch + 34px); /* "um, tip?" in Paper Mono, so the pill keeps its size as "um," folds */
-    padding: 9px 16px;
+    gap: 7px;
+    height: 36px;
+    padding: 0 14px 0 10px;
+    border: 0;
     border-radius: 999px;
-    border: 1px solid rgba(251, 250, 248, 0.55);
-    color: var(--paper);
+    background: #7d2bce;
+    color: #fff;
     text-decoration: none;
-    font-weight: 500;
+    font-family: ui-rounded, "SF Pro Rounded", Inter, system-ui, sans-serif;
+    font-weight: 700;
     font-size: 14px;
+    letter-spacing: -0.03em;
     line-height: 18px;
   }
-  .tip-btn:hover { border-color: #fff; color: #fff; }
-  /* Clean verbatim on the tip button: "um," is struck out, then folds away like the demo's fillers. */
-  .um {
-    display: inline-block;
-    max-width: 3ch;
-    margin-right: 1ch;
-    overflow: hidden;
-    white-space: nowrap;
-    background: linear-gradient(currentColor, currentColor) no-repeat 0 55% / 0 1.5px;
-    transition: max-width 480ms var(--fold), margin-right 480ms var(--fold), opacity 320ms ease, background-size 160ms ease 480ms;
-  }
-  .tip-btn:hover .um,
-  .tip-btn:focus-visible .um,
-  .tip-btn.cleaned .um {
-    max-width: 0;
-    margin-right: 0;
-    opacity: 0;
-    background-size: 100% 1.5px;
-    transition: background-size 180ms ease, max-width 480ms var(--fold) 220ms, margin-right 480ms var(--fold) 220ms, opacity 320ms ease 300ms;
-  }
+  .tip-btn:hover { background: #8d3bde; }
+  .tip-btn .buck { width: 20px; height: 21px; display: block; flex: none; }
 
   /* The popup's "picked!" sticker, slapped on the install links. */
   .sticker {
@@ -581,7 +569,6 @@
     #ytsc-toast,
     kbd,
     .key,
-    .um,
     .sticker,
     .install-split { transition: none !important; }
     .sticker,
@@ -604,7 +591,8 @@
     .ytsc-toast-hint { display: none; }
     .lockup { gap: 8px; font-size: 22px; white-space: nowrap; }
     .lockup img { width: 30px; height: 30px; }
-    .install { padding: 8px 10px 8px 14px; font-size: 13px; }
+    .install { height: 34px; padding: 0 10px 0 14px; font-size: 13px; }
+    .browser-picker summary, .tip-btn { height: 34px; }
     .browser-picker summary { padding: 0 12px 0 9px; }
     .install .sticker { right: -10px; }
   }
@@ -622,7 +610,7 @@
         <span class="for">for YouTube</span>
       </div>
       <div class="nav-end">
-        <a class="tip-btn" href="https://ko-fi.com/stablecaptions"><span class="um" aria-hidden="true">um,</span>tip?</a>
+        <a class="tip-btn" href="https://ko-fi.com/stablecaptions"><svg class="buck" viewBox="0 0 80 84" aria-hidden="true"><g fill="currentColor"><rect x="14" y="10" width="24" height="6.8" rx="3.4"/><rect x="23" y="19" width="15" height="6.5" rx="3.25"/><rect x="27" y="10" width="10.6" height="28" rx="1.5"/><rect x="9.5" y="50" width="25" height="7" rx="3.5"/><path d="M63.49 59.37A18.6 18.6 0 1 1 63.49 44.23" fill="none" stroke="currentColor" stroke-width="13" stroke-linecap="round"/></g></svg>buckme</a>
         <div class="install-split">
           <a class="install" href="https://chromewebstore.google.com/detail/stable-captions/pnbjnjdceehalphkhaibplklhjoboodd"><span class="label">Add to Chrome</span><span class="sticker">free!</span></a>
           <details class="browser-picker">
@@ -730,15 +718,6 @@
     browserPicker.querySelectorAll('a').forEach((link) => {
       link.addEventListener('click', () => { browserPicker.open = false; });
     });
-    // Without hover, fold the tip's "um," once it's in view.
-    if (matchMedia('(hover: none)').matches && 'IntersectionObserver' in window) {
-      const tip = document.querySelector('header .tip-btn');
-      new IntersectionObserver((entries, observer) => {
-        if (!entries[0].isIntersecting) return;
-        observer.disconnect();
-        setTimeout(() => tip.classList.add('cleaned'), 700);
-      }, { threshold: 1 }).observe(tip);
-    }
   </script>
   <script src="paper-shaders.js"></script>
   <script src="backdrop.js"></script>
