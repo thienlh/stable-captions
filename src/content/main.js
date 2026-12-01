@@ -420,7 +420,7 @@
       const current = Math.min(max, Math.max(min, this.liftSteps));
       const steps = Math.min(max, Math.max(min, current + delta));
       this.liftSteps = steps;
-      this.overlay.setLift?.(steps);
+      this.overlay.setLift?.(steps, { delta, clamped: steps === current });
       const where = steps === 0 ? 'default'
         : steps === max ? 'highest'
           : steps === min ? 'lowest'

@@ -67,7 +67,7 @@ function makeController({ tracksAfter = 0 } = {}) {
     render(chunk) { this.calls.push(chunk ? `render:${chunk.text}` : 'render:null'); },
     clear() { this.calls.push('clear'); },
     destroy() { this.calls.push('destroy'); },
-    setLift(steps) { this.lift = steps; },
+    setLift(steps, nudge) { this.lift = steps; this.lastNudge = nudge; },
     minLift: -2,
     getMinLift() { return this.minLift; },
   };
@@ -570,12 +570,15 @@ test('downward movement reaches the overlay boundary and reverses without extra 
   assert.equal(toasts.at(-1), 'Caption position: down 2');
   controller.moveCaptions(-1);
   assert.equal(overlay.lift, -3);
+  assert.deepEqual(overlay.lastNudge, { delta: -1, clamped: false });
   assert.equal(toasts.at(-1), 'Caption position: lowest');
 
   for (let i = 0; i < 5; i++) controller.moveCaptions(-1);
   assert.equal(overlay.lift, -3, 'extra presses at the edge do not accumulate');
+  assert.deepEqual(overlay.lastNudge, { delta: -1, clamped: true });
   controller.moveCaptions(1);
   assert.equal(overlay.lift, -2);
+  assert.deepEqual(overlay.lastNudge, { delta: 1, clamped: false });
 });
 
 test('the downward range follows layout changes without leaving invisible steps below the edge', () => {

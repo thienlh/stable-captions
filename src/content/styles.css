@@ -112,6 +112,99 @@ html[data-ytsc-boring-window="100"] { --ytsc-boring-alpha: 1; }
   display: block;
 }
 
+/* Dotted resting-position guide: shown while YouTube's controls push the caption
+   up, so the viewer sees where the caption will land once the controls hide again. */
+#ytsc-guide {
+  position: absolute;
+  left: 50%;
+  --ytsc-bottom-ratio: 0.08;
+  --ytsc-guide-duration: 180ms;
+  --ytsc-guide-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ytsc-guide-color: rgba(255, 255, 255, 0.85);
+  --ytsc-guide-accent: #7e9cd8; /* Kanagawa blue, matching the popup */
+  --ytsc-guide-yellow: #ffe135;
+  bottom: 0;
+  transform: translateX(-50%);
+  border-radius: 8px;
+  display: none;
+  opacity: 0;
+  visibility: hidden;
+  z-index: 29;
+  pointer-events: none;
+  translate: 0 clamp(
+    calc(100% - var(--ytsc-player-h, 500px) + 8px),
+    calc((var(--ytsc-bottom-ratio) + var(--ytsc-lift, 0) * 0.05) * var(--ytsc-player-h, 500px) * -1),
+    -8px
+  );
+  /* Slightly elastic trailing follow behind the caption during Shift+K/J. */
+  transition:
+    --ytsc-lift 280ms var(--ytsc-guide-spring),
+    opacity var(--ytsc-guide-duration) ease-out,
+    visibility 0s linear var(--ytsc-guide-duration);
+}
+
+#ytsc-guide[data-ytsc-guide="pinned"],
+#ytsc-guide[data-ytsc-guide="ready"] {
+  display: block;
+}
+
+.html5-video-player:not(.ytp-autohide) #ytsc-guide[data-ytsc-guide="ready"] {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.ytsc-guide-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  transform: translateY(-6px) scale(0.92);
+  transition: transform 320ms var(--ytsc-guide-spring);
+}
+
+.html5-video-player:not(.ytp-autohide) #ytsc-guide[data-ytsc-guide="ready"] .ytsc-guide-inner {
+  transform: translateY(0) scale(1);
+}
+
+/* Faint drifting micro-dot grid: keeps burned-in subtitles readable underneath. */
+.ytsc-guide-inner::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: inherit;
+  background-color: rgba(28, 28, 32, 0.14);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.24) 1px, transparent 1px);
+  background-size: 9px 9px;
+}
+
+.html5-video-player.playing-mode:not(.ytp-autohide) #ytsc-guide[data-ytsc-guide="ready"] .ytsc-guide-inner::before {
+  animation: ytsc-guide-drift 3.2s linear infinite;
+}
+
+.ytsc-guide-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  display: block;
+  color: var(--ytsc-guide-color);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.72));
+}
+
+.ytsc-guide-border {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-dasharray: 0.5 7.5;
+}
+
+.html5-video-player.playing-mode:not(.ytp-autohide) #ytsc-guide[data-ytsc-guide="ready"] .ytsc-guide-border {
+  animation: ytsc-guide-march 1.1s linear infinite;
+}
+
 /* Some text fonts (notably SF Pro Text) include monochrome emoji glyphs.
    Prefer the OS's color emoji font only for emoji, in every caption style. */
 #ytsc-overlay .ytsc-emoji {
@@ -135,6 +228,9 @@ html[data-ytsc-boring-window="100"] { --ytsc-boring-alpha: 1; }
     #ytsc-overlay {
       --ytsc-highlight-color: color(display-p3 1 0.883 0.152);
       --ytsc-hdr-highlight-color: color(display-p3 1 0.932 0.449);
+    }
+    #ytsc-guide {
+      --ytsc-guide-yellow: color(display-p3 1 0.883 0.152);
     }
   }
 }
@@ -221,6 +317,16 @@ html[data-ytsc-style="tiktok"] #ytsc-overlay {
   text-shadow: none;
 }
 
+html[data-ytsc-style="tiktok"] #ytsc-guide {
+  --ytsc-bottom-ratio: 0.14;
+  --ytsc-guide-color: var(--ytsc-guide-yellow);
+  --ytsc-guide-accent: #fff;
+}
+
+html[data-ytsc-style="tiktok"][data-ytsc-tiktok-color="pink"] #ytsc-guide {
+  --ytsc-guide-color: #e283a5;
+}
+
 /* A variable, not a color rule: a more specific selector here would beat the
    highlight-off rule below. Only Safari's settings-bridge.js sets this attribute. */
 html[data-ytsc-tiktok-color="pink"] #ytsc-overlay {
@@ -262,6 +368,21 @@ html[data-ytsc-style="boring"] #ytsc-overlay {
   transition: none; /* jumps above the control bar instead of sliding */
 }
 
+html[data-ytsc-style="boring"] #ytsc-guide {
+  --ytsc-guide-duration: 0s;
+  transition: none;
+}
+
+html[data-ytsc-style="boring"] #ytsc-guide .ytsc-guide-inner {
+  transform: none;
+  transition: none;
+}
+
+html[data-ytsc-style="boring"] #ytsc-guide .ytsc-guide-inner::before,
+html[data-ytsc-style="boring"] #ytsc-guide .ytsc-guide-border {
+  animation: none !important;
+}
+
 /* Every word at full contrast; Frosted's dimming and glow don't apply. */
 html[data-ytsc-style="boring"] #ytsc-overlay .ytsc-word,
 html[data-ytsc-style="boring"] #ytsc-overlay .ytsc-word.ytsc-active {
@@ -294,5 +415,27 @@ html[data-ytsc-highlight="false"] #ytsc-overlay .ytsc-word.ytsc-active {
   to {
     opacity: 1;
     transform: translateX(-50%) scale(1);
+  }
+}
+
+@keyframes ytsc-guide-march {
+  to { stroke-dashoffset: -16; }
+}
+
+@keyframes ytsc-guide-drift {
+  to { background-position: 9px 9px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #ytsc-guide,
+  #ytsc-guide .ytsc-guide-inner {
+    transition: none;
+  }
+  #ytsc-guide .ytsc-guide-inner {
+    transform: none;
+  }
+  #ytsc-guide .ytsc-guide-inner::before,
+  #ytsc-guide .ytsc-guide-border {
+    animation: none !important;
   }
 }

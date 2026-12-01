@@ -2,7 +2,46 @@
   'use strict';
 
   const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u;
+  // Match styles.css: 8px player-edge inset, 5%-of-player-height lift steps, 44px control clearance.
+  const EDGE_INSET = 8;
+  const LIFT_STEP_RATIO = 0.05;
+  const CONTROLS_OFFSET = 44;
+  const GUIDE_FALLBACK_RADIUS = 8;
+  const GUIDE_DOT_PITCH = 8;
+  const GUIDE_STROKE_INSET = 1.5;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  // One-shot WAAPI keyframes for Shift+K/J feedback: no retained classes, timers, or animationend races.
+  const NUDGE_KEYFRAMES = {
+    'hop-up': [
+      { transform: 'scale(1)' },
+      { transform: 'scale(0.95, 1.09)', offset: 0.35 },
+      { transform: 'scale(1.03, 0.97)', offset: 0.7 },
+      { transform: 'scale(1)' },
+    ],
+    'hop-down': [
+      { transform: 'scale(1)' },
+      { transform: 'scale(1.06, 0.91)', offset: 0.35 },
+      { transform: 'scale(0.98, 1.03)', offset: 0.7 },
+      { transform: 'scale(1)' },
+    ],
+    'bonk-up': [
+      { transform: 'translateY(0) scale(1)' },
+      { transform: 'translateY(-4px) scale(1.06, 0.88)', offset: 0.35 },
+      { transform: 'translateY(1px) scale(0.98, 1.03)', offset: 0.7 },
+      { transform: 'translateY(0) scale(1)' },
+    ],
+    'bonk-down': [
+      { transform: 'translateY(0) scale(1)' },
+      { transform: 'translateY(4px) scale(1.06, 0.88)', offset: 0.35 },
+      { transform: 'translateY(-1px) scale(0.98, 1.03)', offset: 0.7 },
+      { transform: 'translateY(0) scale(1)' },
+    ],
+  };
   let graphemes;
+
+  const svgEl = (tag) => (document.createElementNS
+    ? document.createElementNS(SVG_NS, tag)
+    : document.createElement(tag));
 
   // Keep emoji sequences intact and give only those glyphs the system emoji font.
   // The outer word span still owns timing, highlighting, and line wrapping.
@@ -34,6 +73,12 @@
   class CaptionOverlay {
     constructor() {
       this.el = null;
+      this.guide = null;
+      this.guideInner = null;
+      this.guideSvg = null;
+      this.guideRect = null;
+      this.guideState = 'off'; // 'off' | 'pinned' | 'ready'
+      this.nudgeAnims = [];
       this.chunk = null;
       this.spans = [];
       this.activeIndex = -1;
@@ -52,19 +97,35 @@
         this.el = document.createElement('div');
         this.el.id = 'ytsc-overlay';
         this.el.setAttribute('aria-live', 'off');
+        this._createGuide();
         // Scale text with the player (theater, fullscreen, mini player); styles.css
         // turns this into a font size using the size setting.
-        this.resizeObserver = new ResizeObserver(([entry]) => {
-          this.el.style.setProperty('--ytsc-player-h', `${entry.target.clientHeight}px`);
+        this.resizeObserver = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            if (entry.target === this.el) continue;
+            const height = `${entry.target.clientHeight}px`;
+            this.el.style.setProperty('--ytsc-player-h', height);
+            this.guide?.style.setProperty('--ytsc-player-h', height);
+          }
+          this._syncGuide();
         });
         this.setLift(this.lift);
       }
       // First mount, or YouTube rebuilt the player (e.g. after a long sleep) and
       // left the overlay detached.
-      if (this.el.parentNode !== player) {
+      if (this.el.parentNode !== player || this.guide.parentNode !== player) {
+        player.appendChild(this.guide);
         player.appendChild(this.el);
+        if (player.clientHeight) {
+          const height = `${player.clientHeight}px`;
+          this.el.style.setProperty('--ytsc-player-h', height);
+          this.guide.style.setProperty('--ytsc-player-h', height);
+        }
         this.resizeObserver.disconnect();
         this.resizeObserver.observe(player);
+        // Observe the border box so padding changes (e.g. Short's background toggle) resize the guide.
+        this.resizeObserver.observe(this.el, { box: 'border-box' });
+        this._syncGuide();
       }
       return this.el;
     }
@@ -74,7 +135,7 @@
      * @param timeMs playback time, used to highlight the active word (optional)
      */
     render(chunk, timeMs = null) {
-      if (!this.el?.isConnected) this.mount();
+      if (!this.el?.isConnected || !this.guide?.isConnected) this.mount();
       if (!chunk) {
         if (this.chunk) this.clear();
         return;
@@ -88,11 +149,16 @@
      * Moves the captions up (positive) or down (negative) by whole steps, e.g. off
      * subtitles burned into the video. styles.css sizes a step from the player height.
      */
-    setLift(steps) {
+    setLift(steps, nudge = null) {
       this.lift = steps;
       if (!this.el) return;
-      if (steps) this.el.style.setProperty('--ytsc-lift', String(steps));
-      else this.el.style.removeProperty('--ytsc-lift');
+      for (const node of [this.el, this.guide]) {
+        if (!node) continue;
+        if (steps) node.style.setProperty('--ytsc-lift', String(steps));
+        else node.style.removeProperty('--ytsc-lift');
+      }
+      this._syncGuide();
+      if (nudge?.delta) this._nudgeGuide(nudge);
     }
 
     /** First downward step that reaches the shared bottom edge in styles.css. */
@@ -104,7 +170,7 @@
       // Match the CSS clamp's 8px inset and 5%-of-player-height steps. Round
       // down so the last step reaches the edge; CSS clamps any overshoot.
       // Controls lift the boundary separately, never expanding the manual range.
-      const steps = (8 - ratio * height) / (0.05 * height);
+      const steps = (EDGE_INSET - ratio * height) / (LIFT_STEP_RATIO * height);
       // Avoid an extra step when an exact boundary computes as -2.0000000000000004.
       return Math.min(0, Math.floor(steps + 1e-9));
     }
@@ -117,16 +183,80 @@
         this.el.textContent = '';
         this.el.classList.remove('ytsc-visible', 'ytsc-fresh');
       }
+      this._setGuideState('off');
     }
 
     destroy() {
       this.clear();
       this.resizeObserver?.disconnect();
       this.resizeObserver = null;
+      this.guide?.remove();
+      this.guide = null;
+      this.guideInner = null;
+      this.guideSvg = null;
+      this.guideRect = null;
       this.el?.remove();
       this.el = null;
       this.hideStyle?.remove();
       this.hideStyle = null;
+    }
+
+    _createGuide() {
+      this.guide = document.createElement('div');
+      this.guide.id = 'ytsc-guide';
+      this.guide.setAttribute('aria-hidden', 'true');
+      this.guide.setAttribute('data-ytsc-guide', 'off');
+      this.guideState = 'off';
+
+      const inner = document.createElement('div');
+      inner.className = 'ytsc-guide-inner';
+
+      const svg = svgEl('svg');
+      svg.setAttribute('class', 'ytsc-guide-svg');
+      const rect = svgEl('rect');
+      rect.setAttribute('class', 'ytsc-guide-border');
+      svg.appendChild(rect);
+
+      inner.appendChild(svg);
+      this.guide.appendChild(inner);
+      this.guideInner = inner;
+      this.guideSvg = svg;
+      this.guideRect = rect;
+    }
+
+    _setGuideState(state) {
+      this.guideState = state;
+      this.guide?.setAttribute('data-ytsc-guide', state);
+      if (state !== 'ready') this._cancelNudge();
+    }
+
+    _guideShowing() {
+      const player = this.el?.parentNode;
+      return Boolean(player && !player.classList?.contains('ytp-autohide') && this.guideState === 'ready');
+    }
+
+    _cancelNudge() {
+      for (const anim of this.nudgeAnims) anim.cancel?.();
+      this.nudgeAnims = [];
+    }
+
+    _nudgeGuide({ delta, clamped = false }) {
+      if (!this.guideInner?.animate || !this._guideShowing()) return;
+      if (document.documentElement?.dataset?.ytscStyle === 'boring') return;
+      if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
+      this._cancelNudge();
+      const kind = `${clamped ? 'bonk' : 'hop'}-${delta > 0 ? 'up' : 'down'}`;
+      const duration = clamped ? 260 : 300;
+      this.nudgeAnims.push(this.guideInner.animate(NUDGE_KEYFRAMES[kind], { duration, easing: 'ease-out' }));
+      if (this.guideSvg?.animate) {
+        const style = getComputedStyle(this.guide);
+        const accent = style.getPropertyValue('--ytsc-guide-accent').trim() || 'var(--ytsc-guide-accent)';
+        const color = style.getPropertyValue('--ytsc-guide-color').trim() || 'var(--ytsc-guide-color)';
+        this.nudgeAnims.push(this.guideSvg.animate([
+          { color: accent, filter: `drop-shadow(0 0 6px ${accent}) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.72))` },
+          { color, filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.72))' },
+        ], { duration: 260, easing: 'ease-out' }));
+      }
     }
 
     _paint(chunk) {
@@ -150,6 +280,66 @@
       this.el.classList.remove('ytsc-fresh');
       void this.el.offsetWidth;
       this.el.classList.add('ytsc-fresh');
+      this._syncGuide();
+    }
+
+    /**
+     * Sizes the resting-position guide to the current caption box and marks
+     * whether showing the controls actually moves the caption up from rest
+     * (it stays hidden if the caption is already pinned to the top edge).
+     */
+    _syncGuide() {
+      if (!this.guide || !this.el) return;
+      if (!this.chunk || !this.el.classList.contains('ytsc-visible')) {
+        this._setGuideState('off');
+        return;
+      }
+      const width = this.el.offsetWidth;
+      const height = this.el.offsetHeight;
+      const playerH = this.el.parentNode?.clientHeight || 0;
+      if (!width || !height || !playerH) {
+        this._setGuideState('off');
+        return;
+      }
+      const style = getComputedStyle(this.el);
+      const ratio = parseFloat(style.getPropertyValue('--ytsc-bottom-ratio')) || 0;
+      const top = height - playerH + EDGE_INSET;
+      const base = -(ratio + this.lift * LIFT_STEP_RATIO) * playerH;
+      const restY = Math.max(top, Math.min(-EDGE_INSET, base));
+      const controlsY = Math.max(top, Math.min(-EDGE_INSET - CONTROLS_OFFSET, base - CONTROLS_OFFSET));
+      const shifted = restY - controlsY > 1;
+      this.guide.style.setProperty('width', `${width}px`);
+      this.guide.style.setProperty('height', `${height}px`);
+      const radius = style.getPropertyValue('border-radius');
+      const radiusPx = parseFloat(radius) > 0 ? parseFloat(radius) : GUIDE_FALLBACK_RADIUS;
+      if (parseFloat(radius) > 0) this.guide.style.setProperty('border-radius', radius);
+      else this.guide.style.removeProperty('border-radius');
+      this._syncGuideFrame(width, height, radiusPx);
+      this._setGuideState(shifted ? 'ready' : 'pinned');
+    }
+
+    /**
+     * Shapes the SVG dotted border to the caption's exact rounded rectangle and
+     * snaps pathLength to a multiple of the dot pitch so the marching dots space
+     * evenly around every corner with no seam.
+     */
+    _syncGuideFrame(width, height, radiusPx) {
+      if (!this.guideSvg || !this.guideRect) return;
+      const pad = GUIDE_STROKE_INSET;
+      const rw = Math.max(0, width - pad * 2);
+      const rh = Math.max(0, height - pad * 2);
+      const outerR = Math.min(radiusPx, width / 2, height / 2);
+      const rr = Math.max(0, Math.min(outerR - pad, rw / 2, rh / 2));
+      const perimeter = 2 * (rw + rh - 4 * rr) + 2 * Math.PI * rr;
+      const pathLength = Math.max(GUIDE_DOT_PITCH, Math.round(perimeter / GUIDE_DOT_PITCH) * GUIDE_DOT_PITCH);
+      this.guideSvg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      this.guideRect.setAttribute('x', String(pad));
+      this.guideRect.setAttribute('y', String(pad));
+      this.guideRect.setAttribute('width', String(rw));
+      this.guideRect.setAttribute('height', String(rh));
+      this.guideRect.setAttribute('rx', String(rr));
+      this.guideRect.setAttribute('ry', String(rr));
+      this.guideRect.setAttribute('pathLength', String(pathLength));
     }
 
     _highlight(timeMs) {

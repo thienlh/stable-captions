@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 // A tiny DOM: parent links, isConnected, classList and the few calls overlay.js makes.
 class FakeElement {
@@ -21,6 +23,9 @@ class FakeElement {
       contains: (name) => classes.has(name),
     };
     this.offsetWidth = 0;
+    this.offsetHeight = 0;
+    this.dataset = {};
+    this.animations = [];
   }
   get isConnected() { return this === root || Boolean(this.parentNode?.isConnected); }
   set textContent(value) {
@@ -41,6 +46,11 @@ class FakeElement {
     this.parentNode = null;
   }
   setAttribute(name, value) { this.attributes[name] = value; }
+  animate(keyframes, options) {
+    const anim = { keyframes, options, cancelled: false, cancel() { this.cancelled = true; } };
+    this.animations.push(anim);
+    return anim;
+  }
 }
 
 const root = new FakeElement('html');
@@ -56,13 +66,20 @@ globalThis.getComputedStyle = (el) => ({
   position: 'relative',
   getPropertyValue: (name) => el.style.props[name] || '',
 });
-globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+let resizeCallback = null;
+const observed = new Map();
+globalThis.ResizeObserver = class {
+  constructor(cb) { resizeCallback = cb; }
+  observe(target, options) { observed.set(target, options); }
+  disconnect() { observed.clear(); }
+};
 
 require('../src/content/overlay.js');
 const { CaptionOverlay } = globalThis.YTSC;
 
 const nativeHidden = () => root.children.some((c) => c.id === 'ytsc-hide-native');
 const overlayShown = () => player.children.some((c) => c.id === 'ytsc-overlay');
+const guideShown = () => player.children.some((c) => c.id === 'ytsc-guide');
 
 test('destroy gives native captions back, and a later mount takes over again', () => {
   const overlay = new CaptionOverlay();
@@ -70,16 +87,20 @@ test('destroy gives native captions back, and a later mount takes over again', (
   overlay.render({ text: 'hello', words: [{ text: 'hello', startMs: 0 }] }, 0);
   assert.ok(nativeHidden());
   assert.ok(overlayShown());
+  assert.ok(guideShown());
 
   overlay.destroy();
   assert.ok(!nativeHidden(), 'native captions are visible again');
   assert.ok(!overlayShown());
+  assert.ok(!guideShown());
 
   overlay.mount();
   overlay.render({ text: 'again', words: [{ text: 'again', startMs: 0 }] }, 0);
   assert.ok(nativeHidden());
   assert.ok(overlayShown());
+  assert.ok(guideShown());
   assert.equal(overlay.el.textContent, 'again');
+  overlay.destroy();
 });
 
 test('destroy before any mount is harmless', () => {
@@ -236,4 +257,122 @@ test('overlay ignores a leading lineBreak but preserves interior line breaks', (
   } finally {
     overlay.destroy();
   }
+});
+
+test('resting-position guide tracks caption size, radius, lift and top clamping', () => {
+  const overlay = new CaptionOverlay();
+  player.clientHeight = 500;
+  try {
+    overlay.setLift(2);
+    overlay.mount();
+    assert.ok(guideShown(), 'guide is mounted inside the player');
+    assert.equal(overlay.guide.attributes['aria-hidden'], 'true');
+    assert.equal(overlay.guide.style.props['--ytsc-lift'], '2', 'pre-mount lift applies to guide');
+    assert.equal(overlay.guide.style.props['--ytsc-player-h'], '500px');
+    assert.ok(observed.has(player) && observed.has(overlay.el), 'watches both player and caption size');
+    assert.deepEqual(observed.get(overlay.el), { box: 'border-box' }, 'watches border box so padding changes resize the guide');
+    assert.equal(overlay.guide.attributes['data-ytsc-guide'], 'off', 'off before any caption renders');
+
+    overlay.el.offsetWidth = 220;
+    overlay.el.offsetHeight = 44;
+    overlay.el.style.setProperty('--ytsc-bottom-ratio', '0.08');
+    overlay.el.style.setProperty('border-radius', '12px');
+    overlay.render({ text: 'hello world', words: [{ text: 'hello', startMs: 0 }, { text: 'world', startMs: 500 }] }, 0);
+    assert.equal(overlay.guide.attributes['data-ytsc-guide'], 'ready');
+    assert.equal(overlay.guide.style.props.width, '220px');
+    assert.equal(overlay.guide.style.props.height, '44px');
+    assert.equal(overlay.guide.style.props['border-radius'], '12px');
+    assert.equal(overlay.guideSvg.attributes.viewBox, '0 0 220 44');
+    assert.equal(overlay.guideRect.attributes.rx, '10.5');
+    assert.equal(Number(overlay.guideRect.attributes.pathLength) % 8, 0, 'marching dot spacing closes seamlessly');
+
+    // Bottom clamp: controls still push captions up by 44px, so the guide stays ready and plays a one-shot hop.
+    overlay.setLift(-2, { delta: -1, clamped: false });
+    assert.equal(overlay.guide.style.props['--ytsc-lift'], '-2');
+    assert.equal(overlay.guide.attributes['data-ytsc-guide'], 'ready');
+    assert.equal(overlay.guideInner.animations.length, 1);
+    assert.equal(overlay.guideInner.animations[0].options.duration, 300);
+    assert.equal(overlay.guideSvg.animations.length, 1);
+
+    // Hitting the lowest edge cancels the prior nudge and plays a shorter bonk.
+    const firstHop = overlay.guideInner.animations[0];
+    overlay.setLift(-2, { delta: -1, clamped: true });
+    assert.equal(firstHop.cancelled, true);
+    assert.equal(overlay.guideInner.animations.length, 2);
+    assert.equal(overlay.guideInner.animations[1].options.duration, 260);
+    assert.match(overlay.guideInner.animations[1].keyframes[1].transform, /translateY\(4px\)/);
+
+    // Keyboard nudges while controls are hidden or in Boring style do not start animations.
+    player.classList.add('ytp-autohide');
+    overlay.setLift(-1, { delta: 1, clamped: false });
+    assert.equal(overlay.guideInner.animations.length, 2, 'no nudge while controls are hidden');
+    player.classList.remove('ytp-autohide');
+
+    root.dataset.ytscStyle = 'boring';
+    overlay.setLift(0, { delta: 1, clamped: false });
+    assert.equal(overlay.guideInner.animations.length, 2, 'no nudge in Boring style');
+    delete root.dataset.ytscStyle;
+
+    // Pinned to the top edge in Short style (2-line tall caption): state becomes pinned and active nudges cancel.
+    overlay.el.offsetHeight = 80;
+    overlay.el.style.setProperty('--ytsc-bottom-ratio', '0.14');
+    overlay.el.style.setProperty('border-radius', '0px');
+    overlay.setLift(14, { delta: 1, clamped: true });
+    assert.equal(overlay.guide.attributes['data-ytsc-guide'], 'pinned', 'pinned when controls do not lift the caption');
+    assert.equal(overlay.guideInner.animations.at(-1).cancelled, true, 'leaving ready cancels any active nudge');
+    assert.ok(!('border-radius' in overlay.guide.style.props), 'zero radius falls back to CSS default');
+    assert.equal(overlay.guideRect.attributes.rx, '6.5', 'uses fallback radius inside SVG frame');
+
+    // Lowering one step leaves room for controls to lift the caption again.
+    overlay.setLift(13, { delta: -1, clamped: false });
+    assert.equal(overlay.guide.attributes['data-ytsc-guide'], 'ready');
+    assert.equal(overlay.guideInner.animations.length, 3);
+
+    // ResizeObserver updates both player height and guide dimensions (e.g. font size or window change).
+    player.clientHeight = 720;
+    overlay.el.offsetWidth = 310;
+    overlay.el.offsetHeight = 60;
+    resizeCallback([{ target: player }, { target: overlay.el }]);
+    assert.equal(overlay.el.style.props['--ytsc-player-h'], '720px');
+    assert.equal(overlay.guide.style.props['--ytsc-player-h'], '720px');
+    assert.equal(overlay.guide.style.props.width, '310px');
+    assert.equal(overlay.guide.style.props.height, '60px');
+    assert.equal(overlay.guideSvg.attributes.viewBox, '0 0 310 60');
+
+    // Default lift clears the inline override on both elements.
+    overlay.setLift(0);
+    assert.ok(!('--ytsc-lift' in overlay.guide.style.props));
+
+    // Clearing or destroying hides and removes the guide and cancels any running nudge.
+    const latestNudge = overlay.guideInner.animations.at(-1);
+    overlay.render(null);
+    assert.equal(overlay.guide.attributes['data-ytsc-guide'], 'off');
+    assert.equal(latestNudge.cancelled, true);
+
+    overlay.destroy();
+    assert.ok(!guideShown(), 'destroy removes the guide from the player');
+    assert.equal(overlay.guide, null);
+  } finally {
+    delete root.dataset.ytscStyle;
+    player.classList.remove('ytp-autohide');
+    delete player.clientHeight;
+    overlay.destroy();
+  }
+});
+
+test('styles.css shows a dotted resting-position guide only while YouTube controls are visible', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../src/content/styles.css'), 'utf8');
+  const base = css.match(/#ytsc-guide \{([^}]*)\}/);
+  assert.ok(base, '#ytsc-guide base rule');
+  assert.match(base[1], /pointer-events:\s*none/);
+  assert.doesNotMatch(base[1], /--ytsc-controls-offset/, 'sits at the controls-hidden resting position');
+  assert.match(css, /\.ytsc-guide-border \{[^}]*stroke-dasharray:/);
+  assert.match(css, /\.ytsc-guide-border \{[^}]*stroke-linecap:\s*round/);
+  assert.match(css, /\.html5-video-player:not\(\.ytp-autohide\) #ytsc-guide\[data-ytsc-guide="ready"\] \{[^}]*opacity:\s*1/);
+  assert.match(css, /\.html5-video-player\.playing-mode:not\(\.ytp-autohide\) #ytsc-guide\[data-ytsc-guide="ready"\] \.ytsc-guide-inner::before \{[^}]*ytsc-guide-drift/);
+  assert.match(css, /\.html5-video-player\.playing-mode:not\(\.ytp-autohide\) #ytsc-guide\[data-ytsc-guide="ready"\] \.ytsc-guide-border \{[^}]*ytsc-guide-march/);
+  assert.match(css, /html\[data-ytsc-style="tiktok"\] #ytsc-guide \{[^}]*--ytsc-bottom-ratio:\s*0\.14/);
+  assert.match(css, /html\[data-ytsc-style="boring"\] #ytsc-guide \{[^}]*transition:\s*none/);
+  assert.match(css, /html\[data-ytsc-style="boring"\] #ytsc-guide \.ytsc-guide-inner::before/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 });
