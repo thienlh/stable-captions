@@ -34,12 +34,26 @@
   // Prefer a missed stumble to deleting an object/subject pair ("tell you you")
   // or emphasis ("no no", "very very"). Only clear unfinished starts qualify.
   const RESTART_WORDS = new Set([
-    'i', "i'm", "i've", "i'll", "i'd", "it's", 'the', 'a', 'an',
+    "i'm", "i've", "i'll", "i'd", "it's", 'the', 'a', 'an',
     'and', 'but', 'or', 'of', 'to', 'with', 'from', 'for', 'in', 'on', 'at', 'by', 'if', 'because',
-    'ich', 'und', 'aber', 'oder', 'mit', 'và', 'nhưng',
+    'und', 'aber', 'oder', 'mit', 'và', 'nhưng',
   ]);
-  const SUBJECTS = new Set(['i', 'you', 'we', 'they', 'he', 'she', 'it', "i'm", "it's"]);
-  const PREFIX_ENDS = new Set(['am', 'is', 'are', 'was', 'were', 'have', 'has', 'had', 'a', 'an', 'the', 'to', 'like', 'goes', 'says']);
+  const PRONOUNS = new Map([
+    ['en', new Set(['i', 'you', 'we', 'they', 'he', 'she', 'it'])],
+    ['de', new Set(['ich', 'du', 'er', 'sie', 'es', 'wir', 'ihr'])],
+    ['vi', new Set([
+      'tôi', 'tui', 'tớ', 'tao', 'ta', 'mình', 'bạn', 'họ', 'nó',
+      'chúng tôi', 'chúng ta', 'chúng mình', 'chúng tớ', 'chúng tao', 'chúng nó',
+      'tụi mình', 'tụi tôi', 'tụi tui', 'tụi nó', 'chúng em', 'tụi em', 'các bạn',
+    ])],
+  ]);
+  const ALL_PRONOUNS = new Set([...PRONOUNS.values()].flatMap(forms => [...forms]));
+  // These nominative forms cannot normally be the preceding verb's object.
+  const SUBJECT_CASE = new Set(['i', 'we', 'they', 'he', 'she', 'ich', 'du', 'er', 'wir']);
+  const CLAUSE_LEADS = new Set([...BARE_CONJ, 'that', 'if', 'because', 'dass', 'weil', 'rằng', 'thì', 'nếu', 'vì']);
+  const SUBJECTS = new Set([...PRONOUNS.get('en'), "i'm", "it's"]);
+  const OPEN_PREFIX_ENDS = new Set(['a', 'an', 'the', 'to', 'like']);
+  const PREFIX_ENDS = new Set(['am', 'is', 'are', 'was', 'were', 'have', 'has', 'had', 'goes', 'says', ...OPEN_PREFIX_ENDS]);
   const OPEN_CLOSE = { '"': '"', "'": "'", '“': '”', '‘': '’', '«': '»', '(': ')', '（': '）', '「': '」', '『': '』' };
   const CLOSING_MARKS = /["'»”’)}\]）」』]+$/u;
 
@@ -63,12 +77,19 @@
     }
 
     /** Index-aligned kinds: 'filler' | 'repeat' | undefined. */
-    detect(words) {
-      const key = (i) => this.text.comparableWord(words[i]?.text);
+    detect(words, { language, previousWord } = {}) {
+      const trackPronouns = PRONOUNS.get(language?.toLowerCase().split(/[-_]/)[0]);
+      const pronouns = language ? trackPronouns : ALL_PRONOUNS;
+      const wordKeys = words.map(w => this.text.comparableWord(w?.text?.normalize('NFC')));
+      const key = i => wordKeys[i];
+      const first = words[0];
+      const joinsPrevious = first && !first.speakerStart && !first.cueStart &&
+        previousWord && first.startMs - previousWord.endMs < PAUSE_MS;
       // Manual captions are already edited. A repeated phrase there is a lyric
       // ("về nhà về nhà"), not a stumble, and a filler-shaped word was typed on purpose.
       const kinds = words.map((word, i) =>
-        word?.estimated || !FILLERS.has(key(i)) ? undefined : 'filler'
+        // German "er" means "he". It is a hesitation on an English track.
+        word?.estimated || !FILLERS.has(key(i)) || trackPronouns?.has(key(i)) ? undefined : 'filler'
       );
 
       // Sentence ends, actual pauses, speaker changes and manual cues are hard
@@ -92,6 +113,7 @@
       close();
 
       for (const indices of runs) {
+        const beforeRun = indices[0] === 0 && joinsPrevious ? previousWord : null;
         if (this.aggressive) {
           for (let n = 0; n < indices.length; n++) {
             const i = indices[n];
@@ -109,22 +131,62 @@
         const content = indices.filter(i => !kinds[i]);
         for (let n = 0; n < content.length; n++) {
           for (let size = Math.min(MAX_REPEAT_WORDS, Math.floor((content.length - n) / 2)); size >= 1; size--) {
-            const first = content.slice(n, n + size);
-            const keys = first.map(key);
-            if (!this._restartPrefix(keys) || !keys.every((k, j) => k === key(content[n + size + j]))) continue;
-            if (size > 1) {
-              // "I am, I am." is a complete emphatic reply. A restart needs
-              // continuing speech after the whole chain of repeated prefixes.
-              let after = n + size * 2;
-              while (keys.every((k, j) => k === key(content[after + j]))) after += size;
-              if (after >= content.length) continue;
+            const keys = content.slice(n, n + size).map(key);
+            const subject = keys.join(' ');
+            const pronoun = pronouns?.has(subject);
+            if (!pronoun && !this._restartPrefix(keys)) continue;
+            const matchesAt = start => keys.every((k, j) => k === key(content[start + j]));
+            let lastCopy = n + size;
+            if (!matchesAt(lastCopy)) continue;
+            while (matchesAt(lastCopy + size)) lastCopy += size;
+
+            // content skips fillers, so a gap between copies records a hesitation.
+            const hasFiller = content[lastCopy] - content[n] > lastCopy - n;
+            const adjacentPair = size === 1 && lastCopy === n + 1 && !hasFiller;
+            const after = lastCopy + size;
+            const before = words[content[n - 1]] ?? beforeRun;
+            const restart = pronoun ? this._isSubjectRestart(subject, before, words, content, n, after) : !adjacentPair;
+            const lastWord = words[content[after - 1]];
+            if (restart && this._hasRestartContext(keys, before, lastWord, after < content.length, hasFiller)) {
+              for (let j = n; j < lastCopy; j++) kinds[content[j]] = 'repeat';
             }
-            first.forEach(i => { kinds[i] = 'repeat'; });
+            // The final copy can itself start a longer phrase ("I I I was I was ready").
+            n = lastCopy - 1;
             break;
           }
         }
       }
       return kinds;
+    }
+
+    _hasRestartContext(keys, before, lastWord, hasNextWord, hasFiller) {
+      const pause = this.text.pauseAfter(lastWord.text);
+      if (keys.length === 1) {
+        // A chunk can cut off "so I I". An intervening "uh" also distinguishes
+        // a restart from an isolated repeated reply, even at the end of a run.
+        return hasNextWord || hasFiller || (before && !this.text.sentenceIsComplete(before.text) && !pause);
+      }
+      // A comma can introduce the rest of an unfinished phrase ("I was like, happy").
+      // A complete reply ("I am, I am, and proud of it") keeps both copies.
+      return hasNextWord && (!pause || (pause === 'clause' && OPEN_PREFIX_ENDS.has(keys.at(-1))));
+    }
+
+    _isSubjectRestart(subject, before, words, content, start, end) {
+      // "Họ hỏi tôi tôi nghĩ gì" and "I told you you were right" need both copies.
+      // For forms shared by subjects and objects, look for a clause opening.
+      if (before && !SUBJECT_CASE.has(subject) && !this.text.pauseAfter(before.text) &&
+          !CLAUSE_LEADS.has(this.text.comparableWord(before.text.normalize('NFC'))) &&
+          !/^["“‘«「『]/u.test(words[content[start]].text)) return false;
+
+      // An opening quote may precede the restart and punctuation may separate attempts.
+      // A closing quote between copies ("by “I” I mean…") gives them separate roles.
+      for (let i = start; i < end; i++) {
+        const text = words[content[i]].text;
+        if (i > start && !/^\p{L}/u.test(text)) return false;
+        const trailing = text.match(/[^\p{L}\p{M}\p{N}]+$/u)?.[0];
+        if (trailing && [...trailing].some(mark => CLOSING_MARKS.test(mark))) return false;
+      }
+      return true;
     }
 
     _restartPrefix(keys) {
@@ -251,12 +313,12 @@
      * demand so a typical clean track does not duplicate every word object.
      * strict: also drop every sound tag, "[Music]" included (see dropSoundTags).
      */
-    clean(words, { strict = false } = {}) {
+    clean(words, { strict = false, language, previousWord } = {}) {
       words = this.text.withSpeakerBoundaries(words);
       let afterTag = null;
       if (strict) ({ words, afterTag } = this._dropSoundTags(words));
       else words = this.replaceMusicTags(words);
-      const kinds = this.detect(words);
+      const kinds = this.detect(words, { language, previousWord });
       const out = [];
       const owned = new WeakSet(); // clones made here; safe to repair again later
       let capitalizeNext = false;

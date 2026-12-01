@@ -257,7 +257,7 @@
     apply();
     void overlay.offsetWidth;
     overlay.classList.add('ytsc-clean');
-    indicate('clean', '⇧C', 'Clean captions: on', '(no um, uh, repeats)');
+    indicate('clean', '⇧C', 'Clean captions: on', '(hides fillers and false starts)');
   };
 
   // One change, then a long look. Pairs (off/on, two window steps) sit
@@ -379,7 +379,7 @@
       state.clean = true;
       apply();
       overlay.classList.add('ytsc-clean');
-      indicate('clean', '⇧C', 'Clean captions: on', '(no um, uh, repeats)');
+      indicate('clean', '⇧C', 'Clean captions: on', '(hides fillers and false starts)');
       later(() => finishDemo(), HOLD_CLEAN);
       return;
     }
