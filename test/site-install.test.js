@@ -13,6 +13,12 @@ const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
 const chrome = `${mac} AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36`;
 const safari = `${mac} AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15`;
 
+function browserLinks() {
+  const nav = html.match(/<nav class="browser-options"[^>]*>([\s\S]*?)<\/nav>/)[1];
+  return Array.from(nav.matchAll(/<a href="([^"]+)"( hidden)?>([^<]+)<\/a>/g),
+    ([, href, hidden, textContent]) => Object.assign(new EventTarget(), { href, hidden: !!hidden, textContent }));
+}
+
 // Only model the DOM used by the inline install/picker script.
 function setup(userAgent = chrome, maxTouchPoints = 0) {
   const installMarkup = html.match(/<a class="install" href="([^"]+)"><span class="label">([^<]+)<\/span><span class="sticker">([^<]+)<\/span><\/a>/);
@@ -31,7 +37,7 @@ function setup(userAgent = chrome, maxTouchPoints = 0) {
     querySelector(selector) { return { '.label': label, '.sticker': installSticker }[selector]; },
   };
   const summary = { focused: false, focus() { this.focused = true; } };
-  const links = Array.from({ length: 4 }, () => new EventTarget());
+  const links = browserLinks();
   const picker = Object.assign(new EventTarget(), {
     open: false,
     contains(target) { return target === summary || links.includes(target); },
@@ -70,6 +76,8 @@ for (const [name, ua, touch, label, href] of [
     assert.equal(result.install.href, href);
     assert.equal(result.label.textContent, label);
     assert.equal(result.sticker.textContent, href === safariStore ? 'new!' : 'free!');
+    const alternatives = ['Chrome', 'Edge', 'Firefox', 'Safari'].filter((browser) => `Add to ${browser}` !== label);
+    assert.deepEqual(result.links.filter((link) => !link.hidden).map((link) => link.textContent), alternatives);
   });
 }
 
@@ -80,13 +88,11 @@ test('install label is split into one word span per word, in order', () => {
   assert.deepEqual(label.words.map((word) => word.style['--i']), [0, 1, 2]);
 });
 
-test('arrow picker beside the install link exposes all browsers without JavaScript', () => {
+test('arrow picker offers the other stores alongside the default Chrome link without JavaScript', () => {
   assert.match(html, /<details class="browser-picker">\s*<summary aria-label="Other browsers"[^>]*><\/summary>/);
   assert.doesNotMatch(html, /class="browser-links"/, 'hero no longer repeats the footer store links');
-  const nav = html.match(/<nav class="browser-options"[^>]*>([\s\S]*?)<\/nav>/)[1];
-  for (const [browser, href] of [['Chrome', chromeStore], ['Edge', chromeStore], ['Firefox', firefoxStore], ['Safari', safariStore]]) {
-    assert.ok(nav.includes(`<a href="${href}">${browser}`), `picker links to ${browser}`);
-  }
+  assert.deepEqual(browserLinks().filter((link) => !link.hidden).map((link) => [link.textContent, link.href]),
+    [['Edge', chromeStore], ['Firefox', firefoxStore], ['Safari', safariStore]]);
   assert.doesNotMatch(html, /testflight|beta/i, 'Safari is out of beta');
 });
 

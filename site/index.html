@@ -109,9 +109,10 @@
     display: block;
   }
   .nav-end {
+    --action-spacing: 14px;
     display: flex;
     align-items: center;
-    gap: 28px;
+    gap: var(--action-spacing);
   }
   .for {
     font-size: 14px;
@@ -126,11 +127,11 @@
   }
   /* Pressed like the hero's keycaps. */
   .install-split:has(.install:active, summary:active) { translate: 0 1px; }
+  .tip-btn, .install, .browser-picker summary { height: 36px; }
   .install {
     display: inline-flex;
     align-items: center;
-    height: 36px;
-    padding: 0 12px 0 16px;
+    padding: 0 var(--action-spacing);
     border-radius: 999px 0 0 999px;
     background: var(--paper);
     color: var(--ink);
@@ -138,6 +139,7 @@
     font-weight: 500;
     font-size: 14px;
     line-height: 18px;
+    white-space: nowrap;
   }
   .install:hover { background: #fff; }
   /* On hover the label is read out like a caption: each word lights up as it's spoken. */
@@ -153,8 +155,8 @@
   .browser-picker summary {
     display: flex;
     align-items: center;
-    height: 36px;
-    padding: 0 14px 0 11px;
+    justify-content: center;
+    aspect-ratio: 1;
     border-left: 1px solid rgba(28, 28, 32, 0.14);
     border-radius: 0 999px 999px 0;
     background: var(--paper);
@@ -185,7 +187,7 @@
     background: var(--navy);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
   }
-  .browser-options a {
+  .browser-options a:not([hidden]) {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -202,9 +204,9 @@
   .tip-btn {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    height: 36px;
-    padding: 0 14px 0 10px;
+    gap: 5px;
+    padding: 0 var(--action-spacing);
+    padding-left: calc(var(--action-spacing) - 2px); /* The icon has a 2px leading inset. */
     border: 0;
     border-radius: 999px;
     background: #7d2bce;
@@ -234,7 +236,7 @@
     pointer-events: none;
   }
   .stores .sticker { margin-left: 6px; }
-  .install .sticker { position: absolute; right: -22px; top: -16px; }
+  .install .sticker { position: absolute; right: -22px; top: -16px; z-index: 5; } /* Above the browser picker. */
   a:hover > .sticker,
   a:focus-visible > .sticker { rotate: -6deg; scale: 1.12; }
   @keyframes sticker-slap {
@@ -576,24 +578,20 @@
   }
   @media (max-width: 640px) {
     .for { display: none; }
-    header { gap: 12px; }
+    header { flex-wrap: wrap; gap: 14px 12px; }
     .lockup { font-size: 24px; }
-    .nav-end { gap: 10px; }
+    .nav-end { margin-left: auto; --action-spacing: 12px; }
     h1 { font-size: 52px; }
     .keys { max-width: none; }
     #ytsc-toast { gap: 6px; padding: 5px 10px 5px 5px; font-size: 12px; line-height: 16px; }
     #ytsc-toast kbd { min-width: 20px; height: 20px; padding: 0 5px; font-size: 11px; }
   }
-  /* Phones: keep one row when it fits. */
   @media (max-width: 480px) {
-    header { flex-wrap: wrap; row-gap: 14px; }
-    .nav-end { margin-left: auto; }
     .ytsc-toast-hint { display: none; }
     .lockup { gap: 8px; font-size: 22px; white-space: nowrap; }
     .lockup img { width: 30px; height: 30px; }
-    .install { height: 34px; padding: 0 10px 0 14px; font-size: 13px; }
-    .browser-picker summary, .tip-btn { height: 34px; }
-    .browser-picker summary { padding: 0 12px 0 9px; }
+    .tip-btn, .install, .browser-picker summary { height: 34px; }
+    .install { font-size: 13px; }
     .install .sticker { right: -10px; }
   }
 </style>
@@ -616,7 +614,7 @@
           <details class="browser-picker">
             <summary aria-label="Other browsers" title="Other browsers"></summary>
             <nav class="browser-options" aria-label="Choose your browser">
-              <a href="https://chromewebstore.google.com/detail/stable-captions/pnbjnjdceehalphkhaibplklhjoboodd">Chrome</a>
+              <a href="https://chromewebstore.google.com/detail/stable-captions/pnbjnjdceehalphkhaibplklhjoboodd" hidden>Chrome</a>
               <a href="https://chromewebstore.google.com/detail/stable-captions/pnbjnjdceehalphkhaibplklhjoboodd">Edge</a>
               <a href="https://addons.mozilla.org/firefox/addon/stable-captions/">Firefox</a>
               <a href="https://apps.apple.com/app/stable-captions/id6823212176">Safari</a>
@@ -687,17 +685,17 @@
   <script>
     const install = document.querySelector('header .install');
     const label = install.querySelector('.label');
+    let primaryBrowser = 'Chrome';
     if (/Firefox\//.test(navigator.userAgent)) {
-      install.href = 'https://addons.mozilla.org/firefox/addon/stable-captions/';
-      label.textContent = 'Add to Firefox';
+      primaryBrowser = 'Firefox';
     } else if (/Edg\//.test(navigator.userAgent)) {
-      label.textContent = 'Add to Edge';
+      primaryBrowser = 'Edge';
     } else if (/Macintosh/.test(navigator.userAgent) && /Version\/[\d.]+.*Safari\//.test(navigator.userAgent) && navigator.maxTouchPoints < 2) {
       // Safari on a Mac. Chrome and Edge also say "Safari/" but not "Version/"; iPads say "Macintosh" but have touch.
-      install.href = 'https://apps.apple.com/app/stable-captions/id6823212176';
-      label.textContent = 'Add to Safari';
+      primaryBrowser = 'Safari';
       install.querySelector('.sticker').textContent = 'new!';
     }
+    label.textContent = 'Add to ' + primaryBrowser;
     // One span per word so hover can light them up in turn.
     label.replaceChildren(...label.textContent.split(' ').flatMap((text, i) => {
       const word = document.createElement('span');
@@ -716,6 +714,8 @@
       browserPicker.querySelector('summary').focus();
     });
     browserPicker.querySelectorAll('a').forEach((link) => {
+      link.hidden = link.textContent === primaryBrowser;
+      if (link.hidden) install.href = link.href;
       link.addEventListener('click', () => { browserPicker.open = false; });
     });
   </script>
