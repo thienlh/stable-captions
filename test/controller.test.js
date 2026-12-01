@@ -13,6 +13,7 @@ const { StableCaptionsController, TrackProvider } = globalThis.YTSC;
 const page = {
   search: '?v=A',
   pathname: '/watch',
+  ccButton: '.ytp-subtitles-button',
   ccPressed: 'true',
 };
 globalThis.location = {
@@ -24,7 +25,7 @@ globalThis.window = globalThis;
 globalThis.document = {
   documentElement: { dataset: { ytscEnabled: 'true' } }, // the bridge has read the master switch
   querySelector(selector) {
-    if (selector === '.ytp-subtitles-button') {
+    if (selector.split(', ').includes(page.ccButton)) {
       return { getAttribute: () => page.ccPressed };
     }
     return null; // no <video>: the frame loop has nothing to paint
@@ -105,6 +106,7 @@ const shown = (controller) => controller.cues.map((c) => c.text).join(' ');
 
 test.beforeEach(() => {
   watch('A');
+  page.ccButton = '.ytp-subtitles-button';
   page.ccPressed = 'true';
   delete globalThis.__ytscTimedtext;
 });
@@ -482,6 +484,15 @@ test('live mode without its source module gives native captions back', async () 
 });
 
 // ---- Live mode follows the CC toggle ----
+
+test('captions follow the compact CC button used in the demo embed', () => {
+  const { controller } = makeController();
+  page.ccButton = '.ytmClosedCaptioningButtonButton';
+  page.ccPressed = 'false';
+  assert.equal(controller.captionsEnabled(), false);
+  page.ccPressed = 'true';
+  assert.equal(controller.captionsEnabled(), true);
+});
 
 test('turning CC off in live mode clears the shown caption right away', async () => {
   let source = null;

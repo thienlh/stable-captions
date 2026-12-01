@@ -28,13 +28,16 @@ class El {
 const PlayerState = { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3 };
 
 /** Runs the tour on a fake clock. `tick(ms)` plays frames 100ms apart. */
-function loadDemo() {
+function loadDemo({ ready = true, player = {} } = {}) {
   let now = 0;
   let pendingFrame = null;
-  const keydown = [];
+  const listeners = new Map();
+  const dispatch = (type, event) => listeners.get(type)?.(event);
   const screen = new El();
   const overlay = new El();
   const toast = new El();
+  const iframe = { contentWindow: {} };
+  let events;
   const sandbox = {
     performance: { now: () => now },
     requestAnimationFrame(fn) { pendingFrame = fn; return 1; },
@@ -49,13 +52,21 @@ function loadDemo() {
       createTextNode: () => new El(),
       querySelector: (s) => (s === '.screen' ? screen : null),
       querySelectorAll: () => [],
-      getElementById: (id) => ({ 'ytsc-overlay': overlay, 'ytsc-toast': toast })[id] || null,
+      getElementById: (id) => ({ player: iframe, 'ytsc-overlay': overlay, 'ytsc-toast': toast })[id] || null,
     },
     matchMedia: () => ({ matches: false }),
-    addEventListener(type, fn) { if (type === 'keydown') keydown.push(fn); },
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type, fn) { if (listeners.get(type) === fn) listeners.delete(type); },
+    YT: {
+      PlayerState,
+      Player: function Player(id, options) { events = options.events; return player; },
+    },
   };
   sandbox.window = sandbox;
   vm.runInNewContext(source, sandbox);
+  sandbox.onYouTubeIframeAPIReady();
+  const start = () => events.onReady({ target: player });
+  if (ready) start();
 
   const tick = (ms) => {
     for (let t = 0; t < ms; t += 100) {
@@ -70,9 +81,12 @@ function loadDemo() {
       key, code, shiftKey, altKey, ctrlKey: false, metaKey: false, repeat: false, target: null,
       preventDefault() {}, stopPropagation() {},
     };
-    keydown.forEach((fn) => fn(event));
+    dispatch('keydown', event);
   };
-  return { sandbox, screen, overlay, tick, press, seconds: () => now / 1000 };
+  const announceExtension = (origin = 'https://www.youtube-nocookie.com', source = iframe.contentWindow) => {
+    dispatch('message', { data: 'ytsc:player-present', origin, source });
+  };
+  return { screen, overlay, toast, tick, press, start, events, announceExtension };
 }
 
 test('an idle visitor sees the tour start over at the end of the loop', () => {
@@ -113,7 +127,6 @@ test('once the visitor stops, the tour restarts from its first step', () => {
 });
 
 test('the clip starts playing again after a player call throws at the clip end', () => {
-  const demo = loadDemo();
   let time = 200; // past the clip end
   let playerState = PlayerState.ENDED;
   let stateCalls = 0;
@@ -128,10 +141,40 @@ test('the clip starts playing again after a player call throws at the clip end',
     playVideo() { playerState = PlayerState.PLAYING; },
     getOptions: () => [],
   };
-  demo.sandbox.YT = { Player: function Player() { return player; }, PlayerState };
-  demo.sandbox.onYouTubeIframeAPIReady();
+  const demo = loadDemo({ player });
   demo.tick(300);
   assert.ok(stateCalls >= 1, 'the failing call was made');
   assert.equal(time, 13, 'back at the clip start');
   assert.equal(playerState, PlayerState.PLAYING, 'and playing, not left stopped');
+});
+
+test('an installed extension owns CC from player startup, even with a slow embed', () => {
+  let unloads = 0;
+  const player = { getOptions: () => ['captions'], unloadModule() { unloads++; } };
+  const demo = loadDemo({ ready: false, player });
+  demo.tick(10_000);
+  assert.equal(demo.overlay.classList.contains('ytsc-visible'), false);
+  demo.announceExtension();
+  demo.start();
+  demo.events.onStateChange({ data: PlayerState.PLAYING });
+  demo.events.onApiChange();
+  demo.tick(50_000); // includes the clean-captions example
+  demo.press('C', { shiftKey: true });
+  assert.equal(demo.overlay.classList.contains('ytsc-visible'), false);
+  assert.equal(demo.toast.classList.contains('ytsc-toast-visible'), false);
+  assert.equal(unloads, 0, 'the tour leaves the player CC control alone');
+});
+
+test('only the demo iframe can retire an already visible tour', () => {
+  const demo = loadDemo();
+  demo.announceExtension('https://other.example');
+  demo.announceExtension('https://www.youtube-nocookie.com', {});
+  demo.tick(50_000);
+  assert.equal(demo.overlay.classList.contains('ytsc-visible'), true);
+  demo.announceExtension();
+  assert.equal(demo.overlay.classList.contains('ytsc-visible'), false);
+  assert.equal(demo.toast.classList.contains('ytsc-toast-visible'), false);
+  demo.tick(95_000);
+  demo.press('C', { shiftKey: true });
+  assert.equal(demo.overlay.classList.contains('ytsc-visible'), false);
 });

@@ -14,6 +14,19 @@
    * Single responsibility: extension-owned state/resources -> DOM.
    */
   const api = globalThis.browser ?? globalThis.chrome;
+  if (window !== window.top && /^\/embed\/[\w-]+\/?$/.test(location.pathname)) {
+    // The popup can reach this player even when it can't read the enclosing tab's URL.
+    api.runtime.onMessage.addListener((message, sender, reply) => {
+      if (message?.type === 'ytsc:has-embedded-video') reply(true);
+    });
+
+    // The landing page supplies its origin to the iframe API. Hand captions to
+    // the real player even when the extension's master switch is off.
+    const demoOrigin = 'https://stable.monster';
+    if (new URLSearchParams(location.search).get('origin') === demoOrigin) {
+      window.parent.postMessage('ytsc:player-present', demoOrigin);
+    }
+  }
   const store = api.storage.sync ?? api.storage.local; // Safari may lack sync
   const preferenceStore = api.storage.local; // behavior never leaves this browser
   const LANGUAGE_HISTORY = 'captionLanguageHistory';
@@ -141,7 +154,7 @@
 
   const captionsShowing = () => {
     if (!document.getElementById('ytsc-overlay')) return false;
-    const cc = document.querySelector('.ytp-subtitles-button');
+    const cc = document.querySelector('.ytp-subtitles-button, .ytmClosedCaptioningButtonButton');
     return !cc || cc.getAttribute('aria-pressed') !== 'false';
   };
 

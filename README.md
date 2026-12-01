@@ -130,8 +130,10 @@ word, is kept.
 The three styles sit side by side as still previews that follow the size, background and highlight
 settings, so choosing one is a click on the picture. Below: text size (Tiny → XXL, seven steps), the current
 style's background level, word highlight, and clean verbatim. The little TV says whether the active
-tab is a YouTube or HackerTube video (readable via host permissions; no `tabs` permission); when
-permission is missing (Firefox can withhold it), an **Allow video sites** button requests it. The same
+tab contains a supported video, including a YouTube player embedded on another site.
+On stable.monster, the demo hands captions over to the installed extension so the player's CC
+button controls them. When permission is missing (Firefox can withhold it), an **Allow video sites**
+button requests it. The same
 setting shortcuts work inside the popup (except `c`, which belongs to YouTube, and `Shift+L` and
 `Shift+K`/`Shift+J`, which control the video). Kanagawa blue accent; follows the system light/dark mode.
 
