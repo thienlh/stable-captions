@@ -10,7 +10,7 @@ const statusEnd = popup.indexOf('\n  // ---------- Start ----------');
 assert.ok(statusStart >= 0 && statusEnd > statusStart, 'popup status section remains extractable');
 const statusScript = popup.slice(statusStart, statusEnd);
 
-function setup(url, granted, { enabled = true } = {}) {
+function setup(url, granted, { enabled = true, embedded = false } = {}) {
   const checks = [];
   const status = { hidden: false, dataset: {}, attrs: {}, setAttribute(name, value) { this.attrs[name] = value; } };
   const grant = { hidden: true, addEventListener() {} };
@@ -26,7 +26,13 @@ function setup(url, granted, { enabled = true } = {}) {
           return sites.origins.every((origin) => granted.includes(origin));
         },
       },
-      tabs: { query: async () => [{ url }] },
+      tabs: {
+        query: async () => [{ id: 42, url }],
+        async sendMessage(id, message) {
+          if (embedded && id === 42 && message.type === 'ytsc:has-embedded-video') return true;
+          throw new Error('No receiving end');
+        },
+      },
     },
   };
   vm.runInNewContext(statusScript, context);
@@ -58,6 +64,22 @@ test('popup still asks for access when the active page permission is missing', a
   assert.equal(status.hidden, false, 'the TV stays: it is the power switch');
   assert.equal(status.dataset.state, 'idle');
   assert.equal(grant.hidden, false);
+});
+
+test('the popup recognizes the demo embed even when the top-level URL is hidden', async () => {
+  for (const url of [undefined, 'https://stable.monster/']) {
+    const { showStatus, paintStatus, context, checks, status, statusText, grant } = setup(
+      url, ['https://www.youtube-nocookie.com/*'], { embedded: true, enabled: false }
+    );
+    await showStatus();
+    assert.equal(statusText.textContent, 'switched off');
+    context.state.enabled = true;
+    paintStatus();
+    assert.equal(status.dataset.state, 'on');
+    assert.equal(statusText.textContent, 'on the tube');
+    assert.equal(grant.hidden, true);
+    assert.equal(checks.length, 0);
+  }
 });
 
 test('HackerTube status asks for its caption iframe permission', async () => {

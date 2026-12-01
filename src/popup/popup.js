@@ -300,12 +300,21 @@
   });
 
   async function showStatus() {
-    let url = '';
+    let tab;
     try {
-      const [tab] = await api.tabs.query({ active: true, currentWindow: true });
-      url = tab?.url || '';
+      [tab] = await api.tabs.query({ active: true, currentWindow: true });
     } catch { /* no tab info: treat as an unsupported page */ }
+    const url = tab?.url || '';
     const host = /^https:\/\/(www\.youtube\.com|www\.youtube-nocookie\.com|hackertube\.org)\//.exec(url)?.[1];
+    if (!host && tab?.id != null) {
+      try {
+        if (await api.tabs.sendMessage(tab.id, { type: 'ytsc:has-embedded-video' })) {
+          pageStatus = ['on', 'on the tube'];
+          paintStatus();
+          return;
+        }
+      } catch { /* no caption content script in this tab */ }
+    }
     // Access to an unrelated video site is not required for this page to work.
     // HackerTube also needs access to its youtube-nocookie caption iframe.
     const origins = host ? [`https://${host}/*`] : VIDEO_SITES.origins;

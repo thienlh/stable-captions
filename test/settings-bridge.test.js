@@ -15,13 +15,15 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // Runs the bridge the way a content script would: one extension API, a real
 // documentElement, and a fetch we control. No browser and no jsdom.
-function load({ root, fetch: fetchImpl, stored = {} }) {
+function load({ root, fetch: fetchImpl, stored = {}, embedUrl }) {
   const nodes = [];
   const documentElement = {
     dataset: {},
     appendChild(node) { nodes.push(node); },
   };
   const calls = [];
+  const messages = [];
+  let onMessage;
   const sandbox = {
     document: {
       documentElement,
@@ -34,7 +36,10 @@ function load({ root, fetch: fetchImpl, stored = {} }) {
     },
     window: { addEventListener() {} },
     chrome: {
-      runtime: { getURL: (file) => root + file },
+      runtime: {
+        getURL: (file) => root + file,
+        onMessage: { addListener(fn) { onMessage = fn; } },
+      },
       storage: {
         sync: {
           get() { return Promise.resolve(stored); },
@@ -49,8 +54,16 @@ function load({ root, fetch: fetchImpl, stored = {} }) {
       },
     },
   };
+  sandbox.window.top = sandbox.window;
+  if (embedUrl) {
+    sandbox.location = new URL(embedUrl);
+    sandbox.URLSearchParams = URLSearchParams;
+    sandbox.window.parent = sandbox.window.top = { postMessage(...args) { messages.push(args); } };
+  }
   vm.runInNewContext(source, sandbox);
   return {
+    onMessage,
+    messages,
     nodes,
     documentElement,
     calls,
@@ -68,6 +81,20 @@ test('Safari loads styles.css with a link and does not fetch it', () => {
   assert.equal(sheet.rel, 'stylesheet');
   assert.equal(sheet.href, `${root}src/content/styles.css`);
   assert.deepEqual(calls, []);
+});
+
+test('the demo player answers the popup and hands off the tour with the master switch off', () => {
+  const options = {
+    root: 'safari-web-extension://id/',
+    stored: { enabled: false },
+    embedUrl: 'https://www.youtube-nocookie.com/embed/abc?origin=https%3A%2F%2Fstable.monster',
+  };
+  const { onMessage, messages } = load(options);
+  let answer;
+  onMessage({ type: 'ytsc:has-embedded-video' }, {}, (value) => { answer = value; });
+  assert.equal(answer, true);
+  assert.deepEqual(messages, [['ytsc:player-present', 'https://stable.monster']]);
+  assert.deepEqual(load({ ...options, embedUrl: 'https://www.youtube-nocookie.com/embed/abc' }).messages, []);
 });
 
 test('Chrome and Firefox inline the fetched stylesheet', async () => {

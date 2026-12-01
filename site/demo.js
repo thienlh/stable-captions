@@ -117,6 +117,7 @@
   };
 
   let player = null;
+  let extensionPlayer = false;
   let chunk = null;
   let spans = [];
   let active = -1;
@@ -346,7 +347,7 @@
     indicate('window', 'W', `${name}: ${windowText(state[key])}`);
   };
 
-  window.addEventListener('keydown', (e) => {
+  const onDemoKey = (e) => {
     if (e.ctrlKey || e.metaKey || e.repeat) return;
     const typing = e.target instanceof Element &&
       (e.target.isContentEditable || e.target.closest('input, textarea, select, [contenteditable]'));
@@ -401,7 +402,7 @@
       apply();
       indicate('captions', 'C', state.captions ? 'Captions on' : 'Captions off');
     }
-  });
+  };
 
   const captionMs = () => {
     if (player && typeof player.getCurrentTime === 'function' && typeof YT !== 'undefined') {
@@ -412,7 +413,7 @@
         if (onClip && raw >= CLIP_START && raw < CLIP_END + 0.3) return raw * 1000;
       } catch { /* Player not ready. */ }
     }
-    // No player yet: keep walking the clip so a late tour step still has words.
+    // Between player states, use the tour clock until clip time is available.
     const span = (CLIP_END - CLIP_START) * 1000;
     return CLIP_START * 1000 + ((localT() * 1000) % span);
   };
@@ -460,14 +461,16 @@
   };
 
   const frame = () => {
-    holdClockOverGaps();
     if (player && typeof player.getCurrentTime === 'function') {
       try {
         if (player.getCurrentTime() >= CLIP_END) replay();
       } catch { /* Player not ready. */ }
     }
-    advanceTour();
-    syncCaption();
+    if (!extensionPlayer) {
+      holdClockOverGaps();
+      advanceTour();
+      syncCaption();
+    }
     requestAnimationFrame(frame);
   };
 
@@ -475,7 +478,7 @@
   // ready, once the captions module loads. Unload it then, and again when
   // playback starts, or both caption layers show.
   const hideNativeCaptions = () => {
-    if (!player || typeof player.getOptions !== 'function') return;
+    if (extensionPlayer || !player || typeof player.getOptions !== 'function') return;
     try {
       const modules = player.getOptions();
       if (!modules || modules.indexOf('captions') === -1) return;
@@ -488,9 +491,25 @@
   // The captions module often loads, or reloads, after onReady. A single
   // unload loses that race and the viewer's saved caption preference comes back.
   const keepCaptionsOff = () => {
+    if (extensionPlayer) return;
     hideNativeCaptions();
     [200, 700, 1600].forEach((ms) => setTimeout(hideNativeCaptions, ms));
   };
+
+  // With the extension in the embed, YouTube's CC button and the popup
+  // already control captions. Retire the standalone tour for this player.
+  window.addEventListener('message', (event) => {
+    if (event.data !== 'ytsc:player-present' || event.origin !== 'https://www.youtube-nocookie.com'
+      || !event.source || event.source !== document.getElementById('player')?.contentWindow) return;
+    extensionPlayer = true;
+    window.removeEventListener('keydown', onDemoKey);
+    clearLaters();
+    clearTimeout(toastTimer);
+    quietIndicator();
+    state.captions = false;
+    apply();
+    overlay.replaceChildren();
+  });
 
   window.onYouTubeIframeAPIReady = () => {
     player = new YT.Player('player', {
@@ -510,7 +529,11 @@
       events: {
         onReady(event) {
           player = event.target;
+          origin = performance.now();
+          lastFrame = origin;
+          if (!extensionPlayer) window.addEventListener('keydown', onDemoKey);
           keepCaptionsOff();
+          requestAnimationFrame(frame);
         },
         onApiChange: keepCaptionsOff,
         onStateChange(event) {
@@ -525,5 +548,4 @@
   const api = document.createElement('script');
   api.src = 'https://www.youtube.com/iframe_api';
   document.head.appendChild(api);
-  requestAnimationFrame(frame);
 })();

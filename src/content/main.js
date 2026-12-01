@@ -1,6 +1,9 @@
 (() => {
   'use strict';
 
+  // YouTube uses the compact button in some embedded players.
+  const CC_BUTTON = '.ytp-subtitles-button, .ytmClosedCaptioningButtonButton';
+
   /**
    * Composition root: wires provider/tap -> parser -> chunker -> lookup -> overlay.
    * Depends on abstractions (constructor injection) so tests can fake the player.
@@ -102,7 +105,7 @@
         if (changed('data-ytsc-enabled')) this.reload(); // switched off, or back on
         if (changed('data-ytsc-style')) this.followStyle();
         if (['data-ytsc-clean', 'data-ytsc-clean-strict', 'data-ytsc-style'].some(changed)) this.rechunk();
-        if (records.some((r) => r.target.matches?.('.ytp-subtitles-button'))) this.renderNow();
+        if (records.some((r) => r.target.matches?.(CC_BUTTON))) this.renderNow();
       }).observe(document.documentElement, {
         attributes: true,
         subtree: true,
@@ -930,7 +933,7 @@
 
     /** Follows the player's own CC toggle (the `c` key or the CC button). */
     captionsEnabled() {
-      const button = document.querySelector('.ytp-subtitles-button');
+      const button = document.querySelector(CC_BUTTON);
       return !button || button.getAttribute('aria-pressed') !== 'false';
     }
 
