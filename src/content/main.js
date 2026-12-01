@@ -125,8 +125,8 @@
     }
 
     /** Options for Disfluency.clean: strict also drops "[Applause]"-style sound tags. */
-    cleanOptions() {
-      return { strict: document.documentElement.dataset.ytscCleanStrict === 'true' };
+    cleanOptions(language = this.activeCaptionLanguage) {
+      return { strict: document.documentElement.dataset.ytscCleanStrict === 'true', language };
     }
 
     /**
@@ -150,8 +150,12 @@
       this.live?.chunker.setStyle?.(style);
     }
 
-    buildChunks(words) {
-      return this.chunker.build(this.cleanEnabled() ? this.disfluency.clean(words, this.cleanOptions()) : words);
+    buildChunks(words, url = this.loadedUrl) {
+      if (this.cleanEnabled()) {
+        const language = globalThis.YTSC.TrackProvider.languageFromUrl(url);
+        words = this.disfluency.clean(words, this.cleanOptions(language));
+      }
+      return this.chunker.build(words);
     }
 
     rechunk() {
@@ -347,7 +351,7 @@
     useTimeline(payload, url, label, source) {
       const asr = globalThis.YTSC.TrackProvider.isAsrUrl(url);
       const words = this.parser.parseWords(payload, { asr });
-      const chunks = this.buildChunks(words);
+      const chunks = this.buildChunks(words, url);
       if (!words.length) return false;
       this.stop();
       this.mode = 'timeline';
@@ -980,16 +984,21 @@
       this.mode = 'live';
       this.overlay.mount();
       this.log('[ytsc] live mode: stabilizing native captions (enable CC in player)');
+      let previousWord = null;
       this.live = new DomSource({
         chunker: new NS.LiveChunker({ style: document.documentElement.dataset.ytscStyle }),
         onChunk: (chunk) => {
           if (!this.captionsEnabled()) {
+            previousWord = null;
             this.hideLiveChunk();
             return;
           }
           // Live chunks are cleaned one at a time (repeats spanning two chunks stay).
+          // A size-based split can put "tôi tôi nghĩ gì" just after "họ hỏi".
+          const preceding = previousWord;
+          previousWord = chunk.words.at(-1);
           if (this.cleanEnabled()) {
-            const words = this.disfluency.clean(chunk.words, this.cleanOptions());
+            const words = this.disfluency.clean(chunk.words, { ...this.cleanOptions(), previousWord: preceding });
             if (!words.length) {
               this.hideLiveChunk();
               return;

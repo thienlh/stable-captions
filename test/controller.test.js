@@ -651,6 +651,20 @@ test('the parser is told whether the loaded track is auto-generated', () => {
   assert.deepEqual(seen, [true, false]);
 });
 
+test('restart detection uses the displayed caption language on load and on rechunk', () => {
+  const { controller } = makeController();
+  const languages = [];
+  controller.cleanEnabled = () => true;
+  controller.disfluency.clean = (words, { language }) => {
+    languages.push(language);
+    return words;
+  };
+  controller.useTimeline(payload('A'), 'https://yt/api/timedtext?v=A&lang=en', 'test', 'tap');
+  controller.useTimeline(payload('A'), 'https://yt/api/timedtext?v=A&lang=en&tlang=vi', 'test', 'tap');
+  controller.rechunk();
+  assert.deepEqual(languages, ['en', 'vi', 'vi']);
+});
+
 test('cleaning that leaves no cues takes the caption on screen down', () => {
   const { controller, overlay } = makeController();
   const { dataset } = document.documentElement;
