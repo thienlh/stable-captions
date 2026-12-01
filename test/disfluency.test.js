@@ -40,9 +40,73 @@ test('keeps a repeated phrase in a manual caption', () => {
   assert.equal(new Disfluency().clean(words).map((w) => w.text).join(' '), 'là nhà là nhà của nhau');
 });
 
-test('collapses repeats, keeping the last copy', () => {
-  assert.equal(cleanText('I I I think the the main thing'), 'I think the main thing');
-  assert.equal(cleanText('with with the photos'), 'with the photos');
+test('keeps adjacent pairs, even when the repeated word can start a false start', () => {
+  for (const input of ['with with the photos', 'What does the “the” mean?', 'By “I” I mean myself.', 'và và rồi']) {
+    const words = timed(input);
+    for (const strict of [false, true]) {
+      assert.deepEqual(new Disfluency().clean(words, { strict }), words);
+    }
+  }
+});
+
+test('keeps the last timed copy of a repeated start when the speaker continues', () => {
+  for (const input of ['I I think', 'I I I think']) {
+    const words = timed(input);
+    for (const strict of [false, true]) {
+      assert.deepEqual(new Disfluency().clean(words, { strict }), words.slice(-2));
+    }
+  }
+  assert.equal(cleanText('I, I think so.'), 'I think so.');
+  assert.equal(cleanText('I I I think the the main thing'), 'I think the the main thing');
+  assert.equal(cleanText('I I I was I was ready'), 'I was ready');
+});
+
+test('repeated subject pronouns start a clause in Vietnamese, English and German', () => {
+  for (const [language, input, expected] of [
+    ['vi-VN', 'tôi tôi nghĩ', 'tôi nghĩ'],
+    ['vi', 'tôi tôi nghĩ'.normalize('NFD'), 'tôi nghĩ'.normalize('NFD')],
+    [undefined, 'tôi tôi hiểu', 'tôi hiểu'],
+    ['vi', 'Tôi, ừm, tôi muốn hỏi.', 'Tôi muốn hỏi.'],
+    ['vi', 'Hôm nay, mình mình sẽ đi.', 'Hôm nay, mình sẽ đi.'],
+    ['vi', 'Nhưng chúng tôi chúng tôi vẫn đi.', 'Nhưng chúng tôi vẫn đi.'],
+    ['en', 'We we agree.', 'We agree.'],
+    ['en', 'You you can come.', 'You can come.'],
+    ['de', 'Ich ich glaube schon.', 'Ich glaube schon.'],
+    ['de', 'Er er kommt.', 'Er kommt.'],
+  ]) {
+    for (const strict of [false, true]) {
+      const words = new Disfluency().clean(timed(input), { language, strict });
+      assert.equal(textOf(words), expected, input);
+    }
+  }
+});
+
+test('preserves ambiguous pronoun roles, quoted words and lexical repetitions', () => {
+  for (const [language, input] of [
+    ['vi', 'Họ hỏi tôi tôi nghĩ gì.'],
+    ['vi', 'Họ hỏi chúng tôi chúng tôi cần gì.'],
+    ['vi', '“Tôi” tôi viết hoa ở đây.'],
+    ['vi', 'Từ từ rồi tôi sẽ kể, vân vân.'],
+    ['en', 'I told you you were right.'],
+    ['en', 'Ta ta for now.'],
+    ['fr', 'Du du du da da da.'],
+  ]) {
+    const words = timed(input);
+    assert.deepEqual(new Disfluency().clean(words, { language }), words, input);
+  }
+});
+
+test('a live chunk can begin mid-clause or after a pause or speaker change', () => {
+  const cleaner = new Disfluency();
+  const words = timed('tôi tôi nghĩ gì');
+  const options = { language: 'vi', previousWord: { text: 'hỏi', endMs: 0 } };
+  assert.deepEqual(cleaner.clean(words, options), words);
+  const afterPause = { ...options, previousWord: { text: 'hỏi', endMs: words[0].startMs - 600 } };
+  assert.equal(textOf(cleaner.clean(words, afterPause)), 'tôi nghĩ gì');
+  words[0].speakerStart = true;
+  const newTurn = cleaner.clean(words, options);
+  assert.equal(textOf(newTurn), 'tôi nghĩ gì');
+  assert.equal(newTurn[0].speakerStart, true);
 });
 
 test('preserves repetitions that can carry emphasis or different grammatical roles', () => {
@@ -53,9 +117,70 @@ test('preserves repetitions that can carry emphasis or different grammatical rol
   ]) assert.equal(cleanText(text), text);
 });
 
+test('clean verbatim preserves both timed words in the Vietnamese expression “vân vân”', () => {
+  // Vietnamese auto-captions from youtube.com/watch?v=nA_nwPQubhg at 1:22 and 2:07.
+  for (const words of [
+    [
+      { text: 'vân', startMs: 81800, endMs: 81900 },
+      { text: 'vân.', startMs: 81900, endMs: 82600 },
+    ],
+    [
+      { text: 'vân', startMs: 127292, endMs: 127492 },
+      { text: 'vân.', startMs: 127492, endMs: 127992 },
+    ],
+  ]) {
+    for (const strict of [false, true]) {
+      assert.deepEqual(new Disfluency().clean(words, { strict }), words);
+    }
+  }
+});
+
 test('sees repeats through fillers', () => {
   assert.equal(cleanText("It's, um, it's surreal."), "It's surreal.");
   assert.equal(cleanText('but, uh, but here we are'), 'but here we are');
+});
+
+test('cut-off punctuation allows a restart and quotes still keep separate words', () => {
+  for (const strict of [false, true]) {
+    for (const mark of ['—', '-', ';']) {
+      const words = timed(`I${mark} I think`);
+      assert.deepEqual(new Disfluency().clean(words, { strict }), words.slice(1));
+    }
+    for (const input of ['By “I”, I mean myself.', 'They called it “you”— you heard them.']) {
+      const words = timed(input);
+      assert.deepEqual(new Disfluency().clean(words, { strict }), words);
+    }
+  }
+});
+
+test('a hesitation or lead-in can identify a false start at a chunk end or before a pause', () => {
+  for (const strict of [false, true]) {
+    for (const [input, expected] of [
+      ['so I I', 'so I'], ['I uh I', 'I'], ['with uh with', 'with'],
+      ['very very', 'very very'], ['vân vân', 'vân vân'], ['I told you you', 'I told you you'],
+    ]) {
+      const words = timed(input);
+      const cleaned = new Disfluency().clean(words, { strict });
+      assert.equal(textOf(cleaned), expected, input);
+      assert.equal(cleaned.at(-1).startMs, words.at(-1).startMs);
+    }
+    const words = timed('so I I');
+    words.push({ text: 'think', startMs: 2000, endMs: 2300 });
+    assert.equal(textOf(new Disfluency().clean(words, { strict })), 'so I think');
+  }
+});
+
+test('a final comma stays on the surviving copy of an unfinished restart', () => {
+  for (const [input, expected] of [
+    ["It's, um, it's, surreal.", "It's, surreal."],
+    ['but, uh, but, then we', 'but, then we'],
+    ['I was like, I was like, happy', 'I was like, happy'],
+    ['I am, I am, and proud of it.', 'I am, I am, and proud of it.'],
+  ]) {
+    for (const strict of [false, true]) {
+      assert.equal(textOf(new Disfluency().clean(timed(input), { strict })), expected, input);
+    }
+  }
 });
 
 test('repairs capitals and sentence punctuation', () => {
@@ -93,8 +218,8 @@ test('aggressive mode also drops discourse markers', () => {
 });
 
 test('drop option removes only the chosen kinds', () => {
-  assert.equal(cleanText('So, um, I I think', { drop: ['repeat'] }), 'So, um, I think');
-  assert.equal(cleanText('So, um, I I think', { drop: ['filler'] }), 'So I I think');
+  assert.equal(cleanText('So, um, I I I think', { drop: ['repeat'] }), 'So, um, I think');
+  assert.equal(cleanText('So, um, I I I think', { drop: ['filler'] }), 'So I I I think');
 });
 
 test('turns [Music] tags into a standalone ♪', () => {
@@ -229,13 +354,14 @@ test('repetition never crosses sentence, speaker, manual-cue or pause boundaries
   for (const boundary of [{ speakerStart: true }, { cueStart: true }, { estimated: true }]) {
     const words = timed('I I think');
     Object.assign(words[1], boundary);
-    assert.equal(new Disfluency().clean(words).map(w => w.text).join(' '), 'I I think');
+    assert.deepEqual(new Disfluency().clean(words), words);
   }
   const words = timed('I I think');
-  words[1].startMs = 2000;
-  words[1].endMs = 2200;
-  words[2].startMs = 2300;
-  assert.equal(new Disfluency().clean(words).map(w => w.text).join(' '), 'I I think');
+  for (const word of words.slice(1)) {
+    word.startMs += 2000;
+    word.endMs += 2000;
+  }
+  assert.deepEqual(new Disfluency().clean(words), words);
   assert.equal(cleanText('I um. I think'), 'I. I think');
 });
 
@@ -325,7 +451,7 @@ test('complete emphatic replies stay while unfinished repeated prefixes still cl
   for (const input of [
     'Yes, I am, I am.', 'He is, he is!', 'She was, she was.',
     'We are, we are', 'You have, you have.', 'Yes, I am, I am. Next question.',
-    'I am, I am, I am.',
+    'I am, I am, I am.', 'I am, I am, and proud of it.', 'I I I.', 'I I I',
   ]) assert.equal(cleanText(input), input);
   assert.equal(cleanText('I was like I was like happy'), 'I was like happy');
   assert.equal(cleanText('I was I was I was happy'), 'I was happy');

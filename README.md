@@ -40,7 +40,7 @@ remove the flowing-text distraction.
 - `src/core/json3-parser.js` — JSON3 → stable cues (rollup + streaming paths)
 - `src/core/cue-lookup.js` — binary-search `cueAtTime`
 - `src/core/chunker.js` — timed words → short chunks (batch + live)
-- `src/core/disfluency.js` — clean verbatim: drop fillers (en/de/vi) and repeats, `[Music]` → ♪ (strict: every `[…]` sound tag dropped), repair punctuation/timing
+- `src/core/disfluency.js` — cleans hesitation sounds and unfinished restarts, formats sound tags, and repairs punctuation and timing
 - `src/content/timedtext-tap.js` — captures the player's caption response
 - `src/content/live-source.js` — caption DOM → new words → live chunks
 - `src/content/track-provider.js` — track discovery + `fmt=json3` fetch
@@ -97,12 +97,20 @@ To disable: `chrome://extensions` → toggle off.
 
 ## Clean verbatim (on by default)
 
-Popup toggle or `Shift+C`. Drops hesitation fillers (*um, uh, er* · *äh, ähm* · *ờ, ừm*) and
-clear unfinished restarts (*I I I think*, *It's, um, it's*, *I was like I was like*), keeping
-the last copy. Matching stops at sentence ends, speaker changes, caption cues and pauses;
-ambiguous doubles (*you you*, *that that*) and emphasis (*no no*, *WHOA WHOA*) stay.
-Restart phrases up to four words are supported conservatively; this is not general sentence
-rewriting. Punctuation, opening quotes and capitals move onto neighbouring words. Short
+Popup toggle or `Shift+C`. Drops hesitation fillers (*um, uh, er* · *äh, ähm* · *ờ, ừm*).
+Ordinary doubled words stay, including *vân vân* and *very very*. When a speaker
+restarts with a personal pronoun, *tôi tôi nghĩ* becomes *tôi nghĩ*, *I I think*
+becomes *I think*, and *wir wir glauben* becomes *wir glauben*. The cleaner uses
+the caption track’s language (Vietnamese, English, or German) to recognize pronouns.
+For forms that can also be objects, it looks for the start of a clause. That keeps
+both copies in *họ hỏi tôi tôi nghĩ gì* and *I told you you were right*.
+Other words on the restart list need a hesitation between copies
+(*but, uh, but then*) or at least three attempts within a sentence. A live chunk can
+end partway through a restart, as in *so I I*. The cleaner keeps the final *I*.
+The cleaner also recognizes unfinished phrases up to four words long, such as
+*I had a I had a plan*. Repeated replies like *I am, I am.* stay intact.
+Matching stops at sentence ends, speaker changes, caption cues and pauses.
+Punctuation, opening quotes and capitals move onto neighbouring words. Short
 hesitations can extend the previous word, but new sentences, speaker turns and long pauses
 do not. YouTube's `>>` speaker markers stay visible beside the next surviving word:
 removing an empty turn collapses `>> [laughter] >> something` to `>> something` in Strict mode.
@@ -139,7 +147,7 @@ Same keys as YouTube's own captions:
 | `w` | Cycle background: frosted panel Clear → Light → Medium → Dark → Solid; Short box Off → 25–100% |
 | `h` | Word highlight on/off — off shows each caption plainly, without marking the spoken word |
 | `Alt+C` / `⌥C` | Switch style: Frosted ↔ Short |
-| `Shift+C` | Clean verbatim on/off — hide *um, uh* and stumbles like *I I I think* |
+| `Shift+C` | Clean verbatim on/off — hide fillers and false starts |
 | `Shift+L` | Toggle between the video's original captions and your preferred language |
 | `Shift+K` / `Shift+J` | Move the captions up (`K`) or down (`J`), vim-style, e.g. off subtitles burned into the video. Applies to the current video only and is never saved; the next video starts at the default position |
 

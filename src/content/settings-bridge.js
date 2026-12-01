@@ -196,8 +196,8 @@
       if (cleanKey) {
         const on = !current.clean;
         const message = !on ? 'Clean captions: off'
-          : current.cleanStrict ? 'Clean captions: strict (no um, uh, repeats, [sound tags])'
-            : 'Clean captions: on (no um, uh, repeats)';
+          : current.cleanStrict ? 'Clean captions: strict (hides fillers, false starts and sound tags)'
+            : 'Clean captions: on (hides fillers and false starts)';
         setting('clean', on, message);
         return;
       }

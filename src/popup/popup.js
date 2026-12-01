@@ -126,7 +126,7 @@
     $('highlight-hint').textContent = highlight ? 'Mark the spoken word' : 'Show each caption plainly';
     $('clean').setAttribute('aria-checked', String(state.clean));
     $('clean-hint').textContent = state.clean && state.cleanStrict
-      ? 'No um, no [Applause]' : 'No um, uh or “I I I”';
+      ? 'Also hide sound tags like [Applause]' : 'Hide fillers and false starts';
     $('clean-level').hidden = !state.clean;
     const cleanLevel = state.cleanStrict ? 'strict' : 'light';
     for (const b of levels) {
