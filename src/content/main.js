@@ -4,8 +4,16 @@
   // YouTube uses the compact button in some embedded players.
   const CC_BUTTON = '.ytp-subtitles-button, .ytmClosedCaptioningButtonButton';
 
+  const loadDep = (key, path) => {
+    if (globalThis.YTSC?.[key]) return globalThis.YTSC[key];
+    if (typeof require !== 'undefined') return require(path)[key];
+    return null;
+  };
+
   /**
-   * Composition root: wires provider/tap -> parser -> chunker -> lookup -> overlay.
+   * Composition root: wires provider/tap -> parser -> chunker -> lookup -> overlay,
+   * backed by TapCache (bounded download cache) and CaptionLanguageSwitcher
+   * (Shift+L selection heuristics & subtitles-menu learning).
    * Depends on abstractions (constructor injection) so tests can fake the player.
    *
    * `mode` is where the controller is:
@@ -30,32 +38,47 @@
       disfluency,
       lookup,
       overlay,
+      tapCache,
+      language,
       log = () => {},
       pollMs = 250,
     } = {}) {
       const NS = globalThis.YTSC || {};
+      const TapCache = loadDep('TapCache', './tap-cache.js');
+      const LanguageSwitcher = loadDep('CaptionLanguageSwitcher', './language-switcher.js');
       this.provider = provider || new NS.TrackProvider();
       this.parser = parser || new NS.Json3Parser();
       this.chunker = chunker || new NS.CaptionChunker();
       this.disfluency = disfluency || new NS.Disfluency();
       this.lookup = lookup || new NS.CueLookup();
       this.overlay = overlay || new NS.CaptionOverlay();
+      this.tapCache = tapCache || new TapCache();
+      this.language = language || new LanguageSwitcher({
+        provider: this.provider,
+        getVideoId: () => this.currentVideoId(),
+        getLoadedUrl: () => this.loadedUrl,
+        getTapFor: (id) => this.tapFor(id),
+        getBrowserLanguage: () => this.browserLanguage(),
+        getLearnedLanguage: () => this.learnedCaptionLanguage(),
+        isSwitchedOn: () => this.switchedOn(),
+        hasPendingSwitch: () => Boolean(this.pendingSelection),
+        isSwitching: () => this.languageSwitching,
+        onMenuCancelSwitch: () => {
+          this.tapSeq++;
+          this.settlePending('cancelled');
+        },
+        onReportManualLanguage: (lang) => this.reportManualLanguage(lang),
+      });
       this.log = log;
       this.pollMs = pollMs;
+
+      // Async state machine (modeled in docs/tla/StableCaptions.tla).
       this.mode = 'idle';
       this.gen = 0; // bumped by each navigation
       this.tapSeq = 0; // bumped by each tap, so an older tap refetch loses
       this.source = null; // 'tap' | 'fetch': where the installed timeline came from
-      this.live = null;
-      this.cues = []; // caption chunks
-      this.words = []; // timed words of the loaded track (re-chunked when settings change)
       this.loadedUrl = null;
       this.videoId = null;
-      this.raf = 0;
-      this.video = null;
-      this.originalSelection = null;
-      this.selectionVideoId = null;
-      this.startSeenFor = null; // video whose starting captions are already known or left behind
       this.languageSwitching = false;
       this.pendingSelection = null;
       this.selectionTimeoutMs = 10000;
@@ -64,19 +87,62 @@
       this.loadedSeq = 0; // tapSeq of the tap load that installed what is showing
       this.tapLoadSeq = 0; // tapSeq of the latest tap load started
       this.newestTapOrder = 0; // request order of the newest tap accepted
-      this.taps = []; // this video's tapped downloads, reused when the player answers from its cache
-      this.tapCacheLimit = 4;
-      this.tapCacheCharLimit = 1000000; // total UTF-16 code units, not eight unbounded bodies
-      this.activeCaptionLanguage = null;
-      this.captionChoiceAt = 0; // last trusted click on a caption row in YouTube's menu
-      this.captionChoiceMs = 5000;
-      this.applyingPlayerTrack = false;
-      this.toastTimer = 0;
+
+      // Active playback & UI state.
+      this.live = null;
+      this.cues = []; // caption chunks
+      this.words = []; // timed words of the loaded track (re-chunked when settings change)
+      this.raf = 0;
+      this.video = null;
+      this.ccObserver = null;
+      this.ccTarget = null;
       // Caption position (Shift+K up / Shift+J down, vim-style): for the current video only, never stored.
       this.liftVideoId = null;
       this.liftSteps = 0;
       this.liftRange = { min: 0, max: 14 };
     }
+
+    // ---- Collaborator bridges (keep TLA+/test hooks concise) ----
+
+    get taps() { return this.tapCache.entries; }
+    set taps(value) { this.tapCache.entries = value; }
+    get tapCacheLimit() { return this.tapCache.limit; }
+    set tapCacheLimit(value) { this.tapCache.limit = value; }
+    get tapCacheCharLimit() { return this.tapCache.charLimit; }
+    set tapCacheCharLimit(value) { this.tapCache.charLimit = value; }
+
+    get originalSelection() { return this.language.originalSelection; }
+    set originalSelection(value) { this.language.originalSelection = value; }
+    get activeCaptionLanguage() { return this.language.activeCaptionLanguage; }
+    set activeCaptionLanguage(value) { this.language.activeCaptionLanguage = value; }
+    get captionChoiceAt() { return this.language.captionChoiceAt; }
+    set captionChoiceAt(value) { this.language.captionChoiceAt = value; }
+
+    tapFor(videoId) { return this.tapCache.latestFor(videoId); }
+    rememberTap(entry) { this.tapCache.remember(entry); }
+    pruneTapCache(videoId) { this.tapCache.prune(videoId); }
+    clearTapCache() { this.tapCache.clear(); }
+    cachedTap(selection) {
+      return this.tapCache.findLast(this.currentVideoId(), (t) => this.entryMatchesSelection(t, selection));
+    }
+    resumeTap(videoId) { return this.tapCache.resume(videoId, this.resumeUrl); }
+
+    browserLanguage() { return globalThis.navigator?.language || ''; }
+    learnedCaptionLanguage() { return globalThis.document?.documentElement?.dataset?.ytscLearnedLanguage || ''; }
+    entryMatchesSelection(entry, selection) { return this.language.entryMatchesSelection(entry, selection); }
+    captureOriginalSelection(tracks) { return this.language.captureOriginalSelection(tracks); }
+    noteCaptionLanguage(lang) { this.language.noteCaptionLanguage(lang); }
+    noteLoadedCaption(url, source = null) { this.language.noteLoadedCaption(url, source); }
+    onCaptionMenuEvent(event) { this.language.onCaptionMenuEvent(event); }
+    captionMenuLabel(target) { return this.language.captionMenuLabel(target); }
+    armCaptionMenuChoice(label) { return this.language.armCaptionMenuChoice(label); }
+    captionMenuArmed() { return this.language.captionMenuArmed(); }
+    watchPlayer() { this.language.watchPlayer(); }
+    notePlayerTrackChoice(track) { this.language.notePlayerTrackChoice(track); }
+    learnManualSelection(entry, previousLanguage) { this.language.learnManualSelection(entry, previousLanguage); }
+    reportManualLanguage(language) { globalThis.YTSC.CaptionLanguageSwitcher.dispatchManualLanguage(language); }
+
+    // ---- Lifecycle & DOM wiring ----
 
     start() {
       window.addEventListener('yt-navigate-finish', () => this.reload());
@@ -98,20 +164,49 @@
       }
       // The master switch, "clean verbatim" and the style (chunk length) are popup
       // settings mirrored onto <html> by settings-bridge.js.
-      // aria-pressed on the CC button repaints while paused (no frame loop then).
       this.followStyle();
       new MutationObserver((records) => {
         const changed = (name) => records.some((r) => r.attributeName === name);
         if (changed('data-ytsc-enabled')) this.reload(); // switched off, or back on
         if (changed('data-ytsc-style')) this.followStyle();
         if (['data-ytsc-clean', 'data-ytsc-clean-strict', 'data-ytsc-style'].some(changed)) this.rechunk();
-        if (records.some((r) => r.target.matches?.(CC_BUTTON))) this.renderNow();
       }).observe(document.documentElement, {
         attributes: true,
-        subtree: true,
-        attributeFilter: ['data-ytsc-enabled', 'data-ytsc-clean', 'data-ytsc-clean-strict', 'data-ytsc-style', 'aria-pressed'],
+        attributeFilter: ['data-ytsc-enabled', 'data-ytsc-clean', 'data-ytsc-clean-strict', 'data-ytsc-style'],
       });
+      // Settings shortcuts in the isolated world ask overlay.js to show toasts here.
+      document.addEventListener('ytsc:toast', (e) => {
+        try {
+          const { text, durationMs } = JSON.parse(e.detail);
+          if (text) this.showToast(text, durationMs);
+        } catch { /* ignore malformed toast */ }
+      });
+      this.observeCcButton();
       this.reload();
+    }
+
+    /**
+     * Watches aria-pressed inside the player so toggling captions while paused
+     * repaints immediately—even when YouTube inserts or replaces the CC button—
+     * without observing the entire page subtree.
+     */
+    observeCcButton() {
+      if (typeof MutationObserver === 'undefined') return;
+      const target = document.querySelector('.html5-video-player') || document.querySelector(CC_BUTTON);
+      if (!target || target === this.ccTarget) return;
+      if (!this.ccObserver) {
+        this.ccObserver = new MutationObserver((records) => {
+          if (records.some((r) => r.target?.matches?.(CC_BUTTON))) this.renderNow();
+        });
+      }
+      this.ccObserver.disconnect();
+      this.ccObserver.observe(target, { attributes: true, subtree: true, attributeFilter: ['aria-pressed'] });
+      this.ccTarget = target;
+    }
+
+    disconnectCcObserver() {
+      this.ccObserver?.disconnect();
+      this.ccTarget = null;
     }
 
     onMediaEvent(e) {
@@ -119,17 +214,18 @@
       if (this.mode !== 'timeline' && this.mode !== 'live') return;
       this.video = e.target;
       this.overlay.mount(); // re-homes the overlay if YouTube rebuilt the player
+      this.observeCcButton();
       this.live?.observe();
       this.renderNow();
     }
 
     cleanEnabled() {
-      return document.documentElement.dataset.ytscClean === 'true';
+      return globalThis.document?.documentElement?.dataset?.ytscClean === 'true';
     }
 
     /** Options for Disfluency.clean: strict also drops "[Applause]"-style sound tags. */
     cleanOptions(language = this.activeCaptionLanguage) {
-      return { strict: document.documentElement.dataset.ytscCleanStrict === 'true', language };
+      return { strict: globalThis.document?.documentElement?.dataset?.ytscCleanStrict === 'true', language };
     }
 
     /**
@@ -169,10 +265,7 @@
       this.renderNow();
     }
 
-    tapFor(videoId) {
-      const entry = window.__ytscTimedtext;
-      return entry && entry.videoId === videoId ? entry : null;
-    }
+    // ---- Taps, switches & async race guards (modeled in docs/tla) ----
 
     /**
      * The player's own caption download. It is signed and in the language the
@@ -183,7 +276,7 @@
       if (entry.videoId !== this.currentVideoId()) {
         // The tap bridge publishes before the controller sees the event. Do not
         // let an unwanted mini-player/other-video response linger in that global.
-        if (globalThis.window?.__ytscTimedtext === entry) delete globalThis.window.__ytscTimedtext;
+        this.tapCache.dropLatest(entry);
         return;
       }
       this.rememberTap(entry);
@@ -251,38 +344,6 @@
         at: Date.now(),
       };
       return this.loadForSwitch(pending, entry, this.provider.fetchUrl(requestUrl));
-    }
-
-    rememberTap(entry) {
-      this.taps = this.taps.filter((t) => t.videoId === entry.videoId && t.url !== entry.url);
-      this.taps.push(entry);
-      this.pruneTapCache(entry.videoId);
-      // An oversized/evicted response still loads through onTap's local reference,
-      // but must not stay alive through the tap bridge's latest-entry global.
-      if (globalThis.window?.__ytscTimedtext === entry && !this.taps.includes(entry)) {
-        delete globalThis.window.__ytscTimedtext;
-      }
-    }
-
-    pruneTapCache(videoId) {
-      this.taps = this.taps.filter((entry) => entry.videoId === videoId);
-      let chars = this.taps.reduce((sum, entry) => sum + (entry.body?.length || 0), 0);
-      while (this.taps.length > this.tapCacheLimit || chars > this.tapCacheCharLimit) {
-        chars -= this.taps[0].body?.length || 0;
-        this.taps.shift();
-      }
-      const latest = globalThis.window?.__ytscTimedtext;
-      if (latest && latest.videoId !== videoId) delete globalThis.window.__ytscTimedtext;
-    }
-
-    clearTapCache() {
-      this.taps = [];
-      if (globalThis.window?.__ytscTimedtext) delete globalThis.window.__ytscTimedtext;
-    }
-
-    cachedTap(selection) {
-      const videoId = this.currentVideoId();
-      return this.taps.findLast((t) => t.videoId === videoId && this.entryMatchesSelection(t, selection)) || null;
     }
 
     settlePending(result) {
@@ -369,278 +430,6 @@
       return true;
     }
 
-    entryMatchesSelection(entry, selection) {
-      const { TrackProvider } = globalThis.YTSC;
-      try {
-        const u = new URL(entry.url, globalThis.location?.href || 'https://www.youtube.com/');
-        // Manual and ASR tracks share a language code; only `kind` tells them apart.
-        // A translation names its source track the same way, plus `tlang`.
-        const sameSource = TrackProvider.normalizeLanguage(u.searchParams.get('lang')) ===
-            TrackProvider.normalizeLanguage(selection.track.languageCode) &&
-          (u.searchParams.get('kind') || '') === (selection.track.kind || '');
-        const translated = u.searchParams.get('tlang');
-        if (selection.translationLanguage) {
-          return sameSource && TrackProvider.sameCaptionLanguage(translated, selection.translationLanguage);
-        }
-        return sameSource && !translated;
-      } catch {
-        return false;
-      }
-    }
-
-    onLanguageKey(e) {
-      if (e.key !== 'L' || !e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
-      const target = e.target;
-      if (target?.isContentEditable || target?.closest?.('input, textarea, select, [contenteditable]')) return;
-      if ((this.mode !== 'timeline' && this.mode !== 'live') || !this.captionsEnabled()) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      void this.toggleCaptionLanguage();
-    }
-
-    onPositionKey(e) {
-      // Shifted only: plain j and k are YouTube's rewind and pause (so is Caps Lock's K).
-      if (e.key !== 'K' && e.key !== 'J') return;
-      if (!e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return; // held down repeats
-      const target = e.target;
-      if (target?.isContentEditable || target?.closest?.('input, textarea, select, [contenteditable]')) return;
-      if ((this.mode !== 'timeline' && this.mode !== 'live') || !this.captionsEnabled()) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      this.moveCaptions(e.key === 'K' ? 1 : -1);
-    }
-
-    /** Nudges the captions for this video only; a new video starts at the default. */
-    moveCaptions(delta) {
-      this.followLiftVideo(this.currentVideoId());
-      this.liftRange.min = this.overlay.getMinLift();
-      const { min, max } = this.liftRange;
-      // Resizing or changing styles can shorten the range.
-      // Discard steps beyond the edge so reversing direction moves immediately.
-      const current = Math.min(max, Math.max(min, this.liftSteps));
-      const steps = Math.min(max, Math.max(min, current + delta));
-      this.liftSteps = steps;
-      this.overlay.setLift?.(steps, { delta, clamped: steps === current });
-      const where = steps === 0 ? 'default'
-        : steps === max ? 'highest'
-          : steps === min ? 'lowest'
-            : `${steps > 0 ? 'up' : 'down'} ${Math.abs(steps)}`;
-      this.showToast(`Caption position: ${where}`);
-    }
-
-    followLiftVideo(videoId) {
-      if (videoId === this.liftVideoId) return;
-      this.liftVideoId = videoId;
-      if (!this.liftSteps) return;
-      this.liftSteps = 0;
-      this.overlay.setLift?.(0);
-    }
-
-    browserLanguage() {
-      return globalThis.navigator?.language || '';
-    }
-
-    learnedCaptionLanguage() {
-      return globalThis.document?.documentElement?.dataset?.ytscLearnedLanguage || '';
-    }
-
-    preferredCaptionLanguage() {
-      return this.learnedCaptionLanguage() || this.browserLanguage();
-    }
-
-    noteCaptionLanguage(language) {
-      language = globalThis.YTSC.TrackProvider.normalizeLanguage(language);
-      if (!language) return;
-      this.activeCaptionLanguage = language;
-    }
-
-    noteLoadedCaption(url, source = null) {
-      this.noteCaptionLanguage(globalThis.YTSC.TrackProvider.languageFromUrl(url));
-      this.freezeOriginal(url, source);
-    }
-
-    /**
-     * Original means the captions the video started with, translation and
-     * manual/ASR track included. YouTube opens the next video in the language
-     * you just picked, so a first download in the preferred language must not
-     * become the track Shift+L restores: the player's default track, or the
-     * source behind a carried translation, stands in for it. A
-     * preferred-language placeholder is replaced once the real source is known.
-     */
-    freezeOriginal(url, source = null) {
-      const { TrackProvider } = globalThis.YTSC;
-      const videoId = this.currentVideoId();
-      if (!videoId) return;
-      const found = this.provider.getTracksWithSource
-        ? this.provider.getTracksWithSource()
-        : { tracks: this.provider.getTracks?.() || [], defaultTrack: null };
-      const tracks = found.tracks || [];
-      let defaultTrack = found.defaultTrack || null;
-      if (defaultTrack && !TrackProvider.sameVideo(defaultTrack, videoId)) defaultTrack = null;
-      // Compare with the language Shift+L would show, not the raw request:
-      // a carried pt-BR translation is the preference of a pt-PT browser when
-      // pt-BR is the auto-translation YouTube offers.
-      const preferred = this.resolvePreferred(found).language;
-      const prior = this.selectionVideoId === videoId ? this.originalSelection : null;
-      const observed = (url && TrackProvider.selectionFromUrl(url, tracks)) || null;
-      const videoOwn = (seen) => (defaultTrack
-        ? { track: defaultTrack, translationLanguage: null }
-        : TrackProvider.videoOriginal({ observed: seen, preferred }));
-      // The player's first download of this video is how it started. Our own
-      // fetch is only a guess, and a Shift+L switch or menu choice is not a start.
-      const starting = Boolean(observed) && source === 'tap' && this.startSeenFor !== videoId &&
-        !this.pendingSelection && !this.captionMenuArmed();
-      let selection;
-      if (starting) {
-        this.startSeenFor = videoId;
-        selection = this.isPreferredSelection(observed, preferred) ? videoOwn(observed) : observed;
-      } else {
-        // A source track, once known, stays the original. Later menu languages
-        // update the preference and must not replace it. A preferred-language
-        // placeholder can still give way to the real source.
-        if (prior && !this.isPreferredSelection(prior, preferred)) return;
-        selection = videoOwn(observed || prior);
-      }
-      if (!selection?.track) return;
-      this.selectionVideoId = videoId;
-      this.originalSelection = selection;
-    }
-
-    isPreferredSelection(selection, preferred) {
-      if (!selection?.track) return false;
-      const visible = selection.translationLanguage || selection.track.languageCode;
-      return globalThis.YTSC.TrackProvider.sameCaptionLanguage(visible, preferred);
-    }
-
-    /**
-     * A caption row in YouTube's settings menu, not a quality or speed row.
-     * Only a trusted click or Enter/Space counts: the player's own downloads
-     * are not a choice.
-     */
-    onCaptionMenuEvent(event) {
-      if (!event?.isTrusted || !this.switchedOn()) return; // off: YouTube's menu is its own
-      if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
-      if (event.type === 'keydown' && event.repeat) return;
-      const label = this.captionMenuLabel(event.target);
-      if (!label) return;
-      this.watchPlayer();
-      this.armCaptionMenuChoice(label);
-    }
-
-    captionMenuLabel(target) {
-      const item = target?.closest?.('.ytp-menuitem');
-      if (!item?.closest?.('.ytp-settings-menu, .ytp-popup')) return '';
-      return item.querySelector?.('.ytp-menuitem-label')?.textContent?.trim() || '';
-    }
-
-    armCaptionMenuChoice(label) {
-      const found = this.provider.getTracksWithSource
-        ? this.provider.getTracksWithSource()
-        : { tracks: this.provider.getTracks?.() || [], translationLanguages: [] };
-      const { TrackProvider } = globalThis.YTSC;
-      if (!TrackProvider.matchesCaptionLabel(label, found.tracks, found.translationLanguages)) return false;
-      this.captionChoiceAt = Date.now();
-      return true;
-    }
-
-    captionMenuArmed() {
-      return this.captionChoiceAt > 0 && Date.now() - this.captionChoiceAt < this.captionChoiceMs;
-    }
-
-    /**
-     * YouTube applies a menu choice through setOption. Wrapping it catches the
-     * language even when the signed download is slow. Calls with no preceding
-     * caption-menu gesture are the player's own, and are ignored.
-     */
-    watchPlayer() {
-      const player = this.provider.getPlayer?.();
-      if (!player || player.__ytscSetOption || typeof player.setOption !== 'function') return;
-      const original = player.setOption.bind(player);
-      const controller = this;
-      player.setOption = function (module, option, value) {
-        const result = original(module, option, value);
-        if (module === 'captions' && option === 'track') controller.notePlayerTrackChoice(value);
-        return result;
-      };
-      player.__ytscSetOption = true;
-    }
-
-    notePlayerTrackChoice(track) {
-      if (this.applyingPlayerTrack || !this.captionMenuArmed() || !this.switchedOn()) return;
-      const language = globalThis.YTSC.TrackProvider.normalizeLanguage(
-        track?.translationLanguage?.languageCode || track?.languageCode
-      );
-      if (!language) return;
-      this.captionChoiceAt = 0;
-      // Downloads after a menu choice show that choice, not how the video started.
-      this.startSeenFor = this.currentVideoId();
-      // A menu choice made while Shift+L waits wins: stop waiting so its download
-      // loads like any other, and learn it now. A download of the shortcut's
-      // language still in flight must not land after it.
-      if (this.pendingSelection) {
-        this.tapSeq++;
-        this.settlePending('cancelled');
-      }
-      this.reportManualLanguage(language);
-    }
-
-    learnManualSelection(entry, previousLanguage) {
-      if (this.languageSwitching || this.pendingSelection || !this.captionMenuArmed()) return;
-      const selected = globalThis.YTSC.TrackProvider.languageFromUrl(entry.url);
-      // A refetch of the language already showing leaves the gesture armed for
-      // the download of the row the user actually picked.
-      if (!selected || selected === previousLanguage) return;
-      this.captionChoiceAt = 0;
-      this.reportManualLanguage(selected);
-    }
-
-    reportManualLanguage(language) {
-      // document is shared with the isolated-world bridge; each world's window is not.
-      // A JSON string crosses where a detail object does not (notably Firefox).
-      const target = globalThis.document;
-      if (!target?.dispatchEvent) return;
-      target.dispatchEvent(new CustomEvent('ytsc:manual-caption-language', {
-        detail: JSON.stringify({ language }),
-      }));
-    }
-
-    languageName(code) {
-      try {
-        return new Intl.DisplayNames([this.browserLanguage() || 'en'], { type: 'language' }).of(code) || code;
-      } catch {
-        return code;
-      }
-    }
-
-    captureOriginalSelection(tracks) {
-      const videoId = this.currentVideoId();
-      const tapped = this.tapFor(videoId);
-      this.freezeOriginal(this.loadedUrl || tapped?.url);
-      // Downloads after this press come from the shortcut, not from how the video started.
-      this.startSeenFor = videoId;
-      if (this.selectionVideoId === videoId && this.originalSelection) return this.originalSelection;
-      let selection = globalThis.YTSC.TrackProvider.selectionFromUrl(this.loadedUrl || tapped?.url, tracks);
-      if (!selection) {
-        const player = this.provider.getPlayer?.();
-        try {
-          // The player reports an auto-translation on the track itself.
-          const current = player?.getOption?.('captions', 'track');
-          const sameKind = (t) => (t.kind || '') === (current?.kind || '');
-          const track = current?.languageCode &&
-            (this.provider.pickLanguage(tracks.filter(sameKind), current.languageCode) ||
-              this.provider.pickLanguage(tracks, current.languageCode));
-          if (track) selection = { track, translationLanguage: current.translationLanguage?.languageCode || null };
-        } catch { /* use the provider's default below */ }
-      }
-      if (!selection) selection = { track: this.provider.pickBest(tracks), translationLanguage: null };
-      this.selectionVideoId = videoId;
-      this.originalSelection = selection.track ? selection : null;
-      if (this.originalSelection && !this.activeCaptionLanguage) {
-        this.noteCaptionLanguage(this.originalSelection.translationLanguage || this.originalSelection.track.languageCode);
-      }
-      return this.originalSelection;
-    }
-
     /**
      * Switches the player itself, like its own subtitles menu, so a later download
      * (CC toggled, player rebuilt) brings back the same language instead of the old
@@ -651,10 +440,6 @@
     switchPlayerCaptions(selection) {
       const player = this.provider.getPlayer?.();
       if (!player || typeof player.setOption !== 'function') return null;
-      const track = { languageCode: selection.track.languageCode };
-      if (selection.track.kind) track.kind = selection.track.kind;
-      // The player takes auto-translation on the track, not as a separate option.
-      if (selection.translationLanguage) track.translationLanguage = { languageCode: selection.translationLanguage };
       // The player may answer a track it loaded before from its cache, without a download.
       const cached = this.cachedTap(selection);
       const pending = { selection, videoId: this.currentVideoId() };
@@ -662,16 +447,12 @@
       this.settlePending(false);
       this.pendingSelection = pending;
       this.tapSeq++; // a tap refetch still in flight is for the language we are leaving
-      this.watchPlayer();
-      this.applyingPlayerTrack = true;
       try {
-        player.setOption('captions', 'track', track);
+        this.language.applyTrack(player, selection);
       } catch (err) {
         this.settlePending(false);
         this.log(`[ytsc] player language switch failed: ${err?.message || err}`);
         return null;
-      } finally {
-        this.applyingPlayerTrack = false;
       }
       // The player is on this track now, even if its download has not arrived.
       this.noteCaptionLanguage(selection.translationLanguage || selection.track.languageCode);
@@ -700,65 +481,6 @@
       return loaded;
     }
 
-    /**
-     * True when the captions on screen are the resolved preferred selection.
-     * An exact track (zh-Hans) does not count as its sibling (zh-Hant). A base
-     * track still counts for a regional code when no exact track exists (en for en-US).
-     */
-    showingPreferred(selection) {
-      const { TrackProvider } = globalThis.YTSC;
-      const visible = TrackProvider.normalizeLanguage(
-        selection?.translationLanguage || selection?.track?.languageCode
-      );
-      const active = TrackProvider.normalizeLanguage(this.activeCaptionLanguage);
-      if (!active || !visible) return false;
-      if (active === visible) return true;
-      const requested = TrackProvider.normalizeLanguage(this.preferredCaptionLanguage());
-      if (requested === visible) return false;
-      return TrackProvider.sameCaptionLanguage(active, visible);
-    }
-
-    /**
-     * What the preferred language becomes on this video: a matching track, else
-     * the auto-translate language YouTube offers for it (pt-PT can become
-     * pt-BR). `language` is that visible code, or the request when nothing matches.
-     */
-    resolvePreferred(found) {
-      const requested = this.preferredCaptionLanguage();
-      if (!requested) return { requested, direct: null, supported: null, languages: [], language: '' };
-      const direct = this.provider.pickLanguage(found.tracks || [], requested);
-      const languages = found.translationLanguages || [];
-      const supported = direct ? null : this.provider.findTranslationLanguage(languages, requested);
-      const language = direct?.languageCode || supported?.languageCode || requested;
-      return { requested, direct, supported, languages, language };
-    }
-
-    /** The preferred-language selection, or an error toast string. */
-    preferredSelection(found, original) {
-      const { requested, direct, supported, languages } = this.resolvePreferred(found);
-      if (!requested) return { error: 'Caption language unavailable' };
-      if (direct) return { selection: { track: direct, translationLanguage: null } };
-      if (languages.length && !supported) {
-        return { error: `${this.languageName(requested)} captions unavailable` };
-      }
-      return {
-        selection: {
-          track: original.track,
-          translationLanguage: supported?.languageCode || requested,
-        },
-      };
-    }
-
-    showingSelection(selection) {
-      if (!selection?.track || !this.loadedUrl) return false;
-      if (!this.entryMatchesSelection({ url: this.loadedUrl }, selection)) return false;
-      // The player can already be on another language while the previous download's
-      // URL is still the one we loaded. Trust the language we last asked for.
-      const { TrackProvider } = globalThis.YTSC;
-      const visible = TrackProvider.normalizeLanguage(selection.translationLanguage || selection.track.languageCode);
-      return !this.activeCaptionLanguage || TrackProvider.sameCaptionLanguage(this.activeCaptionLanguage, visible);
-    }
-
     async toggleCaptionLanguage() {
       if (this.languageSwitching) return;
       this.languageSwitching = true;
@@ -770,25 +492,16 @@
         const found = this.provider.getTracksWithSource
           ? this.provider.getTracksWithSource()
           : { tracks: this.provider.getTracks(), translationLanguages: [] };
-        const original = this.captureOriginalSelection(found.tracks);
-        if (!original) {
-          this.showToast('No captions available');
+        const plan = this.language.planToggle(found);
+        if (plan.error) {
+          this.showToast(plan.error);
           return;
         }
-        const preferred = this.preferredSelection(found, original);
-        if (preferred.error) {
-          this.showToast(preferred.error);
+        if (plan.alreadyShowing) {
+          this.showToast(`Captions: ${plan.name}`);
           return;
         }
-        // Follow the resolved selection on screen. A different script or region
-        // with its own track is not already the preferred language.
-        const selection = this.showingPreferred(preferred.selection) ? original : preferred.selection;
-        if (this.showingSelection(selection)) {
-          const name = this.languageName(selection.translationLanguage || selection.track.languageCode);
-          this.showToast(`Captions: ${name}`);
-          return;
-        }
-        const loading = this.switchPlayerCaptions(selection);
+        const loading = this.switchPlayerCaptions(plan.selection);
         if (!loading) {
           this.showToast('Could not switch caption language');
           return;
@@ -796,33 +509,72 @@
         const loaded = await loading;
         // A caption-menu choice replaced this switch; YouTube shows its own selection.
         if (loaded === 'cancelled' || videoId !== this.currentVideoId()) return;
-        const name = this.languageName(selection.translationLanguage || selection.track.languageCode);
-        const autoTranslated = Boolean(selection.translationLanguage);
+        const autoTranslated = Boolean(plan.selection.translationLanguage);
         this.showToast(loaded
-          ? `Captions: ${name}${autoTranslated ? ' (auto-translated)' : ''}`
-          : `${name} captions did not load`);
+          ? `Captions: ${plan.name}${autoTranslated ? ' (auto-translated)' : ''}`
+          : `${plan.name} captions did not load`);
       } finally {
         this.languageSwitching = false;
       }
     }
 
-    showToast(text) {
-      const player = this.overlay.el?.parentElement || document.querySelector('.html5-video-player');
-      if (!player) return;
-      let el = document.getElementById('ytsc-toast');
-      if (!el) {
-        el = document.createElement('div');
-        el.id = 'ytsc-toast';
-        player.appendChild(el);
-      }
-      el.textContent = text;
-      el.classList.add('ytsc-toast-visible');
-      clearTimeout(this.toastTimer);
-      // settings-bridge.js shows this toast too, with its own timer: hide only our message.
-      this.toastTimer = setTimeout(() => {
-        if (el.textContent === text) el.classList.remove('ytsc-toast-visible');
-      }, 1600);
+    // ---- Keyboard shortcuts & position ----
+
+    onLanguageKey(e) {
+      if (e.key !== 'L' || !e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+      if (this._isTyping(e.target)) return;
+      if ((this.mode !== 'timeline' && this.mode !== 'live') || !this.captionsEnabled()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void this.toggleCaptionLanguage();
     }
+
+    onPositionKey(e) {
+      // Shifted only: plain j and k are YouTube's rewind and pause (so is Caps Lock's K).
+      if (e.key !== 'K' && e.key !== 'J') return;
+      if (!e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return; // held down repeats
+      if (this._isTyping(e.target)) return;
+      if ((this.mode !== 'timeline' && this.mode !== 'live') || !this.captionsEnabled()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.moveCaptions(e.key === 'K' ? 1 : -1);
+    }
+
+    _isTyping(target) {
+      return Boolean(target?.isContentEditable || target?.closest?.('input, textarea, select, [contenteditable]'));
+    }
+
+    /** Nudges the captions for this video only; a new video starts at the default. */
+    moveCaptions(delta) {
+      this.followLiftVideo(this.currentVideoId());
+      this.liftRange.min = this.overlay.getMinLift();
+      const { min, max } = this.liftRange;
+      // Resizing or changing styles can shorten the range.
+      // Discard steps beyond the edge so reversing direction moves immediately.
+      const current = Math.min(max, Math.max(min, this.liftSteps));
+      const steps = Math.min(max, Math.max(min, current + delta));
+      this.liftSteps = steps;
+      this.overlay.setLift?.(steps, { delta, clamped: steps === current });
+      const where = steps === 0 ? 'default'
+        : steps === max ? 'highest'
+          : steps === min ? 'lowest'
+            : `${steps > 0 ? 'up' : 'down'} ${Math.abs(steps)}`;
+      this.showToast(`Caption position: ${where}`);
+    }
+
+    followLiftVideo(videoId) {
+      if (videoId === this.liftVideoId) return;
+      this.liftVideoId = videoId;
+      if (!this.liftSteps) return;
+      this.liftSteps = 0;
+      this.overlay.setLift?.(0);
+    }
+
+    showToast(text, durationMs = 1600) {
+      this.overlay.showToast?.(text, durationMs);
+    }
+
+    // ---- Navigation & track loading ----
 
     currentVideoId() {
       try {
@@ -881,11 +633,7 @@
       this.stop();
       this.mode = 'loading';
       if (this.videoId !== videoId) {
-        this.originalSelection = null;
-        this.selectionVideoId = null;
-        this.startSeenFor = null;
-        this.activeCaptionLanguage = null;
-        this.captionChoiceAt = 0;
+        this.language.resetForVideo();
         this.settlePending(false);
         this.pruneTapCache(videoId);
         this.tapSeq++; // a tap load from an earlier visit must not land on this one
@@ -931,6 +679,8 @@
       }
     }
 
+    // ---- Playback loop & live mode ----
+
     /** Follows the player's own CC toggle (the `c` key or the CC button). */
     captionsEnabled() {
       const button = document.querySelector(CC_BUTTON);
@@ -944,6 +694,7 @@
 
     attachVideo() {
       this.video = document.querySelector('video.html5-main-video');
+      this.observeCcButton();
       this.renderNow();
     }
 
@@ -986,6 +737,7 @@
       this.stop();
       this.mode = 'live';
       this.overlay.mount();
+      this.observeCcButton();
       this.log('[ytsc] live mode: stabilizing native captions (enable CC in player)');
       let previousWord = null;
       this.live = new DomSource({
@@ -1050,20 +802,16 @@
       }
       this.settlePending('cancelled'); // a Shift+L switch in flight: no toast, YouTube's captions show
       this.stop();
+      this.disconnectCcObserver();
       this.mode = 'off';
       this.overlay.destroy();
       this.pruneTapCache(videoId);
     }
 
-    /** The kept download to show when switched back on: what was showing, else the newest. */
-    resumeTap(videoId) {
-      const mine = this.taps.filter((t) => t.videoId === videoId);
-      return mine.findLast((t) => t.url === this.resumeUrl) || mine.at(-1) || null;
-    }
-
     /** Nothing of ours to show: remove the overlay and give native captions back. */
     release(mode) {
       this.stop();
+      this.disconnectCcObserver();
       this.clearTapCache();
       this.mode = mode;
       this.overlay.destroy();

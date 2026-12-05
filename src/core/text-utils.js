@@ -135,10 +135,6 @@
       return segs.map((s) => s.utf8 || '').join('');
     }
 
-    static eventText(event) {
-      return TextUtils.normalize(TextUtils.rawEventText(event));
-    }
-
     static isRollupBreak(event) {
       return Boolean(event?.aAppend) && /^\s*\n\s*$/u.test(TextUtils.rawEventText(event));
     }

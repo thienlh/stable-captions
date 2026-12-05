@@ -44,7 +44,9 @@ remove the flowing-text distraction.
 - `src/content/timedtext-tap.js` — captures the player's caption response
 - `src/content/live-source.js` — caption DOM → new words → live chunks
 - `src/content/track-provider.js` — track discovery + `fmt=json3` fetch
-- `src/content/overlay.js` — DOM rendering only
+- `src/content/tap-cache.js` — bounded per-video tap cache and global cleanup
+- `src/content/language-switcher.js` — `Shift+L` language resolution, original-track freezing and subtitles-menu learning
+- `src/content/overlay.js` — DOM rendering and toast lifecycle only
 - `src/content/settings-bridge.js` — popup settings + local language learning → `<html>`, font registration (isolated world)
 - `src/core/settings.js` — settings vocabulary (keys, defaults, sizes, levels, labels) shared by popup and bridge
 - `src/core/language-preference.js` — latest-choice, local-only language preference model

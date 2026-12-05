@@ -158,23 +158,12 @@
     return !cc || cc.getAttribute('aria-pressed') !== 'false';
   };
 
-  let toastTimer = 0;
+  // document is shared with the MAIN world; overlay.js owns #ytsc-toast so both
+  // worlds share one element and one timer. A JSON string crosses where an object does not (Firefox).
   const toast = (text) => {
-    const player = document.getElementById('ytsc-overlay')?.parentElement;
-    if (!player) return;
-    let el = document.getElementById('ytsc-toast');
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'ytsc-toast';
-      player.appendChild(el);
-    }
-    el.textContent = text;
-    el.classList.add('ytsc-toast-visible');
-    clearTimeout(toastTimer);
-    // main.js (page world) shows this toast too, with its own timer: hide only our message.
-    toastTimer = setTimeout(() => {
-      if (el.textContent === text) el.classList.remove('ytsc-toast-visible');
-    }, 1200);
+    document.dispatchEvent(new CustomEvent('ytsc:toast', {
+      detail: JSON.stringify({ text, durationMs: 1200 }),
+    }));
   };
 
   const setting = (key, value, message) => {

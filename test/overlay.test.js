@@ -376,3 +376,50 @@ test('styles.css shows a dotted resting-position guide only while YouTube contro
   assert.match(css, /html\[data-ytsc-style="boring"\] #ytsc-guide \.ytsc-guide-inner::before/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 });
+
+test('showToast owns a single #ytsc-toast element, resets its timer, and cleans up on destroy', async () => {
+  const overlay = new CaptionOverlay();
+  overlay.mount();
+  overlay.showToast('First', 20);
+  assert.equal(overlay.toast.id, 'ytsc-toast');
+  assert.equal(overlay.toast.textContent, 'First');
+  assert.equal(overlay.toast.classList.contains('ytsc-toast-visible'), true);
+
+  overlay.showToast('Second', 25);
+  assert.equal(player.children.filter((c) => c.id === 'ytsc-toast').length, 1);
+  assert.equal(overlay.toast.textContent, 'Second');
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(overlay.toast.classList.contains('ytsc-toast-visible'), false);
+
+  overlay.showToast('Before destroy', 5000);
+  overlay.destroy();
+  assert.equal(overlay.toast, null);
+  assert.equal(player.children.some((c) => c.id === 'ytsc-toast'), false);
+});
+
+test('mount re-homes an existing toast into a rebuilt player so the detached player is not retained', () => {
+  const overlay = new CaptionOverlay();
+  const origQuery = document.querySelector;
+  let activePlayer = player;
+  document.querySelector = (selector) => (selector === '.html5-video-player' ? activePlayer : null);
+  try {
+    overlay.mount();
+    overlay.showToast('Style: Short', 20);
+    assert.equal(overlay.toast.parentNode, player);
+
+    // YouTube replaces the player element; the old player is detached.
+    const nextPlayer = root.appendChild(new FakeElement('div'));
+    player.remove();
+    activePlayer = nextPlayer;
+
+    overlay.mount();
+    assert.equal(overlay.el.parentNode, nextPlayer);
+    assert.equal(overlay.guide.parentNode, nextPlayer);
+    assert.equal(overlay.toast.parentNode, nextPlayer, 'toast moves to the new player instead of retaining the old one');
+    assert.equal(player.children.includes(overlay.toast), false);
+  } finally {
+    overlay.destroy();
+    if (!player.isConnected) root.appendChild(player);
+    document.querySelector = origQuery;
+  }
+});

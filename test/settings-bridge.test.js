@@ -23,18 +23,32 @@ function load({ root, fetch: fetchImpl, stored = {}, embedUrl }) {
   };
   const calls = [];
   const messages = [];
+  const dispatched = [];
+  let keydownHandler;
   let onMessage;
   const sandbox = {
+    Element: class {},
+    CustomEvent: class {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    },
     document: {
       documentElement,
       createElement(tag) { return { tagName: tag, textContent: '' }; },
+      getElementById(id) { return id === 'ytsc-overlay' ? {} : null; },
+      querySelector() { return { getAttribute: () => 'true' }; },
       addEventListener() {},
+      dispatchEvent(event) { dispatched.push(event); },
     },
     fetch(url) {
       calls.push(url);
       return fetchImpl(url);
     },
-    window: { addEventListener() {} },
+    window: {
+      addEventListener(type, fn) { if (type === 'keydown') keydownHandler = fn; },
+    },
     chrome: {
       runtime: {
         getURL: (file) => root + file,
@@ -64,6 +78,8 @@ function load({ root, fetch: fetchImpl, stored = {}, embedUrl }) {
   return {
     onMessage,
     messages,
+    dispatched,
+    keydownHandler,
     nodes,
     documentElement,
     calls,
@@ -170,4 +186,30 @@ test("Chrome and Firefox never get Short's pink, even if it was stored", async (
     await flush();
     assert.equal(documentElement.dataset.ytscTiktokColor, undefined, root);
   }
+});
+
+test('settings shortcuts ask the page world to show a toast via ytsc:toast', async () => {
+  const { keydownHandler, dispatched, documentElement } = load({
+    root: 'chrome-extension://id/',
+    fetch: () => Promise.resolve({ ok: true, text: () => Promise.resolve('') }),
+  });
+  await flush();
+  await flush();
+  let prevented = false;
+  keydownHandler({
+    key: 'h',
+    shiftKey: false,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    repeat: false,
+    target: null,
+    preventDefault() { prevented = true; },
+    stopImmediatePropagation() {},
+  });
+  assert.equal(prevented, true);
+  assert.equal(documentElement.dataset.ytscHighlight, 'false');
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].type, 'ytsc:toast');
+  assert.deepEqual(JSON.parse(dispatched[0].detail), { text: 'Word highlight: off', durationMs: 1200 });
 });

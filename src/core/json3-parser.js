@@ -12,123 +12,15 @@
   };
 
   /**
-   * Turns a YouTube timedtext JSON3 payload into stable subtitle cues.
-   * Handles two real shapes:
-   *  1. rollup rows (aAppend + "\n" separators) -> pair rows into 2-line cues
-   *  2. streaming windows (growing/overlapping text) -> merge into phrase cues
-   * Single responsibility: JSON3 -> cues. No DOM, no fetch.
+   * Turns a YouTube timedtext JSON3 payload into timed words for the chunker.
+   * Handles ASR per-word offsets, rolling ASR windows, and manual caption lines.
+   * Single responsibility: JSON3 -> timed words. No DOM, no fetch.
    */
   class Json3Parser {
     constructor({ textUtils = null, merger = null } = {}) {
       this.text = textUtils || loadDep('TextUtils', './text-utils.js');
       this.merger = merger || new (loadDep('RollingTextMerger', './rolling-merger.js'))();
     }
-
-    parse(payload) {
-      if (!Array.isArray(payload?.events)) return [];
-      const events = [...payload.events].sort(
-        (a, b) => Number(a?.tStartMs || 0) - Number(b?.tStartMs || 0)
-      );
-
-      const rollup = this._parseRollup(events);
-      if (rollup && rollup.length) return this._index(rollup);
-
-      return this._index(this._parseStreaming(events));
-    }
-
-    // ---- rollup path ----
-
-    _parseRollup(events) {
-      const rows = [];
-      let sawBreak = false;
-
-      for (const event of events) {
-        if (this.text.isRollupBreak(event)) {
-          sawBreak = true;
-          continue;
-        }
-        const text = this.text.eventText(event);
-        const startMs = Number(event?.tStartMs);
-        if (!text || !Number.isFinite(startMs)) continue;
-        rows.push({ startMs, endMs: this._eventEndMs(event, startMs), text });
-      }
-
-      if (!sawBreak || rows.length < 2) return null;
-
-      const cues = [];
-      for (let i = 0; i < rows.length; i += 2) {
-        const first = rows[i];
-        const second = rows[i + 1];
-        const next = rows[i + 2];
-        const text = second
-          ? this.text.normalize(`${first.text} ${second.text}`)
-          : first.text;
-        const naturalEnd = Math.max(first.endMs, second?.endMs || 0);
-        const nextStart = next?.startMs;
-        const endMs =
-          Number.isFinite(nextStart) && nextStart > first.startMs
-            ? nextStart
-            : naturalEnd > first.startMs
-              ? naturalEnd
-              : first.startMs + 1800;
-        cues.push({ startMs: first.startMs, endMs, text });
-      }
-      return cues;
-    }
-
-    // ---- streaming path ----
-
-    _parseStreaming(events) {
-      const raw = events
-        .map((event) => {
-          const text = this.text.eventText(event);
-          const startMs = Number(event?.tStartMs);
-          if (!text || !Number.isFinite(startMs)) return null;
-          return {
-            startMs,
-            endMs: this._eventEndMs(event, startMs),
-            text,
-            append: Boolean(event?.aAppend),
-          };
-        })
-        .filter(Boolean);
-
-      // Fill missing durations from the next cue (read-frog #2235 lesson:
-      // never use a fixed 200ms; ASR events carry real durations).
-      raw.forEach((event, i) => {
-        if (event.endMs <= event.startMs) {
-          const nextStart = raw[i + 1]?.startMs;
-          event.endMs = nextStart > event.startMs ? nextStart : event.startMs + 1800;
-        }
-      });
-
-      const cues = [];
-      for (const event of raw) {
-        const prev = cues[cues.length - 1];
-        const mergedText = prev ? this.merger.merge(prev.text, event.text) : event.text;
-        const mergedWords = this.text.splitWords(mergedText).length;
-        const gap = prev ? event.startMs - prev.endMs : Infinity;
-
-        const shouldMerge =
-          prev &&
-          (event.append ||
-            (gap <= 450 &&
-              gap >= -900 &&
-              !this.text.sentenceIsComplete(prev.text) &&
-              mergedWords <= 16 &&
-              mergedText.length <= 140));
-
-        if (shouldMerge) {
-          prev.text = mergedText;
-          prev.endMs = Math.max(prev.endMs, event.endMs);
-        } else {
-          cues.push({ startMs: event.startMs, endMs: event.endMs, text: event.text });
-        }
-      }
-      return cues;
-    }
-
-    // ---- word path (feeds the chunker) ----
 
     /**
      * JSON3 -> flat list of timed words { text, startMs, endMs }.
@@ -422,10 +314,6 @@
       );
       const dur = Math.max(eventDur, segEnd);
       return startMs + (dur > 0 ? dur : 0);
-    }
-
-    _index(cues) {
-      return cues.map((cue, index) => ({ ...cue, index }));
     }
   }
 

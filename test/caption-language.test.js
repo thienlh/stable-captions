@@ -1,6 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 require('../src/content/track-provider.js');
+require('../src/content/tap-cache.js');
+require('../src/content/language-switcher.js');
 require('../src/content/main.js');
 
 const { TrackProvider, StableCaptionsController } = globalThis.YTSC;

@@ -5,12 +5,12 @@
   "license": "GPL-3.0-only",
   "type": "commonjs",
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test test/*.test.js",
     "memory": "node scripts/memory-benchmark.js",
     "memory:chrome": "node scripts/browser-memory-chrome.js",
-    "firefox": "npx --yes web-ext run --source-dir . --ignore-files .context dist _site site test playground design docs scripts safari package.json README.md --start-url https://www.youtube.com",
-    "firefox:lint": "npx --yes web-ext lint --source-dir . --ignore-files .context dist _site site test playground design docs scripts safari package.json README.md",
-    "firefox:build": "npx --yes web-ext build --source-dir . --artifacts-dir dist --overwrite-dest --ignore-files .context dist _site site test playground design docs scripts safari package.json README.md",
+    "firefox": "npx --yes web-ext run --source-dir . --ignore-files .context dist _site site test playground design docs scripts safari package.json README.md fonts/Caveat-Bold-new-free.woff2 --start-url https://www.youtube.com",
+    "firefox:lint": "npx --yes web-ext lint --source-dir . --ignore-files .context dist _site site test playground design docs scripts safari package.json README.md fonts/Caveat-Bold-new-free.woff2",
+    "firefox:build": "npx --yes web-ext build --source-dir . --artifacts-dir dist --overwrite-dest --ignore-files .context dist _site site test playground design docs scripts safari package.json README.md fonts/Caveat-Bold-new-free.woff2",
     "chrome:build": "node scripts/build-chrome.js",
     "safari:build": "node scripts/build-safari.js",
     "safari:xcode": "npm run safari:build && xcrun safari-web-extension-converter dist/safari --project-location safari --app-name \"Stable Captions\" --bundle-identifier fun.thien.stablecaptions --macos-only --no-open && node scripts/xcode-setup.js"

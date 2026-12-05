@@ -20,19 +20,11 @@ test('sentenceIsComplete detects terminal punctuation', () => {
   assert.equal(TextUtils.sentenceIsComplete('noch nicht fertig'), false);
 });
 
-test('merger keeps the longer window when one is a prefix', () => {
+test('overlapSize measures rolling suffix/prefix overlap case- and punctuation-insensitively', () => {
   const m = new RollingTextMerger();
-  assert.equal(m.merge('Was bedeutet', 'Was bedeutet dieses Wort?'), 'Was bedeutet dieses Wort?');
-});
-
-test('merger joins on suffix/prefix overlap without duplication', () => {
-  const m = new RollingTextMerger();
-  assert.equal(m.merge('Wir lernen', 'lernen Deutsch.'), 'Wir lernen Deutsch.');
-});
-
-test('merger concatenates disjoint text', () => {
-  const m = new RollingTextMerger();
-  assert.equal(m.merge('Hallo Welt', 'Wie geht es?'), 'Hallo Welt Wie geht es?');
+  assert.equal(m.overlapSize(['Was', 'bedeutet'], ['Was', 'bedeutet', 'dieses', 'Wort?']), 2);
+  assert.equal(m.overlapSize(['Wir', 'lernen'], ['Lernen,', 'Deutsch.']), 1);
+  assert.equal(m.overlapSize(['Hallo', 'Welt'], ['Wie', 'geht', 'es?']), 0);
 });
 
 test('splitWords attaches stray punctuation to its word', () => {
