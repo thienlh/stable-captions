@@ -347,3 +347,11 @@ test('word-timed auto-captions retain exact starts and normal short chunking', (
   assert.equal(chunks.map((chunk) => chunk.text).join(' '), lectureText);
   assert.ok(chunks.every((chunk) => chunk.text.length <= 30));
 });
+
+test('chunks break and early-cut at full-width CJK and Arabic clause marks', () => {
+  const cjk = [w('今天', 0), w('我们', 300), w('学习，', 600), w('然后', 900), w('休息。', 1200)];
+  assert.deepEqual(new CaptionChunker().build(cjk).map((c) => c.text), ['今天 我们 学习，', '然后 休息。']);
+
+  const arabic = [w('مرحبا', 0), w('بكم', 300), w('اليوم،', 600), w('كيف', 900), w('حالك؟', 1200)];
+  assert.deepEqual(new CaptionChunker().build(arabic).map((c) => c.text), ['مرحبا بكم اليوم،', 'كيف حالك؟']);
+});

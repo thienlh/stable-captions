@@ -111,7 +111,7 @@
     }
 
     _endsClause(word) {
-      return /[,;:]["'»”’)]*$/u.test(word.text);
+      return this.text.pauseAfter(word.text) === 'clause';
     }
 
     toChunk(words) {

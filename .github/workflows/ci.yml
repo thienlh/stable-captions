@@ -1,0 +1,26 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run unit tests
+        run: npm test
+      - name: Stage Chrome extension
+        run: npm run chrome:build
+      - name: Stage Safari extension
+        run: npm run safari:build
+      - name: Lint Firefox extension
+        run: npm run firefox:lint

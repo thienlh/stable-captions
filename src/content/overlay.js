@@ -84,6 +84,8 @@
       this.activeIndex = -1;
       this.hideStyle = null;
       this.resizeObserver = null;
+      this.toast = null;
+      this.toastTimer = 0;
       this.lift = 0; // steps up (+) or down (-) from the style's own position
     }
 
@@ -127,6 +129,7 @@
         this.resizeObserver.observe(this.el, { box: 'border-box' });
         this._syncGuide();
       }
+      if (this.toast && this.toast.parentNode !== player) player.appendChild(this.toast);
       return this.el;
     }
 
@@ -186,10 +189,30 @@
       this._setGuideState('off');
     }
 
+    showToast(text, durationMs = 1600) {
+      const player = this.el?.parentNode || document.querySelector('.html5-video-player');
+      if (!player) return;
+      if (!this.toast) {
+        this.toast = document.getElementById?.('ytsc-toast') || document.createElement('div');
+        this.toast.id = 'ytsc-toast';
+      }
+      if (this.toast.parentNode !== player) player.appendChild(this.toast);
+      this.toast.textContent = text;
+      this.toast.classList.add('ytsc-toast-visible');
+      clearTimeout(this.toastTimer);
+      this.toastTimer = setTimeout(() => {
+        this.toast?.classList.remove('ytsc-toast-visible');
+      }, durationMs);
+    }
+
     destroy() {
       this.clear();
       this.resizeObserver?.disconnect();
       this.resizeObserver = null;
+      clearTimeout(this.toastTimer);
+      this.toastTimer = 0;
+      this.toast?.remove();
+      this.toast = null;
       this.guide?.remove();
       this.guide = null;
       this.guideInner = null;

@@ -26,6 +26,8 @@ function loadSources() {
     'src/core/chunker.js',
     'src/core/disfluency.js',
     'src/content/track-provider.js',
+    'src/content/tap-cache.js',
+    'src/content/language-switcher.js',
     'src/content/live-source.js',
     'src/content/overlay.js',
     'src/content/main.js',

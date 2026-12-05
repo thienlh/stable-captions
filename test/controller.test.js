@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 // Loaded before `window` exists, so main.js does not auto-start.
 require('../src/core/text-utils.js');
 require('../src/content/track-provider.js');
+require('../src/content/tap-cache.js');
+require('../src/content/language-switcher.js');
 require('../src/content/main.js');
 
 const { StableCaptionsController, TrackProvider } = globalThis.YTSC;
@@ -900,5 +902,44 @@ test('a Shift+L the player rejects does not change what switching back on shows'
     assert.equal(shown(controller), 'tapped-de', 'what was showing, as before the failed switch');
   } finally {
     document.documentElement.dataset.ytscEnabled = 'true';
+  }
+});
+
+test('observeCcButton scopes aria-pressed to the player, handles replaced CC buttons, and disconnects on release', () => {
+  const { controller } = makeController();
+  const observed = [];
+  let disconnected = 0;
+  let callback = null;
+  let rendered = 0;
+  const fakePlayer = { id: 'player' };
+  const origQuery = document.querySelector;
+  const origObserver = globalThis.MutationObserver;
+  document.querySelector = (selector) => (selector === '.html5-video-player' ? fakePlayer : origQuery(selector));
+  globalThis.MutationObserver = class {
+    constructor(cb) { callback = cb; }
+    observe(target, options) { observed.push({ target, options }); }
+    disconnect() { disconnected++; }
+  };
+  controller.renderNow = () => { rendered++; };
+  try {
+    controller.observeCcButton();
+    assert.equal(observed.length, 1);
+    assert.equal(observed[0].target, fakePlayer, 'scoped to the player, not documentElement');
+    assert.deepEqual(observed[0].options, { attributes: true, subtree: true, attributeFilter: ['aria-pressed'] });
+
+    // Unrelated player buttons (e.g. autoplay, mute) do not repaint captions.
+    callback([{ target: { matches: () => false } }]);
+    assert.equal(rendered, 0);
+
+    // A newly inserted or replaced CC button inside the player repaints immediately while paused.
+    callback([{ target: { matches: (sel) => sel.includes('.ytp-subtitles-button') } }]);
+    assert.equal(rendered, 1);
+
+    controller.release('idle');
+    assert.equal(controller.ccTarget, null);
+    assert.ok(disconnected >= 2);
+  } finally {
+    document.querySelector = origQuery;
+    globalThis.MutationObserver = origObserver;
   }
 });

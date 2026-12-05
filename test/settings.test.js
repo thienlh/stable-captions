@@ -97,3 +97,32 @@ test("Short's pink is a variable, so the highlight-off rule still wins", () => {
   assert.equal(Settings.isSafari({ runtime: { getURL: () => 'chrome-extension://id/' } }), false);
   assert.equal(Settings.isSafari(undefined), false);
 });
+
+test('popup preview opacity and blur constants match styles.css window rules', () => {
+  const popup = fs.readFileSync(path.join(__dirname, '../src/popup/popup.js'), 'utf8');
+  const frostedMatch = popup.match(/const FROSTED_LEVELS = (\{[^}]+\});/);
+  const boxMatch = popup.match(/const BOX_ALPHA = (\{[^}]+\});/);
+  assert.ok(frostedMatch, 'FROSTED_LEVELS in popup.js');
+  assert.ok(boxMatch, 'BOX_ALPHA in popup.js');
+  const frosted = new Function(`return (${frostedMatch[1]})`)();
+  const box = new Function(`return (${boxMatch[1]})`)();
+
+  const baseAlpha = Number(css.match(/var\(--ytsc-panel-alpha,\s*([\d.]+)\)/)[1]);
+  const baseBlur = Number(css.match(/var\(--ytsc-panel-blur,\s*(\d+)px\)/)[1]);
+  assert.deepEqual(frosted.medium, [baseAlpha, baseBlur], 'frosted medium matches CSS fallback');
+  for (const level of Settings.WINDOWS.frosted.levels.filter((l) => l !== 'medium')) {
+    const rule = css.match(new RegExp(`data-ytsc-frosted-window="${level}"\\] \\{ --ytsc-panel-alpha: ([\\d.]+); --ytsc-panel-blur: (\\d+)px; \\}`));
+    assert.ok(rule, `frosted ${level} CSS rule`);
+    assert.deepEqual(frosted[level], [Number(rule[1]), Number(rule[2])], `frosted ${level}`);
+  }
+  for (const level of Settings.WINDOWS.tiktok.levels.filter((l) => l !== 'off')) {
+    const rule = css.match(new RegExp(`data-ytsc-tiktok-window="${level}"\\] \\{ --ytsc-tt-alpha: ([\\d.]+); \\}`));
+    assert.ok(rule, `tiktok ${level} CSS rule`);
+    assert.equal(box[level], Number(rule[1]), `tiktok ${level}`);
+  }
+  for (const level of Settings.WINDOWS.boring.levels.filter((l) => l !== '75')) {
+    const rule = css.match(new RegExp(`data-ytsc-boring-window="${level}"\\] \\{ --ytsc-boring-alpha: ([\\d.]+); \\}`));
+    assert.ok(rule, `boring ${level} CSS rule`);
+    assert.equal(box[level], Number(rule[1]), `boring ${level}`);
+  }
+});
