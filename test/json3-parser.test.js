@@ -351,3 +351,171 @@ test('a sound tag timed across segs lasts until its last word ends', () => {
   assert.deepEqual(words.map((w) => [w.text, w.startMs, w.endMs]), [['[âm nhạc]', 0, 2500], ['Next', 2500, 3000]]);
   assert.ok(words.every((w) => !('lastStartMs' in w) && !('timed' in w)));
 });
+
+test('CEA-608 paint-on captions rejoin 2-char frame segs and spread word timing', () => {
+  // Real broadcast roll-up shape (N4AZCk3aqZ0): 2 chars every ~33 ms (29.97 fps),
+  // separated by aAppend "\n" rollup breaks with multi-second display durations.
+  const segsOf = (text) => Array.from({ length: Math.ceil(text.length / 2) }, (_, i) => {
+    const utf8 = text.slice(i * 2, i * 2 + 2);
+    return i ? { utf8, tOffsetMs: Math.round((i * 100) / 3) } : { utf8 };
+  });
+  const events = [
+    { tStartMs: 3069, dDurationMs: 4671, wWinId: 1, segs: segsOf(">>> THANK GOD YOU'RE BACK FROM ") },
+    { tStartMs: 4904, dDurationMs: 2836, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+    { tStartMs: 4971, dDurationMs: 3270, wWinId: 1, segs: segsOf('VACATION ROCHELLE.') },
+    { tStartMs: 5838, dDurationMs: 2403, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+    { tStartMs: 5905, dDurationMs: 3604, wWinId: 1, segs: segsOf('I AM.') },
+    { tStartMs: 6800, dDurationMs: 2000, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+    { tStartMs: 6900, dDurationMs: 3000, wWinId: 1, segs: segsOf('>> HELLO.') },
+  ];
+  const snapshot = structuredClone(events);
+  const words = new Json3Parser().parseWords({ events });
+  assert.deepEqual(events, snapshot);
+  assert.equal(
+    globalThis.YTSC.TextUtils.captionText(words),
+    ">>> THANK GOD YOU'RE BACK FROM VACATION ROCHELLE. I AM. >> HELLO."
+  );
+  // Word timing spreads over the cue span instead of flashing through at 33 ms/pair.
+  const vacation = words.find((w) => w.text === 'VACATION');
+  const rochelle = words.find((w) => w.text === 'ROCHELLE.');
+  assert.equal(vacation.startMs, 4971);
+  assert.ok(rochelle.startMs > 5150 && rochelle.startMs < 5600, `spread start: ${rochelle.startMs}`);
+  assert.equal(rochelle.endMs, 5905);
+  // Even a short cue whose 2-char pairs land on spaces ("I " + "AM" + ".") spreads in a paint-on track.
+  const am = words.find((w) => w.text === 'AM.');
+  assert.ok(am.startMs > 6000, `short paint-on cue spreads too: ${am.startMs}`);
+  // Roll-up broadcast tracks re-chunk cleanly rather than preserving 32-column wraps.
+  assert.ok(words.every((w) => !w.preserveLine && !w.estimated));
+  assert.equal(words.find((w) => w.text === 'HELLO.').speakerStart, true);
+});
+
+test('word-timed segs merge mid-word splits without disturbing CJK, punctuation or sound tags', () => {
+  const parser = new Json3Parser();
+  // Live word-timed split (contraction / curly apostrophe / live CEA-608 words).
+  const split = parser.parseWords({ events: [
+    {
+      tStartMs: 0,
+      dDurationMs: 2000,
+      segs: [
+        { utf8: 'I' },
+        { utf8: ' don', tOffsetMs: 200 },
+        { utf8: "'t", tOffsetMs: 300 },
+        { utf8: ' know', tOffsetMs: 600 },
+      ],
+    },
+    {
+      tStartMs: 2000,
+      dDurationMs: 2000,
+      segs: [
+        { utf8: 'can' },
+        { utf8: '’', tOffsetMs: 200 },
+        { utf8: 't', tOffsetMs: 300 },
+        { utf8: ' stop', tOffsetMs: 700 },
+      ],
+    },
+  ] }, { asr: true });
+  assert.deepEqual(
+    split.map((w) => [w.text, w.startMs]),
+    [['I', 0], ["don't", 200], ['know', 600], ['can’t', 2000], ['stop', 2700]]
+  );
+
+  // Unspaced CJK ASR stays word-timed with its original offsets.
+  const cjk = parser.parseWords({ events: [
+    {
+      tStartMs: 1000,
+      dDurationMs: 2000,
+      segs: [
+        { utf8: '今日' },
+        { utf8: 'は', tOffsetMs: 300 },
+        { utf8: '晴れ', tOffsetMs: 600 },
+      ],
+    },
+  ] }, { asr: true });
+  assert.deepEqual(cjk.map((w) => [w.text, w.startMs]), [['今日', 1000], ['は', 1300], ['晴れ', 1600]]);
+
+  // Trailing punctuation without space and glued sound tags keep their offsets.
+  const punct = parser.parseWords({ events: [
+    {
+      tStartMs: 0,
+      dDurationMs: 2000,
+      segs: [
+        { utf8: 'hello' },
+        { utf8: ',', tOffsetMs: 300 },
+        { utf8: ' world', tOffsetMs: 400 },
+      ],
+    },
+    {
+      tStartMs: 2000,
+      dDurationMs: 2000,
+      segs: [
+        { utf8: '[Music]' },
+        { utf8: '[Applause]', tOffsetMs: 1200 },
+      ],
+    },
+  ] }, { asr: true });
+  assert.deepEqual(
+    punct.map((w) => [w.text, w.startMs, w.endMs]),
+    [['hello,', 0, 300], ['world', 400, 1600], ['[Music]', 2000, 3200], ['[Applause]', 3200, 4000]]
+  );
+});
+
+test('paint-on and mid-word joins preserve rollup repeats, offsets, tokens, punctuation and lyric windows', () => {
+  const parser = new Json3Parser();
+  const { TextUtils } = globalThis.YTSC;
+
+  // 1. Roll-up newline resets overlap history so "WAIT" -> "\n" -> "WAIT FOR ME" keeps both.
+  const repeated = parser.parseWords({ events: [
+    { tStartMs: 1000, dDurationMs: 3000, wWinId: 1, segs: [{ utf8: 'WA' }, { utf8: 'IT', tOffsetMs: 33 }] },
+    { tStartMs: 1900, dDurationMs: 2000, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+    {
+      tStartMs: 2000,
+      dDurationMs: 3000,
+      wWinId: 1,
+      segs: [
+        { utf8: 'WA' }, { utf8: 'IT', tOffsetMs: 33 }, { utf8: ' F', tOffsetMs: 67 },
+        { utf8: 'OR', tOffsetMs: 100 }, { utf8: ' M', tOffsetMs: 133 }, { utf8: 'E', tOffsetMs: 167 },
+      ],
+    },
+  ] });
+  assert.equal(TextUtils.captionText(repeated), 'WAIT WAIT FOR ME');
+
+  // 2. Complete tags and speaker markers never glue onto following words; opening marks keep word onset.
+  const tokens = parser.parseWords({ events: [
+    { tStartMs: 0, dDurationMs: 3000, segs: [{ utf8: '[Music]' }, { utf8: 'Hello', tOffsetMs: 1200 }] },
+    { tStartMs: 3000, dDurationMs: 2000, segs: [{ utf8: '>>' }, { utf8: 'Hello', tOffsetMs: 500 }] },
+    { tStartMs: 5000, dDurationMs: 2000, segs: [{ utf8: '¡' }, { utf8: 'Hola!', tOffsetMs: 900 }] },
+  ] }, { asr: true });
+  assert.deepEqual(
+    tokens.map((w) => [w.text, w.startMs, Boolean(w.speakerStart)]),
+    [['[Music]', 0, false], ['Hello', 1200, false], ['Hello', 3000, true], ['¡Hola!', 5900, false]]
+  );
+
+  // 3. Fast ASR cue with a single split contraction keeps real word offsets.
+  const fastAsr = parser.parseWords({ events: [
+    { tStartMs: 0, dDurationMs: 4000, segs: [{ utf8: 'we' }, { utf8: ' can', tOffsetMs: 40 }, { utf8: "'t", tOffsetMs: 80 }] },
+  ] }, { asr: true });
+  assert.deepEqual(fastAsr.map((w) => [w.text, w.startMs]), [['we', 0], ["can't", 40]]);
+
+  // 4. Multi-word timed segment join keeps earlier complete words inside their original segment span.
+  const multiWord = parser.parseWords({ events: [
+    { tStartMs: 0, dDurationMs: 4000, segs: [{ utf8: 'I ca' }, { utf8: "n't", tOffsetMs: 300 }, { utf8: ' go', tOffsetMs: 3000 }] },
+  ] }, { asr: true });
+  assert.deepEqual(multiWord.map((w) => w.text), ['I', "can't", 'go']);
+  assert.ok(multiWord[0].endMs < 300 && multiWord[1].startMs < 300, `preserved boundary timing: ${JSON.stringify(multiWord)}`);
+  assert.equal(multiWord[2].startMs, 3000);
+
+  // 5. Paint-on event with a nonzero first tOffsetMs starts spreading from that offset.
+  const latePaintOn = parser.parseWords({ events: [
+    { tStartMs: 1000, dDurationMs: 3000, segs: [{ utf8: 'HE', tOffsetMs: 1500 }, { utf8: 'LL', tOffsetMs: 1533 }, { utf8: 'O!', tOffsetMs: 1567 }] },
+  ] });
+  assert.deepEqual(latePaintOn.map((w) => [w.text, w.startMs]), [['HELLO!', 2500]]);
+
+  // 6. A roll-up newline in another window does not strip estimated flags from manual lyric cues.
+  const lyrics = parser.parseWords({ events: [
+    { tStartMs: 0, dDurationMs: 1000, wWinId: 1, segs: [{ utf8: 'come back' }] },
+    { tStartMs: 1000, dDurationMs: 800, wWinId: 1, segs: [{ utf8: 'Ah' }] },
+    { tStartMs: 1800, dDurationMs: 800, wWinId: 1, segs: [{ utf8: 'Stay' }] },
+    { tStartMs: 500, dDurationMs: 100, wWinId: 2, aAppend: 1, segs: [{ utf8: '\n' }] },
+  ] });
+  assert.ok(lyrics.every((w) => w.estimated && w.preserveLine));
+});
