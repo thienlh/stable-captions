@@ -60,6 +60,13 @@
   // Safari's extension pages and content scripts both see this scheme.
   const isSafari = (api) => String(api?.runtime?.getURL?.('') ?? '').startsWith('safari-');
 
+  // The festive theme dresses the popup (snow and fairy lights on the TV, snow in the
+  // backdrop, a "ho ho!" sticker) and the Frosted and Short captions (leaving Boring
+  // alone). One setting, on by default, active from 1 December to 1 January (local time).
+  const isFestiveSeason = (date = new Date()) =>
+    date.getMonth() === 11 || (date.getMonth() === 0 && date.getDate() === 1);
+  const festiveActive = (festive, date) => festive !== false && isFestiveSeason(date);
+
   // Clean verbatim hides fillers and false starts. Its stricter level, cleanStrict, also
   // hides YouTube's sound tags ("[Applause]", "[Music]"…); it does nothing while clean is off.
   // enabled: the popup's master switch. Off leaves YouTube's own captions alone
@@ -67,12 +74,12 @@
   const DEFAULTS = {
     enabled: true,
     style: 'frosted', size: 'medium', clean: true, cleanStrict: false, highlight: true, boringHighlight: false,
-    frostedWindow: 'medium', tiktokWindow: 'off', boringWindow: '75', tiktokColor: 'pink',
+    frostedWindow: 'medium', tiktokWindow: 'off', boringWindow: '75', tiktokColor: 'pink', festive: true,
   };
 
   const Settings = {
     STYLES, STYLE_LABELS, STYLE_TAGS, SIZES, SIZE_LABELS, SIZE_VALUES, WINDOWS, WINDOW_LABELS, DEFAULTS, windowLabel,
-    sizeMigration, highlightSetting, TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isSafari,
+    sizeMigration, highlightSetting, TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isSafari, isFestiveSeason, festiveActive,
   };
 
   globalThis.YTSC = Object.assign(globalThis.YTSC || {}, { Settings });

@@ -41,6 +41,22 @@ test('defaults are valid values, with clean verbatim on', () => {
   assert.equal(d.highlight, true);
   assert.equal(d.boringHighlight, false, 'Boring starts plain');
   assert.equal(Settings.STYLE_LABELS.tiktok, 'Short');
+  assert.equal(d.festive, true, 'the festive theme is on by default (it only shows in season)');
+});
+
+test('the festive season runs from 1 December to 1 January, in local time', () => {
+  const { isFestiveSeason, festiveActive } = Settings;
+  assert.equal(isFestiveSeason(new Date(2026, 10, 30, 23, 59)), false);
+  assert.equal(isFestiveSeason(new Date(2026, 11, 1)), true);
+  assert.equal(isFestiveSeason(new Date(2026, 11, 31, 23, 59)), true);
+  assert.equal(isFestiveSeason(new Date(2027, 0, 1, 23, 59)), true);
+  assert.equal(isFestiveSeason(new Date(2027, 0, 2)), false);
+  assert.equal(isFestiveSeason(new Date(2027, 6, 1)), false);
+  const christmas = new Date(2026, 11, 25);
+  assert.equal(festiveActive(true, christmas), true);
+  assert.equal(festiveActive(undefined, christmas), true, 'unset is the default: on');
+  assert.equal(festiveActive(false, christmas), false);
+  assert.equal(festiveActive(true, new Date(2027, 2, 1)), false, 'out of season, the setting does nothing');
 });
 
 test('sizes saved on the old ladder keep how they look', () => {
@@ -125,4 +141,21 @@ test('popup preview opacity and blur constants match styles.css window rules', (
     assert.ok(rule, `boring ${level} CSS rule`);
     assert.equal(box[level], Number(rule[1]), `boring ${level}`);
   }
+});
+
+test('festive caption styles stay scoped to Frosted and Short, keep highlight-off winning, and avoid relative url()', () => {
+  assert.match(css, /html\[data-ytsc-festive="true"\]\[data-ytsc-style="frosted"\] #ytsc-overlay/);
+  assert.match(css, /html\[data-ytsc-festive="true"\]\[data-ytsc-style="frosted"\] \.html5-video-player\.playing-mode #ytsc-overlay::after \{\s*animation: ytsc-frost-snow/, 'Frosted snow animation is gated on playing-mode');
+  assert.match(css, /@keyframes ytsc-frost-snow \{\s*from \{ background-position: 0 0; \}\s*to \{ background-position: 0 64px; \}\s*\}/, 'Frosted snow tile loops seamlessly');
+  assert.match(css, /html\[data-ytsc-festive="true"\]\[data-ytsc-style="tiktok"\] #ytsc-overlay \{\s*--ytsc-tiktok-highlight-color: var\(--ytsc-festive-highlight-color\);/);
+  assert.doesNotMatch(css, /data-ytsc-festive[^}]*boring/, 'Boring is never styled festively');
+  assert.doesNotMatch(css, /data-ytsc-festive="true"\][^{]*\.ytsc-word(?![^{]*::after)[^{]*\{[^}]*color:/, 'no word color rule that outranks highlight off');
+  assert.match(css, /data-ytsc-festive="true"\]\[data-ytsc-style="tiktok"\]:not\(\[data-ytsc-highlight="false"\]\) #ytsc-overlay \.ytsc-word\.ytsc-active::after/, 'Short snow puff respects highlight off');
+  assert.match(css, /--ytsc-festive-highlight-color: var\(--ytsc-hdr-festive-highlight-color\)/, 'HDR lifts festive Short too');
+  assert.match(css, /@media \(forced-colors: active\)/, 'forced-colors disables decorative festive styling');
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*data-ytsc-festive="true"/, 'reduced motion stops festive animations');
+  const withoutCommentsOrData = css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/url\(\s*(?:"data:[^"]*"|'data:[^']*')\s*\)/g, '');
+  assert.doesNotMatch(withoutCommentsOrData, /url\(/, 'styles.css must not use relative or external url()');
 });
