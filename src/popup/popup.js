@@ -10,7 +10,7 @@
   const { Settings } = globalThis.YTSC;
   const {
     DEFAULTS, STYLES, SIZES, SIZE_LABELS, WINDOWS, windowLabel, sizeMigration, highlightSetting,
-    TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isSafari,
+    TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isSafari, isFestiveSeason, festiveActive,
   } = Settings;
   const api = globalThis.browser ?? globalThis.chrome;
   const store = api.storage.sync ?? api.storage.local; // Safari may lack sync
@@ -65,6 +65,7 @@
     b.setAttribute('aria-label', b.title);
   }
   const levels = [...$('clean-level').querySelectorAll('.level')];
+  const stickers = [...document.querySelectorAll('.sticker')];
 
   // ---------- Rendering ----------
 
@@ -135,10 +136,19 @@
       b.tabIndex = picked ? 0 : -1;
     }
 
+    // The festive theme dresses the popup and its caption previews (popup.css keys off
+    // body[data-festive]; backdrop.js watches it to let it snow). Its switch only shows in season.
+    const festive = festiveActive(state.festive);
+    document.body.dataset.festive = String(festive);
+    $('festive').hidden = !isFestiveSeason();
+    $('festive').setAttribute('aria-checked', String(state.festive));
+    for (const s of stickers) s.textContent = festive ? 'ho ho!' : 'picked!';
+
     // Short's colour: the previews and the TV's hopping word follow it (popup.css).
+    // Hidden while the festive override replaces Short's highlight colour.
     const tiktokColor = safari && TIKTOK_COLORS.includes(state.tiktokColor) ? state.tiktokColor : 'yellow';
     document.body.dataset.tiktokColor = tiktokColor;
-    $('tiktok-color').hidden = !(safari && state.style === 'tiktok' && highlight);
+    $('tiktok-color').hidden = !(safari && state.style === 'tiktok' && highlight && !festive);
     for (const b of swatches) {
       const picked = b.dataset.tiktokColor === tiktokColor;
       b.setAttribute('aria-checked', String(picked));
@@ -179,6 +189,7 @@
     else if (t.dataset.cleanLevel) update({ cleanStrict: t.dataset.cleanLevel === 'strict' });
     else if (t.id === 'highlight') toggleHighlight();
     else if (t.id === 'clean') update({ clean: !state.clean });
+    else if (t.id === 'festive') update({ festive: !state.festive });
     else if (t.id === 'status') {
       $('status').classList.add('switching'); // plays the set turning off or on (popup.css)
       update({ enabled: !state.enabled });

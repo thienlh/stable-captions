@@ -15,7 +15,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // Runs the bridge the way a content script would: one extension API, a real
 // documentElement, and a fetch we control. No browser and no jsdom.
-function load({ root, fetch: fetchImpl, stored = {}, embedUrl }) {
+function load({ root, fetch: fetchImpl, stored = {}, embedUrl, now }) {
   const nodes = [];
   const documentElement = {
     dataset: {},
@@ -26,7 +26,14 @@ function load({ root, fetch: fetchImpl, stored = {}, embedUrl }) {
   const dispatched = [];
   let keydownHandler;
   let onMessage;
+  let onStorageChanged;
+  const RealDate = Date;
+  const FixedDate = now ? class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now.getTime(); }
+  } : undefined;
   const sandbox = {
+    ...(FixedDate ? { Date: FixedDate } : {}),
     Element: class {},
     CustomEvent: class {
       constructor(type, init = {}) {
@@ -64,7 +71,7 @@ function load({ root, fetch: fetchImpl, stored = {}, embedUrl }) {
           get(defaults) { return Promise.resolve(defaults); },
           set() { return Promise.resolve(); },
         },
-        onChanged: { addListener() {} },
+        onChanged: { addListener(fn) { onStorageChanged = fn; } },
       },
     },
   };
@@ -77,6 +84,7 @@ function load({ root, fetch: fetchImpl, stored = {}, embedUrl }) {
   vm.runInNewContext(source, sandbox);
   return {
     onMessage,
+    onStorageChanged,
     messages,
     dispatched,
     keydownHandler,
@@ -212,4 +220,28 @@ test('settings shortcuts ask the page world to show a toast via ytsc:toast', asy
   assert.equal(dispatched.length, 1);
   assert.equal(dispatched[0].type, 'ytsc:toast');
   assert.deepEqual(JSON.parse(dispatched[0].detail), { text: 'Word highlight: off', durationMs: 1200 });
+});
+
+test('data-ytsc-festive is published only during the festive season when enabled', async () => {
+  const root = 'chrome-extension://id/';
+  const okFetch = () => Promise.resolve({ ok: true, text: () => Promise.resolve('') });
+
+  const inSeason = load({ root, fetch: okFetch, now: new Date(2026, 11, 25) });
+  assert.equal(inSeason.documentElement.dataset.ytscFestive, 'true');
+  inSeason.onStorageChanged({ festive: { newValue: false } }, 'sync');
+  assert.equal(inSeason.documentElement.dataset.ytscFestive, undefined);
+  inSeason.onStorageChanged({ festive: { newValue: true } }, 'sync');
+  assert.equal(inSeason.documentElement.dataset.ytscFestive, 'true');
+
+  const disabled = load({ root, fetch: okFetch, stored: { festive: false }, now: new Date(2026, 11, 25) });
+  await flush();
+  await flush();
+  assert.equal(disabled.documentElement.dataset.ytscFestive, undefined);
+
+  const outOfSeason = load({ root, fetch: okFetch, stored: { festive: true }, now: new Date(2026, 6, 1) });
+  await flush();
+  await flush();
+  assert.equal(outOfSeason.documentElement.dataset.ytscFestive, undefined);
+  outOfSeason.onStorageChanged({ festive: { newValue: true } }, 'sync');
+  assert.equal(outOfSeason.documentElement.dataset.ytscFestive, undefined);
 });

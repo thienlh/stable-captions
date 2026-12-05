@@ -6,9 +6,11 @@
   // ?size=<name> pretends that size was saved by an older version (before the size ladder moved).
   // ?style=<key> and ?tiktokColor=<pink|yellow> pretend those were saved.
   // ?browser=safari runs it as Safari's popup (Short's highlight colour shows).
+  // ?festive=false pretends the festive theme was switched off (it shows 1 Dec – 1 Jan).
   const params = new URLSearchParams(location.search);
   const mem = {};
   for (const key of ['size', 'style', 'tiktokColor']) if (params.get(key)) mem[key] = params.get(key);
+  if (params.get('festive')) mem.festive = params.get('festive') !== 'false';
   globalThis.chrome = {
     runtime: { getURL: (file) => `${params.get('browser') === 'safari' ? 'safari-web-extension' : 'chrome-extension'}://preview/${file}` },
     storage: {

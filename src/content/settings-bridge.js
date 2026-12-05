@@ -96,6 +96,7 @@
 
   const {
     DEFAULTS, SIZES, SIZE_LABELS, WINDOWS, STYLES, STYLE_LABELS, windowLabel, sizeMigration, highlightSetting, isSafari,
+    festiveActive,
   } = globalThis.YTSC.Settings;
   const ATTRS = {
     enabled: 'ytscEnabled',
@@ -109,6 +110,7 @@
     tiktokWindow: 'ytscTiktokWindow',
     boringWindow: 'ytscBoringWindow',
     tiktokColor: 'ytscTiktokColor',
+    festive: 'ytscFestive',
   };
   // Short's pink is a Safari gift: elsewhere the attribute is never set, so styles.css
   // keeps the yellow.
@@ -118,7 +120,12 @@
     for (const [key, attr] of Object.entries(ATTRS)) {
       if (!(key in settings)) continue;
       current[key] = settings[key] ?? DEFAULTS[key];
-      document.documentElement.dataset[attr] = String(current[key]);
+      if (key === 'festive') {
+        if (festiveActive(current[key])) document.documentElement.dataset[attr] = 'true';
+        else delete document.documentElement.dataset[attr];
+      } else {
+        document.documentElement.dataset[attr] = String(current[key]);
+      }
     }
   };
 

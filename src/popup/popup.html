@@ -17,8 +17,11 @@
         <span class="tv lift" aria-hidden="true">
           <svg viewBox="0 0 42 38">
             <path class="ln" d="M21 10 13.5 2.5M21 10l7-6.5M10 34.2 8.5 37M32 34.2l1.5 2.8"/>
-            <circle class="ink" cx="13" cy="2.2" r="1.6"/><circle class="ink" cx="28.4" cy="3.2" r="1.6"/>
+            <!-- The antenna tips; in the festive theme, a red and a green fairy light. -->
+            <circle class="ink bulb b1" cx="13" cy="2.2" r="1.6"/><circle class="ink bulb b2" cx="28.4" cy="3.2" r="1.6"/>
             <rect class="body" x="2" y="10" width="38" height="24" rx="6"/>
+            <!-- Festive theme only: fresh snow on the set's roof, with one drip. -->
+            <path class="snow" d="M3.6 12.4C3.3 9.7 5.2 7.9 7.6 8.2 8.6 6.6 11 6.3 12.4 7.6 13.8 6.4 16.2 6.6 17 7.9 18.4 6.9 20.6 7 21.6 8.1 22.8 6.8 25.4 6.8 26.4 8 27.6 6.6 30.2 6.7 31.2 7.9 32.6 7 35 7.3 35.8 8.6 37.7 8.7 38.8 10.3 38.4 12.4 37.6 11.4 36.4 11 35 11H12.2C11.9 12.9 10.1 13.1 9.8 11.2 8.2 10.9 5 11.1 3.6 12.4Z"/>
             <rect class="tube" x="6" y="13.5" width="24" height="17" rx="4"/>
             <g class="screen">
               <rect class="glass" x="6" y="13.5" width="24" height="17" rx="4"/>
@@ -118,11 +121,20 @@
       </div>
     </section>
 
-    <footer class="keys" aria-label="Keyboard shortcuts on the video" data-needs-on>
-      <span><kbd>C</kbd> captions on/off</span>
-      <span><kbd>⌥C</kbd> switch style</span>
-      <span data-language-hint title="Starts with your browser language. A language you pick in YouTube's subtitles menu replaces it."><kbd>⇧L</kbd> original ↔ preferred language</span>
-      <span title="Move captions up (⇧K) or down (⇧J), e.g. off subtitles in the video. For the current video only; never saved."><kbd>⇧K</kbd><kbd>⇧J</kbd> move captions</span>
+    <footer class="keys" aria-label="Keyboard shortcuts on the video">
+      <span data-needs-on><kbd>C</kbd> captions on/off</span>
+      <span data-needs-on><kbd>⌥C</kbd> switch style</span>
+      <span data-needs-on data-language-hint title="Starts with your browser language. A language you pick in YouTube's subtitles menu replaces it."><kbd>⇧L</kbd> original ↔ preferred language</span>
+      <span data-needs-on title="Move captions up (⇧K) or down (⇧J), e.g. off subtitles in the video. For the current video only; never saved."><kbd>⇧K</kbd><kbd>⇧J</kbd> move captions</span>
+      <!-- The festive theme's switch: only in the season (1 December to 1 January, popup.js),
+           tucked into the last line so the popup grows no taller. Kept outside data-needs-on
+           so the snow and decorations can still be toggled while captions are switched off. -->
+      <button class="festive" id="festive" role="switch" aria-checked="true" aria-label="Festive theme"
+        title="Festive theme: snow and fairy lights until 1 January" hidden>
+        <svg viewBox="0 0 12 12" aria-hidden="true">
+          <path d="M6 1v10M1.7 3.5l8.6 5M1.7 8.5l8.6-5M4.6 1.8 6 3l1.4-1.2M4.6 10.2 6 9l1.4 1.2"/>
+        </svg>festive
+      </button>
     </footer>
   </main>
 

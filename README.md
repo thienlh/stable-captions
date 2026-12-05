@@ -50,7 +50,7 @@ remove the flowing-text distraction.
 - `src/content/settings-bridge.js` — popup settings + local language learning → `<html>`, font registration (isolated world)
 - `src/core/settings.js` — settings vocabulary (keys, defaults, sizes, levels, labels) shared by popup and bridge
 - `src/core/language-preference.js` — latest-choice, local-only language preference model
-- `src/popup/` — toolbar popup: the TV in the header switches it on/off; every style previewed live, size, background, clean verbatim
+- `src/popup/` — toolbar popup: the TV in the header switches it on/off; every style previewed live, size, background, clean verbatim; a festive theme (on by default, 1 December – 1 January): snow and fairy lights on the TV, snow in the backdrop, wintry Frosted and festive Short captions
 - `src/background.js` — toolbar icon follows the on/off switch (`icons/*-off.png`)
 - `src/content/main.js` — composition root (`StableCaptionsController`)
 
