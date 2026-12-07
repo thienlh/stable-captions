@@ -245,22 +245,25 @@
   }
 
   .hero {
-    display: flex;
-    align-items: flex-end;
+    display: grid;
+    grid-template-columns: minmax(0, 560px) 520px;
     justify-content: space-between;
-    gap: 48px;
+    align-items: start;
+    gap: 28px 48px;
     padding-top: 88px;
   }
   .copy {
-    width: min(560px, 100%);
+    grid-column: 1;
+    grid-row: 1;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 28px;
-    padding-bottom: 12px;
   }
   .watch {
-    flex: 0 0 520px;
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: end;
     width: 520px;
   }
   h1 {
@@ -286,9 +289,11 @@
     color: rgba(251, 250, 248, 0.86);
   }
   .keys {
+    grid-column: 1;
+    grid-row: 2;
     list-style: none;
     margin: 0;
-    padding: 0;
+    padding: 0 0 12px;
     display: flex;
     flex-wrap: wrap;
     gap: 8px 18px;
@@ -556,12 +561,14 @@
   @media (max-width: 980px) {
     .page { padding: 24px 24px 56px; }
     .hero {
-      flex-direction: column;
-      align-items: stretch;
-      padding-top: 48px;
-      gap: 36px;
+      grid-template-columns: minmax(0, 1fr);
+      padding-top: 36px;
+      gap: 24px;
     }
-    .watch { flex-basis: auto; width: 100%; }
+    .copy { gap: 24px; }
+    .copy, .watch, .keys { grid-column: auto; grid-row: auto; }
+    .watch { width: 100%; }
+    .keys { max-width: none; padding-bottom: 0; }
     h1 { font-size: 64px; }
     .facts { grid-template-columns: 1fr; gap: 28px; }
   }
@@ -577,12 +584,11 @@
     .install .word { animation: none !important; }
   }
   @media (max-width: 640px) {
-    .for { display: none; }
+    .for, .tip-btn { display: none; }
     header { flex-wrap: wrap; gap: 14px 12px; }
     .lockup { font-size: 24px; }
     .nav-end { margin-left: auto; --action-spacing: 12px; }
     h1 { font-size: 52px; }
-    .keys { max-width: none; }
     #ytsc-toast { gap: 6px; padding: 5px 10px 5px 5px; font-size: 12px; line-height: 16px; }
     #ytsc-toast kbd { min-width: 20px; height: 20px; padding: 0 5px; font-size: 11px; }
   }
@@ -590,7 +596,7 @@
     .ytsc-toast-hint { display: none; }
     .lockup { gap: 8px; font-size: 22px; white-space: nowrap; }
     .lockup img { width: 30px; height: 30px; }
-    .tip-btn, .install, .browser-picker summary { height: 34px; }
+    .install, .browser-picker summary { height: 34px; }
     .install { font-size: 13px; }
     .install .sticker { right: -10px; }
   }
@@ -628,16 +634,6 @@
       <div class="copy">
         <h1>Captions<em>that stay.</em></h1>
         <p class="lede">Short chunks, shown whole. The word being spoken is marked. The river of text is gone.</p>
-        <ul class="keys">
-          <li class="key" data-shortcut="captions"><kbd data-kbd="C">C</kbd> captions on/off</li>
-          <li class="key" data-shortcut="size"><span class="keycaps"><kbd data-kbd="−">−</kbd><kbd data-kbd="+">+</kbd></span> text size</li>
-          <li class="key" data-shortcut="window"><kbd data-kbd="W">W</kbd> background</li>
-          <li class="key" data-shortcut="highlight"><kbd data-kbd="H">H</kbd> word highlight</li>
-          <li class="key" data-shortcut="clean"><kbd data-kbd="⇧C">⇧C</kbd> clean verbatim</li>
-          <li class="key" data-shortcut="style"><kbd data-kbd="⌥C">⌥C</kbd> switch style</li>
-          <li class="key" data-shortcut="language" title="Starts with your browser language. A language you pick in YouTube's subtitles menu replaces it."><kbd data-kbd="⇧L">⇧L</kbd> original ↔ preferred language</li>
-          <li class="key" data-shortcut="position" title="For the current video only. Never saved."><span class="keycaps"><kbd data-kbd="⇧K">⇧K</kbd><kbd data-kbd="⇧J">⇧J</kbd></span> captions up/down</li>
-        </ul>
       </div>
       <div class="watch">
         <div class="screen" data-ytsc-style="frosted" data-ytsc-size="medium" data-ytsc-highlight="true" data-ytsc-frosted-window="medium" data-ytsc-tiktok-window="off">
@@ -649,6 +645,16 @@
           <span class="watch-title"><a href="https://www.youtube.com/watch?v=arj7oStGLkU&amp;t=13s">Tim Urban · TED</a>. Sound starts muted.</span>
         </div>
       </div>
+      <ul class="keys">
+        <li class="key" data-shortcut="captions"><kbd data-kbd="C">C</kbd> captions on/off</li>
+        <li class="key" data-shortcut="size"><span class="keycaps"><kbd data-kbd="−">−</kbd><kbd data-kbd="+">+</kbd></span> text size</li>
+        <li class="key" data-shortcut="window"><kbd data-kbd="W">W</kbd> background</li>
+        <li class="key" data-shortcut="highlight"><kbd data-kbd="H">H</kbd> word highlight</li>
+        <li class="key" data-shortcut="clean"><kbd data-kbd="⇧C">⇧C</kbd> clean verbatim</li>
+        <li class="key" data-shortcut="style"><kbd data-kbd="⌥C">⌥C</kbd> switch style</li>
+        <li class="key" data-shortcut="language" title="Starts with your browser language. A language you pick in YouTube's subtitles menu replaces it."><kbd data-kbd="⇧L">⇧L</kbd> original ↔ preferred language</li>
+        <li class="key" data-shortcut="position" title="For the current video only. Never saved."><span class="keycaps"><kbd data-kbd="⇧K">⇧K</kbd><kbd data-kbd="⇧J">⇧J</kbd></span> captions up/down</li>
+      </ul>
     </section>
 
     <section class="facts" aria-label="What it does">
