@@ -11,6 +11,8 @@
     maxWords: 6, // TikTok-style short bursts
     maxChars: 30, // ~2 lines at the overlay's max width
     pauseMs: 600, // silence that forces a new chunk
+    onsetPauseMs: 750, // estimated silence from word onset when ASR stretches endMs
+    softPauseMs: 300, // internal pause preferred when cutting an unpunctuated full chunk
     holdMs: 500, // keep a chunk visible briefly after its last word
     minCommaWords: 3, // break after a comma once the chunk has this many words
     strandWords: 3, // a sentence end this close to a full chunk is not left on its own
@@ -25,6 +27,34 @@
   const LIVE_MAX_WORDS = { default: 5, boring: 6 };
   // Longest "[…]" sound tag a live chunk keeps whole (as disfluency.js recognises it).
   const MAX_TAG_WORDS = 6;
+
+  // Words that strongly pull forward into the next word; on unpunctuated tracks,
+  // stepping back 1-2 words avoids stranding them at the end of a chunk.
+  const DANGLING_END = new Set([
+    // English articles, determiners, prepositions, conjunctions, auxiliaries & contractions
+    'a', 'an', 'the', 'this', 'that', 'these', 'those', 'my', 'your', 'his', 'her', 'its', 'our', 'their',
+    'of', 'to', 'for', 'with', 'from', 'into', 'onto', 'between', 'during', 'without', 'at', 'by', 'as', 'than',
+    'and', 'but', 'or', 'nor', 'so', 'if', 'when', 'while', 'because', 'although', 'though', 'unless', 'until', 'since', 'whether',
+    'i', 'he', 'she', 'we', 'they', 'what', 'who', 'which', 'where',
+    'is', 'am', 'are', 'was', 'were', 'have', 'has', 'had', 'will', 'would', 'could', 'should', 'can', 'very',
+    "i'm", "i've", "i'll", "i'd", "you're", "you've", "you'll", "you'd",
+    "he's", "he'll", "he'd", "she's", "she'll", "she'd", "we're", "we've", "we'll", "we'd",
+    "they're", "they've", "they'll", "they'd", "it's", "that's", "there's", "here's",
+    "don't", "doesn't", "didn't", "can't", "won't", "wouldn't", "couldn't", "shouldn't",
+    "isn't", "aren't", "wasn't", "weren't", "haven't", "hasn't", "hadn't",
+    // German
+    'der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer',
+    'und', 'aber', 'oder', 'mit', 'von', 'zu', 'für', 'dass', 'weil', 'wenn', 'als',
+    // Vietnamese
+    'và', 'nhưng', 'hoặc', 'của', 'là', 'trong', 'cho', 'với', 'một', 'những', 'các',
+    'đã', 'đang', 'sẽ', 'không', 'rất', 'vì', 'nếu', 'khi', 'để',
+  ]);
+
+  /** Approximate spoken duration of a word in ms, for detecting pauses hidden by stretched ASR endMs. */
+  function estimatedSpokenMs(text) {
+    const len = String(text || '').replace(/[^\p{L}\p{N}]/gu, '').length;
+    return Math.min(550, Math.max(200, 100 + len * 50));
+  }
 
   /**
    * Where to cut a word stream into chunks. Shared by batch and live chunking.
@@ -42,6 +72,11 @@
 
     /** A break the words ask for: a new caption line, a standalone cue or a pause. */
     mustBreak(current, next) {
+      return this.hardBreak(current, next) || this.hasOnsetPause(current, next);
+    }
+
+    /** Explicit structural or silence break (speaker/cue/standalone/real gap). */
+    hardBreak(current, next) {
       if (!current.length) return false;
       const last = current[current.length - 1];
       // Standalone words (e.g. the ♪ music cue) always get a chunk of their own.
@@ -50,6 +85,76 @@
       if (next.speakerStart || next.cueStart || next.standalone || last.standalone) return true;
       if (next.preserveLine && last.preserveLine) return false;
       return next.startMs - last.endMs >= this.opts.pauseMs;
+    }
+
+    /** True when timed word onsets indicate a speech pause hidden by stretched ASR endMs. */
+    hasOnsetPause(current, next) {
+      if (!current.length) return false;
+      const last = current[current.length - 1];
+      if (next.preserveLine && last.preserveLine) return false;
+      return this.onsetPauseMs(last, next) >= this.opts.onsetPauseMs;
+    }
+
+    /**
+     * Estimated silence between two timed ASR words whose `endMs` was stretched
+     * to the next onset (or capped at +1200ms). 0 for estimated/live zero-length words.
+     */
+    onsetPauseMs(last, next) {
+      if (!last || !next || last.estimated || next.estimated) return 0;
+      if (!Number.isFinite(last.startMs) || !Number.isFinite(next.startMs)) return 0;
+      if (last.endMs <= last.startMs) return 0;
+      return Math.max(0, next.startMs - last.startMs - estimatedSpokenMs(last.text));
+    }
+
+    /** True when leaving `word` at the end of an unpunctuated chunk cuts mid-phrase. */
+    isDanglingEnd(word, next) {
+      if (!word || this.text.pauseAfter(word.text)) return false;
+      const key = word.text.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+      if (DANGLING_END.has(key)) return true;
+      // Keep capitalized possessive pairs together ("Valentine's Day").
+      return Boolean(next && /\p{Lu}.*['’]s$/u.test(word.text) && /^\p{Lu}/u.test(next.text));
+    }
+
+    /**
+     * Preferred cut index inside a full unpunctuated chunk: first at the strongest
+     * internal speech pause, otherwise stepping back past 1-2 dangling starters.
+     * Returns 0 when keeping the full chunk is best.
+     */
+    unpunctuatedCut(current, next) {
+      if (current.length < 3) return 0;
+      // 1. Cut at the strongest internal speech pause when the moved tail fits with `next`.
+      let bestPause = this.opts.softPauseMs;
+      let pauseCut = 0;
+      for (let cut = 2; cut < current.length; cut++) {
+        const pause = Math.max(
+          current[cut].startMs - current[cut - 1].endMs,
+          this.onsetPauseMs(current[cut - 1], current[cut])
+        );
+        if (pause >= bestPause && this.fits([...current.slice(cut), next])) {
+          bestPause = pause;
+          pauseCut = cut;
+        }
+      }
+      if (pauseCut) return pauseCut;
+
+      // 2. Step back past up to 2 dangling words (e.g. "what a", "of my", "I'm the").
+      return this.danglingCut(current, next);
+    }
+
+    /** Steps back past up to 2 trailing dangling words when the moved words fit with `next`. */
+    danglingCut(current, next) {
+      if (current.length < 3) return 0;
+      let cut = current.length;
+      const minCut = Math.max(2, current.length - 2);
+      while (cut > minCut) {
+        const trailing = current[cut - 1];
+        const following = current[cut] || next;
+        if (!this.isDanglingEnd(trailing, following)) break;
+        const nextCut = cut - 1;
+        if (!this.fits([...current.slice(nextCut), next])) break;
+        cut = nextCut;
+      }
+      return cut < current.length ? cut : 0;
     }
 
     /** No room for the next word. */
@@ -186,6 +291,8 @@
     build(words) {
       const r = this.rules;
       words = r.text.groupSoundTags(r.text.withSpeakerBoundaries(words));
+      const punctuated = words.filter((w) => !w.standalone && r.text.pauseAfter(w.text)).length;
+      const unpunctuated = words.length >= 8 && punctuated * 50 < words.length;
       const chunks = [];
       let current = [];
       let pulledIn = 0; // words of a stranded tail still to take past the size cap
@@ -195,14 +302,17 @@
       };
       words.forEach((word, i) => {
         if (pulledIn) pulledIn--;
-        else if (r.mustBreak(current, word)) close();
-        else if (r.isFull(current, word)) {
+        else if (r.hardBreak(current, word)) close();
+        else if (r.hasOnsetPause(current, word)) {
+          close((unpunctuated && r.danglingCut(current, word)) || current.length);
+        } else if (r.isFull(current, word)) {
           // The whole timeline is known, so look ahead: a sentence or clause that
           // ends a few words later goes into this chunk if it fits, or else the
           // chunk is cut early so those words don't end up on their own.
           const tail = words.slice(i, i + r.strandedTail(words, i));
           if (tail.length && r.fits([...current, ...tail])) pulledIn = tail.length - 1;
-          else close((tail.length && r.earlyCut(current, tail)) || current.length);
+          else if (tail.length) close(r.earlyCut(current, tail) || current.length);
+          else close((unpunctuated && r.unpunctuatedCut(current, word)) || current.length);
         }
         current.push(word);
         if (r.breakAfter(current)) close();

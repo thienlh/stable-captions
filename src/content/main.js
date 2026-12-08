@@ -36,6 +36,7 @@
       parser,
       chunker,
       disfluency,
+      normalizer,
       lookup,
       overlay,
       tapCache,
@@ -50,6 +51,9 @@
       this.parser = parser || new NS.Json3Parser();
       this.chunker = chunker || new NS.CaptionChunker();
       this.disfluency = disfluency || new NS.Disfluency();
+      this.normalizer = normalizer || (NS.CaptionNormalizer
+        ? new NS.CaptionNormalizer()
+        : { normalize: (words) => words });
       this.lookup = lookup || new NS.CueLookup();
       this.overlay = overlay || new NS.CaptionOverlay();
       this.tapCache = tapCache || new TapCache();
@@ -251,8 +255,15 @@
 
     buildChunks(words, url = this.loadedUrl) {
       if (this.cleanEnabled()) {
-        const language = globalThis.YTSC.TrackProvider.languageFromUrl(url);
+        const { TrackProvider } = globalThis.YTSC;
+        const language = TrackProvider.languageFromUrl(url);
         words = this.disfluency.clean(words, this.cleanOptions(language));
+        if (TrackProvider.isAutoCaptionUrl(url)) {
+          words = this.normalizer.normalize(words, {
+            language,
+            translated: TrackProvider.isAutoTranslatedUrl(url),
+          });
+        }
       }
       return this.chunker.build(words);
     }
@@ -753,11 +764,21 @@
           const preceding = previousWord;
           previousWord = chunk.words.at(-1);
           if (this.cleanEnabled()) {
-            const words = this.disfluency.clean(chunk.words, { ...this.cleanOptions(), previousWord: preceding });
+            let words = this.disfluency.clean(chunk.words, { ...this.cleanOptions(), previousWord: preceding });
             if (!words.length) {
               this.hideLiveChunk();
               return;
             }
+            const selection = this.pendingSelection?.selection;
+            const liveAuto = Boolean(selection && (selection.track?.kind === 'asr' || selection.translationLanguage));
+            if (liveAuto) {
+              words = this.normalizer.normalize(words, {
+                language: this.activeCaptionLanguage,
+                translated: Boolean(selection.translationLanguage),
+                previousWord: preceding,
+              });
+            }
+            previousWord = words.at(-1);
             chunk = { ...chunk, words, text: NS.TextUtils.captionText(words) };
           }
           this.overlay.render(chunk);

@@ -452,8 +452,23 @@ test('complete emphatic replies stay while unfinished repeated prefixes still cl
     'Yes, I am, I am.', 'He is, he is!', 'She was, she was.',
     'We are, we are', 'You have, you have.', 'Yes, I am, I am. Next question.',
     'I am, I am, I am.', 'I am, I am, and proud of it.', 'I I I.', 'I I I',
+    "It's, it's.", "I'm, I'm.",
   ]) assert.equal(cleanText(input), input);
   assert.equal(cleanText('I was like I was like happy'), 'I was like happy');
   assert.equal(cleanText('I was I was I was happy'), 'I was happy');
   assert.equal(cleanText('So I was like so I was like okay'), 'So I was like okay');
+  assert.equal(cleanText("yeah okay I'll I'll go with that"), "yeah okay I'll go with that");
+  assert.equal(cleanText("that too I'm I'm enjoying this"), "that too I'm enjoying this");
+  assert.equal(cleanText("so you're you're adjusting fine"), "so you're adjusting fine");
+  assert.equal(cleanText('we could we could have an evening'), 'we could have an evening');
+  assert.equal(cleanText("I didn't I didn't get a card"), "I didn't get a card");
+  assert.equal(cleanText("you haven't you haven't tried"), "you haven't tried");
+  assert.equal(cleanText('I think I think well you never'), 'I think well you never');
+});
+
+test('non-music sound tags become standalone chunks while bleeped words stay inline', () => {
+  const words = new Disfluency().clean(timed('everybody [Applause] hello'));
+  assert.deepEqual(new CaptionChunker().build(words).map((c) => c.text), ['everybody', '[Applause]', 'hello']);
+  const bleep = new Disfluency().clean(timed('what the [ __ ] is that'));
+  assert.deepEqual(new CaptionChunker().build(bleep).map((c) => c.text), ['what the [ __ ] is that']);
 });

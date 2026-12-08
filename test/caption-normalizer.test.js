@@ -1,0 +1,269 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+require('../src/core/text-utils.js');
+require('../src/core/rolling-merger.js');
+require('../src/core/json3-parser.js');
+require('../src/core/disfluency.js');
+require('../src/core/caption-normalizer.js');
+
+const { CaptionNormalizer, Json3Parser, Disfluency } = globalThis.YTSC;
+const { clips } = require('./fixtures/clean-verbatim-video.json');
+
+const normalizer = new CaptionNormalizer();
+
+/** Timed words 300ms apart, 250ms long, from a plain sentence. */
+const timed = (sentence) =>
+  sentence.split(' ').map((text, i) => ({ text, startMs: i * 300, endMs: i * 300 + 250 }));
+
+const normText = (sentence, opts = { language: 'en' }) =>
+  normalizer.normalize(timed(sentence), opts).map((w) => w.text).join(' ');
+
+test('de-shouts broadcast ALL-CAPS bursts including mid-sentence transitions', () => {
+  assert.equal(
+    normText("SO, WHAT'S BEEN GOING ON? DID YOU MOVE HERE? I HEARD YOU moved here to LA."),
+    "So, what's been going on? Did you move here? I heard you moved here to LA."
+  );
+  assert.equal(
+    normText("I SAID HORROR FEATURE. I WANTED TO say horror picture and horror film."),
+    'I said horror feature. I wanted to say horror picture and horror film.'
+  );
+  assert.equal(
+    normText("NO, IT'S ALL RIGHT. I'VE BEEN MOCKED by red-headed Scottish women before now."),
+    "No, it's all right. I've been mocked by red-headed Scottish women before now."
+  );
+  assert.equal(
+    normText("Well, you should be cuz YOU CAN'T SWIM. I DON'T KNOW ABOUT THIS."),
+    "Well, you should be cuz you can't swim. I don't know about this."
+  );
+  assert.equal(
+    normText("Yeah, and now I'm 50 and I'm STUCK HERE."),
+    "Yeah, and now I'm 50 and I'm stuck here."
+  );
+  assert.equal(
+    normText("I CAME HERE WHEN I WAS 32. AND NOW I'M HERE."),
+    "I came here when I was 32. And now I'm here."
+  );
+});
+
+test('restores proper nouns, mixed-case brands, and acronyms from the same video lexicon', () => {
+  assert.equal(
+    normText('BASICALLY, I WAS IN ALABAMA. Why were you in Alabama?'),
+    'Basically, I was in Alabama. Why were you in Alabama?'
+  );
+  assert.equal(
+    normText('I BOUGHT THE DVD. I WATCHED YOUTUBE ON MY IPHONE. I love YouTube on my iPhone and my DVD.'),
+    'I bought the DVD. I watched YouTube on my iPhone. I love YouTube on my iPhone and my DVD.'
+  );
+  assert.equal(
+    normText('I HEARD YOU moved here to LA. I MOVED TO LA TOO.'),
+    'I heard you moved here to LA. I moved to LA too.'
+  );
+});
+
+test('excludes interjections from proper-noun learning when de-shouting', () => {
+  const words = [
+    ...timed('OH, WOW. I WELL, BASICALLY, I WAS IN ALABAMA.'),
+    ...timed('Is that expen- Oh, you wait. I always suggest that Well, I think so. Why were you in Alabama?'),
+  ];
+  const out = normalizer.normalize(words, { language: 'en' }).map((w) => w.text).join(' ');
+  assert.match(out, /^Oh, wow\. I well, basically, I was in Alabama\./);
+});
+
+test('preserves isolated acronyms and short acronym pairs while avoiding cross-language collisions', () => {
+  assert.equal(
+    normText('I bought the DVD. I moved to LA. The US FDA and BBC TV announced it.'),
+    'I bought the DVD. I moved to LA. The US FDA and BBC TV announced it.'
+  );
+  // "AI" in Vietnamese means "who"; "LA" in French means "the".
+  assert.equal(
+    normText('AI BIẾT CHUYỆN NÀY KHÔNG?', { language: 'vi' }),
+    'Ai biết chuyện này không?'
+  );
+  assert.equal(
+    normText('LA MAISON EST TRÈS GRANDE.', { language: 'fr' }),
+    'La maison est très grande.'
+  );
+});
+
+test('repairs lowercase sentence starts and English first-person pronouns without touching abbreviations or brands', () => {
+  assert.equal(
+    normText("OH, OKAY, GOOD. then so it's why were you in Alabama?"),
+    "Oh, okay, good. Then so it's why were you in Alabama?"
+  );
+  assert.equal(
+    normText('What about swimming? no, swimming.'),
+    'What about swimming? No, swimming.'
+  );
+  assert.equal(
+    normText("and i think i'm ready because i've tried."),
+    "And I think I'm ready because I've tried."
+  );
+  // Non-English "i" (e.g. Polish/Croatian conjunction "and") stays lowercase mid-sentence.
+  assert.equal(
+    normText('Kawa i herbata.', { language: 'pl' }),
+    'Kawa i herbata.'
+  );
+  // Abbreviations and camelCase brand names stay intact.
+  assert.equal(
+    normText('We used e.g. python and iPhone works with U.S. adapters.'),
+    'We used e.g. python and iPhone works with U.S. adapters.'
+  );
+});
+
+test('handles speaker starts conservatively: capitalizes de-shouted turns and real pauses, skips mid-clause misfires', () => {
+  // Diarizer misfire mid-clause: "And your nails" + >> "are really blue." (0ms gap, no stop)
+  const misfire = [
+    { text: 'And', startMs: 0, endMs: 200 },
+    { text: 'your', startMs: 200, endMs: 400 },
+    { text: 'nails', startMs: 400, endMs: 600 },
+    { text: 'are', startMs: 600, endMs: 800, speakerStart: true },
+    { text: 'really', startMs: 800, endMs: 1000 },
+    { text: 'blue.', startMs: 1000, endMs: 1200 },
+  ];
+  assert.equal(
+    normalizer.normalize(misfire, { language: 'en' }).map((w) => w.text).join(' '),
+    'And your nails are really blue.'
+  );
+
+  // De-shouted speaker turn ("Oh, I GET" / ">> HAPPENED TO ME.") gets capitalized after >>.
+  const shoutTurn = [
+    { text: 'Oh,', startMs: 0, endMs: 100, speakerStart: true },
+    { text: 'I', startMs: 100, endMs: 200 },
+    { text: 'GET', startMs: 200, endMs: 300 },
+    { text: 'HAPPENED', startMs: 300, endMs: 500, speakerStart: true },
+    { text: 'TO', startMs: 500, endMs: 600 },
+    { text: 'ME.', startMs: 600, endMs: 800 },
+  ];
+  assert.equal(
+    normalizer.normalize(shoutTurn, { language: 'en' }).map((w) => w.text).join(' '),
+    'Oh, I get Happened to me.'
+  );
+
+  // Lowercase word after a real pause with speakerStart gets capitalized.
+  const pausedTurn = [
+    { text: 'Wait', startMs: 0, endMs: 200 },
+    { text: 'no,', startMs: 1000, endMs: 1200, speakerStart: true },
+    { text: 'really.', startMs: 1200, endMs: 1500 },
+  ];
+  assert.equal(
+    normalizer.normalize(pausedTurn, { language: 'en' }).map((w) => w.text).join(' '),
+    'Wait No, really.'
+  );
+});
+
+test('cleans colliding and malformed punctuation while keeping ellipses, interrobangs, and sound tags', () => {
+  assert.equal(
+    normText('Hello,, world.. Really,. Wait?. Sure!. ,and then... What?! [APPLAUSE] [ __ ]'),
+    'Hello, world. Really. Wait? Sure! And then... What?! [APPLAUSE] [ __ ]'
+  );
+  // Stray leading comma mid-sentence is stripped without forcing capitalization.
+  assert.equal(
+    normText('Wait ,and then go.'),
+    'Wait and then go.'
+  );
+  // Standalone music note is never touched.
+  const withNote = [
+    { text: '♪', startMs: 0, endMs: 500, standalone: true },
+    { text: 'hello..', startMs: 600, endMs: 900 },
+  ];
+  const out = normalizer.normalize(withNote, { language: 'en' });
+  assert.equal(out[0], withNote[0]);
+  assert.equal(out[1].text, 'Hello.');
+});
+
+test('auto-translated tracks lowercase mid-sentence boundary function words while preserving titles, quotes, and German nouns', () => {
+  // Auto-translated English: cue-boundary capitals on function words are lowered.
+  assert.equal(
+    normText('So today we are going to And then The main reason Because it works.', { language: 'en', translated: true }),
+    'So today we are going to and then the main reason because it works.'
+  );
+  // Titles ("The Matrix"), proper nouns ("Apple"), and quotes survive.
+  assert.equal(
+    normText('We watched The Matrix and she works at Apple and said, "That\'s true."', { language: 'en', translated: true }),
+    'We watched The Matrix and she works at Apple and said, "That\'s true."'
+  );
+  // Auto-translated Vietnamese function words.
+  assert.equal(
+    normText('Tôi nghĩ rằng Và sau đó Trong nhà có người.', { language: 'vi', translated: true }),
+    'Tôi nghĩ rằng và sau đó trong nhà có người.'
+  );
+  // German nouns must NEVER be lowercased mid-sentence even on translated tracks.
+  assert.equal(
+    normText('Wir gehen in die Schule und das Haus ist groß.', { language: 'de', translated: true }),
+    'Wir gehen in die Schule und das Haus ist groß.'
+  );
+  // Non-translated ASR keeps unpunctuated restarts ("DO all the You have to be careful").
+  assert.equal(
+    normText('YOU GET TO DO all the You have to be careful.', { language: 'en', translated: false }),
+    'You get to do all the You have to be careful.'
+  );
+});
+
+test('handles non-cased scripts cleanly and respects live previousWord continuity', () => {
+  assert.equal(
+    normText('今日はいい天気ですね.. 本当に,,', { language: 'ja', translated: true }),
+    '今日はいい天気ですね. 本当に,'
+  );
+  // Mid-sentence live chunk continues lowercase when previousWord had no stop.
+  const liveChunk = timed('to Scotland for Christmas.');
+  const continued = normalizer.normalize(liveChunk, {
+    language: 'en',
+    previousWord: { text: 'back', startMs: -250, endMs: -50 },
+  });
+  assert.equal(continued.map((w) => w.text).join(' '), 'to Scotland for Christmas.');
+  // After a sentence stop, live chunk capitalizes its first word.
+  const fresh = normalizer.normalize(liveChunk, {
+    language: 'en',
+    previousWord: { text: 'happens.', startMs: -250, endMs: -50 },
+  });
+  assert.equal(fresh.map((w) => w.text).join(' '), 'To Scotland for Christmas.');
+});
+
+test('does not mutate input words and reuses unchanged word objects', () => {
+  const words = timed('Hello world. Everything is fine.');
+  const snapshot = structuredClone(words);
+  const out = normalizer.normalize(words, { language: 'en' });
+  assert.deepEqual(words, snapshot);
+  for (let i = 0; i < words.length; i++) {
+    assert.equal(out[i], words[i], `unchanged word ${i} should be reused by reference`);
+  }
+});
+
+test('real clip: calms mid-sentence ALL-CAPS burst in the clean-verbatim video fixture', () => {
+  const parser = new Json3Parser();
+  const cleaner = new Disfluency();
+  const words = cleaner.clean(parser.parseWords(clips.whoa, { asr: true }), { language: 'en' });
+  const normalized = normalizer.normalize(words, { language: 'en' });
+  assert.equal(
+    normalized.map((w) => w.text).join(' '),
+    'Much? Are they going to be like whoa whoa whoa?'
+  );
+});
+
+test('capitalizes after sound tags and long silences on unpunctuated tracks, without breaking mid-sentence tags on punctuated tracks', () => {
+  const unpunctuated = [
+    { text: 'please', startMs: 0, endMs: 300 },
+    { text: 'welcome', startMs: 300, endMs: 600 },
+    { text: 'everybody', startMs: 600, endMs: 1000 },
+    { text: '[Applause]', startMs: 1200, endMs: 3000, standalone: true },
+    { text: '♪', startMs: 3000, endMs: 5000, standalone: true },
+    { text: 'hello', startMs: 8000, endMs: 8300 },
+    { text: 'there', startMs: 8300, endMs: 8600 },
+    { text: 'everyone', startMs: 8600, endMs: 9000 },
+    { text: 'because', startMs: 10500, endMs: 10800 }, // 1.5s silence
+    { text: 'my', startMs: 10800, endMs: 11000 },
+    { text: 'next', startMs: 11000, endMs: 11300 },
+    { text: 'question', startMs: 11300, endMs: 11600 },
+  ];
+  assert.equal(
+    normalizer.normalize(unpunctuated, { language: 'en' }).map((w) => w.text).join(' '),
+    'Please welcome everybody [Applause] ♪ Hello there everyone Because my next question'
+  );
+
+  // On a punctuated track, a brief mid-sentence [music] tag does not force capitalization.
+  const parser = new Json3Parser();
+  const cleaner = new Disfluency();
+  const musicWords = cleaner.clean(parser.parseWords(clips.music, { asr: true }), { language: 'en' });
+  const musicNorm = normalizer.normalize(musicWords, { language: 'en' }).map((w) => w.text).join(' ');
+  assert.match(musicNorm, /I went ♪ over to his big table/);
+});

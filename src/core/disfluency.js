@@ -33,8 +33,15 @@
   const MAX_REPEAT_WORDS = 4;
   // Prefer a missed stumble to deleting an object/subject pair ("tell you you")
   // or emphasis ("no no", "very very"). Only clear unfinished starts qualify.
+  const SUBJECT_CONTRACTIONS = new Set([
+    "i'm", "i've", "i'll", "i'd",
+    "you're", "you've", "you'll", "you'd",
+    "we're", "we've", "we'll", "we'd",
+    "they're", "they've", "they'll", "they'd",
+    "he's", "he'll", "he'd", "she's", "she'll", "she'd", "it's", "it'll",
+  ]);
   const RESTART_WORDS = new Set([
-    "i'm", "i've", "i'll", "i'd", "it's", 'the', 'a', 'an',
+    ...SUBJECT_CONTRACTIONS, 'the', 'a', 'an',
     'and', 'but', 'or', 'of', 'to', 'with', 'from', 'for', 'in', 'on', 'at', 'by', 'if', 'because',
     'und', 'aber', 'oder', 'mit', 'và', 'nhưng',
   ]);
@@ -51,9 +58,14 @@
   // These nominative forms cannot normally be the preceding verb's object.
   const SUBJECT_CASE = new Set(['i', 'we', 'they', 'he', 'she', 'ich', 'du', 'er', 'wir']);
   const CLAUSE_LEADS = new Set([...BARE_CONJ, 'that', 'if', 'because', 'dass', 'weil', 'rằng', 'thì', 'nếu', 'vì']);
-  const SUBJECTS = new Set([...PRONOUNS.get('en'), "i'm", "it's"]);
+  const SUBJECTS = new Set([...PRONOUNS.get('en'), ...SUBJECT_CONTRACTIONS]);
   const OPEN_PREFIX_ENDS = new Set(['a', 'an', 'the', 'to', 'like']);
-  const PREFIX_ENDS = new Set(['am', 'is', 'are', 'was', 'were', 'have', 'has', 'had', 'goes', 'says', ...OPEN_PREFIX_ENDS]);
+  const PREFIX_ENDS = new Set([
+    'am', 'is', 'are', 'was', 'were', 'have', 'has', 'had', 'goes', 'says',
+    "don't", "doesn't", "didn't", "can't", 'could', "couldn't", "won't", 'would', "wouldn't",
+    'should', "shouldn't", "haven't", "hasn't", "hadn't", 'might', 'must', 'think',
+    ...OPEN_PREFIX_ENDS,
+  ]);
   const OPEN_CLOSE = { '"': '"', "'": "'", '“': '”', '‘': '’', '«': '»', '(': ')', '（': '）', '「': '」', '『': '』' };
   const CLOSING_MARKS = /["'»”’)}\]）」』]+$/u;
 
@@ -145,9 +157,15 @@
             const adjacentPair = size === 1 && lastCopy === n + 1 && !hasFiller;
             const after = lastCopy + size;
             const before = words[content[n - 1]] ?? beforeRun;
-            const restart = pronoun ? this._isSubjectRestart(subject, before, words, content, n, after) : !adjacentPair;
+            const contraction = size === 1 && SUBJECT_CONTRACTIONS.has(subject) &&
+              (!language || language.toLowerCase().split(/[-_]/)[0] === 'en');
+            const restart = pronoun
+              ? this._isSubjectRestart(subject, before, words, content, n, after)
+              : contraction
+                ? this._isContractionRestart(words, content, n, after, hasFiller)
+                : !adjacentPair;
             const lastWord = words[content[after - 1]];
-            if (restart && this._hasRestartContext(keys, before, lastWord, after < content.length, hasFiller)) {
+            if (restart && this._hasRestartContext(keys, before, lastWord, after < content.length, hasFiller, contraction)) {
               for (let j = n; j < lastCopy; j++) kinds[content[j]] = 'repeat';
             }
             // The final copy can itself start a longer phrase ("I I I was I was ready").
@@ -159,8 +177,11 @@
       return kinds;
     }
 
-    _hasRestartContext(keys, before, lastWord, hasNextWord, hasFiller) {
+    _hasRestartContext(keys, before, lastWord, hasNextWord, hasFiller, contraction = false) {
       const pause = this.text.pauseAfter(lastWord.text);
+      if (contraction) {
+        return hasNextWord && (!pause || hasFiller);
+      }
       if (keys.length === 1) {
         // A chunk can cut off "so I I". An intervening "uh" also distinguishes
         // a restart from an isolated repeated reply, even at the end of a run.
@@ -169,6 +190,18 @@
       // A comma can introduce the rest of an unfinished phrase ("I was like, happy").
       // A complete reply ("I am, I am, and proud of it") keeps both copies.
       return hasNextWord && (!pause || (pause === 'clause' && OPEN_PREFIX_ENDS.has(keys.at(-1))));
+    }
+
+    /** Subject+auxiliary contractions ("I'll I'll go", "I'm I'm sorry") cannot repeat grammatically. */
+    _isContractionRestart(words, content, start, end, hasFiller) {
+      for (let i = start; i < end; i++) {
+        const text = words[content[i]].text;
+        if (i > start && !/^\p{L}/u.test(text)) return false;
+        if (!hasFiller && i < end - 1 && this.text.pauseAfter(text)) return false;
+        const trailing = text.match(/[^\p{L}\p{M}\p{N}]+$/u)?.[0];
+        if (trailing && [...trailing].some(mark => CLOSING_MARKS.test(mark))) return false;
+      }
+      return true;
     }
 
     _isSubjectRestart(subject, before, words, content, start, end) {
@@ -305,6 +338,34 @@
     }
 
     /**
+     * Marks non-music "[…]" sound tags ("[Applause]", "[Laughter]"…) as standalone
+     * so they get their own clean chunk instead of fusing onto surrounding speech.
+     * "[ __ ]" (bleeped word) has no letters and stays inline.
+     */
+    _isolateSoundTags(words) {
+      let changed = false;
+      const out = [];
+      for (let i = 0; i < words.length; i++) {
+        const end = this._bracketEnd(words, i, MAX_TAG_WORDS);
+        const inner = end < 0 ? '' : words.slice(i, end + 1).map((w) => w.text).join(' ');
+        if (!/\p{L}/u.test(inner)) {
+          out.push(words[i]);
+          continue;
+        }
+        if (end === i && words[i].standalone && !words[i].lineBreak) {
+          out.push(words[i]);
+          continue;
+        }
+        changed = true;
+        const tag = { ...words[i], text: inner, endMs: words[end].endMs, standalone: true };
+        delete tag.lineBreak;
+        out.push(tag);
+        i = end;
+      }
+      return changed ? out : words;
+    }
+
+    /**
      * Returns a new word list without fillers and repeats, kept well-formed:
      * a dropped word's terminal punctuation moves to the previous word, a
      * dropped sentence-initial capital passes to the next word, and the
@@ -317,7 +378,7 @@
       words = this.text.withSpeakerBoundaries(words);
       let afterTag = null;
       if (strict) ({ words, afterTag } = this._dropSoundTags(words));
-      else words = this.replaceMusicTags(words);
+      else words = this._isolateSoundTags(this.replaceMusicTags(words));
       const kinds = this.detect(words, { language, previousWord });
       const out = [];
       const owned = new WeakSet(); // clones made here; safe to repair again later

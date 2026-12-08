@@ -41,6 +41,7 @@ remove the flowing-text distraction.
 - `src/core/cue-lookup.js` — binary-search `cueAtTime`
 - `src/core/chunker.js` — timed words → short chunks (batch + live)
 - `src/core/disfluency.js` — cleans hesitation sounds and unfinished restarts, formats sound tags, and repairs punctuation and timing
+- `src/core/caption-normalizer.js` — normalizes erratic ALL-CAPS bursts, sentence-start casing, and malformed punctuation on auto-generated and auto-translated tracks
 - `src/content/timedtext-tap.js` — captures the player's caption response
 - `src/content/live-source.js` — caption DOM → new words → live chunks
 - `src/content/track-provider.js` — track discovery + `fmt=json3` fetch
@@ -118,8 +119,10 @@ do not. YouTube's `>>` speaker markers stay visible beside the next surviving wo
 removing an empty turn collapses `>> [laughter] >> something` to `>> something` in Strict mode.
 
 YouTube's `[Music]` tags (`[Musik]`, `[âm nhạc]`, …) become a standalone ♪ chunk, merged when
-adjacent, including brief music cues. Other tags like `[Applause]` stay whole. In live mode cleaning works per chunk,
+adjacent, including brief music cues. Other tags like `[Applause]` and `[Laughter]` stay whole in their own chunk (while `[ __ ]` stays inline). In live mode cleaning works per chunk,
 so repeats spanning two chunks remain; an entirely removed chunk clears the previous caption.
+
+On auto-generated (`kind=asr`) and auto-translated (`tlang`) tracks, Clean verbatim also calms broadcast-style ALL-CAPS bursts (restoring acronyms and recurring proper nouns from the rest of the video), repairs lowercase sentence starts (including after sound tags and long silences on unpunctuated tracks), cleans colliding punctuation, and fixes mid-sentence capitals added at auto-translate boundaries (leaving German nouns and manual tracks untouched).
 
 **Strict**, "squeaky clean" (popup: the sparkly aqua dot beside the clean verbatim switch; the mint one is the default level) goes further: every sound tag
 YouTube's auto-captions insert (`[Applause]`, `[Laughter]`, `[Music]`, `[snorts]`, …, up to six

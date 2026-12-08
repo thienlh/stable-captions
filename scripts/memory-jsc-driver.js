@@ -25,6 +25,7 @@ function loadSources() {
     'src/core/cue-lookup.js',
     'src/core/chunker.js',
     'src/core/disfluency.js',
+    'src/core/caption-normalizer.js',
     'src/content/track-provider.js',
     'src/content/tap-cache.js',
     'src/content/language-switcher.js',
@@ -66,6 +67,7 @@ function makeController() {
     parser: new NS.Json3Parser(),
     chunker: new NS.CaptionChunker(),
     disfluency: new NS.Disfluency(),
+    normalizer: new NS.CaptionNormalizer(),
     lookup: new NS.CueLookup(),
     overlay: overlay,
   });

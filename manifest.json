@@ -88,6 +88,7 @@
         "src/core/cue-lookup.js",
         "src/core/chunker.js",
         "src/core/disfluency.js",
+        "src/core/caption-normalizer.js",
         "src/content/track-provider.js",
         "src/content/tap-cache.js",
         "src/content/language-switcher.js",
