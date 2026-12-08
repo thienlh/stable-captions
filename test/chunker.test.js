@@ -355,3 +355,54 @@ test('chunks break and early-cut at full-width CJK and Arabic clause marks', () 
   const arabic = [w('مرحبا', 0), w('بكم', 300), w('اليوم،', 600), w('كيف', 900), w('حالك؟', 1200)];
   assert.deepEqual(new CaptionChunker().build(arabic).map((c) => c.text), ['مرحبا بكم اليوم،', 'كيف حالك؟']);
 });
+
+test('onset-pause detection breaks hidden ASR pauses even when endMs is stretched to the next word', () => {
+  const words = [
+    { text: 'outside', startMs: 0, endMs: 250 },
+    { text: 'of', startMs: 250, endMs: 400 },
+    { text: 'my', startMs: 400, endMs: 550 },
+    { text: 'father', startMs: 550, endMs: 1750 }, // 1260ms onset gap (stretched endMs hides it)
+    { text: 'that', startMs: 1810, endMs: 2050 },
+    { text: 'sounded', startMs: 2050, endMs: 2350 },
+    { text: 'weird', startMs: 2350, endMs: 2700 },
+  ];
+  assert.deepEqual(
+    new CaptionChunker().build(words).map((c) => c.text),
+    ['outside of my father', 'that sounded weird']
+  );
+});
+
+test('unpunctuated tracks step back past dangling starters and split at internal soft pauses', () => {
+  const words = [
+    { text: 'do', startMs: 0, endMs: 200 },
+    { text: 'you', startMs: 200, endMs: 400 },
+    { text: 'do', startMs: 400, endMs: 600 },
+    { text: 'it', startMs: 600, endMs: 800 },
+    { text: "I'm", startMs: 800, endMs: 1000 },
+    { text: 'the', startMs: 1000, endMs: 1200 },
+    { text: 'farthest', startMs: 1200, endMs: 1500 },
+    { text: 'thing', startMs: 1500, endMs: 1800 },
+    { text: 'from', startMs: 1800, endMs: 2000 },
+    { text: 'a', startMs: 2000, endMs: 2150 },
+    { text: 'girly', startMs: 2150, endMs: 2450 },
+    { text: 'girl', startMs: 2450, endMs: 2750 },
+  ];
+  const chunks = new CaptionChunker().build(words).map((c) => c.text);
+  assert.deepEqual(chunks, ['do you do it', "I'm the farthest thing", 'from a girly girl']);
+
+  // Internal soft pause (~600ms silence after "gorgeous") beats cutting after "it's".
+  const softPause = [
+    { text: 'really', startMs: 0, endMs: 300 },
+    { text: "it's", startMs: 300, endMs: 550 },
+    { text: 'gorgeous', startMs: 550, endMs: 1700 }, // 1150ms onset step (~650ms silence)
+    { text: "it's", startMs: 1700, endMs: 1950 },
+    { text: 'very', startMs: 1950, endMs: 2200 },
+    { text: "Valentine's", startMs: 2200, endMs: 2550 },
+    { text: 'Day', startMs: 2550, endMs: 2800 },
+    { text: 'dress', startMs: 2800, endMs: 3100 },
+  ];
+  assert.deepEqual(
+    new CaptionChunker().build(softPause).map((c) => c.text),
+    ["really it's gorgeous", "it's very", "Valentine's Day dress"]
+  );
+});

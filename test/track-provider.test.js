@@ -154,3 +154,21 @@ test('isAsrUrl recognises auto-generated tracks, translated or not', () => {
   assert.equal(TrackProvider.isAsrUrl('https://www.youtube.com/api/timedtext?v=a&lang=en'), false);
   assert.equal(TrackProvider.isAsrUrl('not a url ::'), false);
 });
+
+test('isAutoTranslatedUrl and isAutoCaptionUrl distinguish manual tracks from ASR and auto-translations', () => {
+  const manual = 'https://www.youtube.com/api/timedtext?v=a&lang=en';
+  const asr = 'https://www.youtube.com/api/timedtext?v=a&lang=en&kind=asr';
+  const manualTranslated = 'https://www.youtube.com/api/timedtext?v=a&lang=ja&tlang=en';
+  const asrTranslated = '/api/timedtext?v=a&lang=en&kind=asr&tlang=vi';
+
+  assert.equal(TrackProvider.isAutoTranslatedUrl(manual), false);
+  assert.equal(TrackProvider.isAutoTranslatedUrl(asr), false);
+  assert.equal(TrackProvider.isAutoTranslatedUrl(manualTranslated), true);
+  assert.equal(TrackProvider.isAutoTranslatedUrl(asrTranslated), true);
+  assert.equal(TrackProvider.isAutoTranslatedUrl('not a url ::'), false);
+
+  assert.equal(TrackProvider.isAutoCaptionUrl(manual), false);
+  assert.equal(TrackProvider.isAutoCaptionUrl(asr), true);
+  assert.equal(TrackProvider.isAutoCaptionUrl(manualTranslated), true);
+  assert.equal(TrackProvider.isAutoCaptionUrl(asrTranslated), true);
+});

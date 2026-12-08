@@ -681,6 +681,45 @@ test('restart detection uses the displayed caption language on load and on rechu
   assert.deepEqual(languages, ['en', 'vi', 'vi']);
 });
 
+test('caption normalization runs only when clean verbatim is on and the track is ASR or auto-translated', () => {
+  const { controller } = makeController();
+  const calls = [];
+  let cleanOn = true;
+  controller.cleanEnabled = () => cleanOn;
+  controller.normalizer = {
+    normalize(words, opts) {
+      calls.push(opts);
+      return words;
+    },
+  };
+
+  // Manual track: untouched even when Clean verbatim is on.
+  controller.useTimeline(payload('MANUAL'), 'https://yt/api/timedtext?v=A&lang=en', 'test', 'tap');
+  assert.deepEqual(calls, []);
+
+  // Auto-generated ASR track: normalized with translated=false.
+  controller.useTimeline(payload('ASR'), 'https://yt/api/timedtext?v=A&lang=en&kind=asr', 'test', 'tap');
+  assert.deepEqual(calls, [{ language: 'en', translated: false }]);
+
+  // Auto-translated manual track: normalized with translated=true and target language.
+  controller.useTimeline(payload('TRANS'), 'https://yt/api/timedtext?v=A&lang=ja&tlang=en', 'test', 'tap');
+  assert.deepEqual(calls, [
+    { language: 'en', translated: false },
+    { language: 'en', translated: true },
+  ]);
+
+  // Rechunk with Clean verbatim off skips normalization.
+  cleanOn = false;
+  controller.rechunk();
+  assert.equal(calls.length, 2);
+
+  // Rechunk with Clean verbatim back on re-runs normalization.
+  cleanOn = true;
+  controller.rechunk();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[2], { language: 'en', translated: true });
+});
+
 test('cleaning that leaves no cues takes the caption on screen down', () => {
   const { controller, overlay } = makeController();
   const { dataset } = document.documentElement;

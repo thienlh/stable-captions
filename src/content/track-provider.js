@@ -144,6 +144,21 @@
       }
     }
 
+    /** True when a timedtext URL is a YouTube auto-translated track (`tlang=...`). */
+    static isAutoTranslatedUrl(url) {
+      try {
+        const u = new URL(url, globalThis.location?.href || 'https://www.youtube.com/');
+        return Boolean(u.searchParams.get('tlang'));
+      } catch {
+        return false;
+      }
+    }
+
+    /** True when a timedtext URL is auto-generated (ASR) or auto-translated (not a manual track). */
+    static isAutoCaptionUrl(url) {
+      return TrackProvider.isAsrUrl(url) || TrackProvider.isAutoTranslatedUrl(url);
+    }
+
     /** The visible language: an auto-translation target, otherwise the source track. */
     static languageFromUrl(url) {
       try {
