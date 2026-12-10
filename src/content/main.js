@@ -100,6 +100,7 @@
       this.video = null;
       this.ccObserver = null;
       this.ccTarget = null;
+      this.lastStyle = null;
       // Caption position (Shift+K up / Shift+J down, vim-style): for the current video only, never stored.
       this.liftVideoId = null;
       this.liftSteps = 0;
@@ -171,9 +172,16 @@
       this.followStyle();
       new MutationObserver((records) => {
         const changed = (name) => records.some((r) => r.attributeName === name);
+        const style = document.documentElement.dataset.ytscStyle;
+        const styleChanged = changed('data-ytsc-style') && style !== this.lastStyle;
         if (changed('data-ytsc-enabled')) this.reload(); // switched off, or back on
-        if (changed('data-ytsc-style')) this.followStyle();
-        if (['data-ytsc-clean', 'data-ytsc-clean-strict', 'data-ytsc-style'].some(changed)) this.rechunk();
+        if (styleChanged) {
+          this.followStyle();
+          if (style === 'tiktok') this.overlay.armIntro?.();
+          else this.overlay.clearIntro?.();
+        }
+        if (styleChanged || changed('data-ytsc-clean') || changed('data-ytsc-clean-strict')) this.rechunk();
+        if (styleChanged && style === 'tiktok') this.overlay.flushIntro?.();
       }).observe(document.documentElement, {
         attributes: true,
         attributeFilter: ['data-ytsc-enabled', 'data-ytsc-clean', 'data-ytsc-clean-strict', 'data-ytsc-style'],
@@ -200,7 +208,9 @@
       if (!target || target === this.ccTarget) return;
       if (!this.ccObserver) {
         this.ccObserver = new MutationObserver((records) => {
-          if (records.some((r) => r.target?.matches?.(CC_BUTTON))) this.renderNow();
+          if (!records.some((r) => r.target?.matches?.(CC_BUTTON))) return;
+          if (this.captionsEnabled() && !this.overlay.chunk) this.overlay.armIntro?.();
+          this.renderNow();
         });
       }
       this.ccObserver.disconnect();
@@ -249,6 +259,7 @@
     /** Each style has its own chunk length (see chunker.js). */
     followStyle() {
       const style = document.documentElement.dataset.ytscStyle;
+      this.lastStyle = style;
       this.chunker.setStyle?.(style);
       this.live?.chunker.setStyle?.(style);
     }
@@ -409,7 +420,7 @@
         // Navigated, switched off, or a newer tap or language switch started while this downloaded.
         if (!this.tapStillWanted(entry, seq)) return false;
       }
-      if (!this.useTimeline(payload, entry.url, `tap lang=${entry.lang}`, 'tap')) return false;
+      if (!this.useTimeline(payload, entry.url, `tap lang=${entry.lang}`, 'tap', entry.videoId)) return false;
       this.videoId = entry.videoId;
       this.loadedSeq = seq;
       return true;
@@ -423,11 +434,12 @@
       return gen !== this.gen || this.source === 'tap' || this.mode !== 'loading';
     }
 
-    useTimeline(payload, url, label, source) {
+    useTimeline(payload, url, label, source, videoId = null) {
       const asr = globalThis.YTSC.TrackProvider.isAsrUrl(url);
       const words = this.parser.parseWords(payload, { asr });
       const chunks = this.buildChunks(words, url);
       if (!words.length) return false;
+      if (videoId && videoId !== this.videoId) this.overlay.armIntro?.();
       this.stop();
       this.mode = 'timeline';
       this.source = source;
@@ -648,6 +660,7 @@
         this.settlePending(false);
         this.pruneTapCache(videoId);
         this.tapSeq++; // a tap load from an earlier visit must not land on this one
+        this.overlay.armIntro?.();
       }
       this.videoId = videoId;
       try {

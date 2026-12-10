@@ -18,8 +18,17 @@ class El {
     };
     this.offsetWidth = 0;
     this.textContent = '';
+    this.children = [];
+    this.listeners = new Map();
   }
-  appendChild(child) { return child; }
+  appendChild(child) { this.children.push(child); return child; }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  dispatchEvent(event) {
+    for (const fn of this.listeners.get(event.type) || []) fn(event);
+  }
   append() {}
   replaceChildren() {}
   querySelector() { return null; }
@@ -177,4 +186,47 @@ test('only the demo iframe can retire an already visible tour', () => {
   demo.tick(95_000);
   demo.press('C', { shiftKey: true });
   assert.equal(demo.overlay.classList.contains('ytsc-visible'), false);
+});
+
+test('Short entrance animation in the site demo survives cue swaps until glow finishes, and does not replay', () => {
+  const demo = loadDemo();
+  const textEl = demo.overlay.children[0];
+  assert.equal(textEl.className, 'ytsc-text');
+  demo.tick(67_000); // tour switches to Short at 67s (80.0s into the clip)
+  assert.equal(demo.screen.dataset.ytscStyle, 'tiktok');
+  assert.equal(demo.overlay.classList.contains('ytsc-fresh'), true, 'switching into Short plays the intro');
+
+  // Crossing the next cue boundary 233ms later keeps ytsc-fresh alive on the same .ytsc-text node.
+  demo.tick(500);
+  assert.equal(demo.overlay.children[0], textEl, 'same .ytsc-text node persists across cues');
+  assert.equal(demo.overlay.classList.contains('ytsc-fresh'), true, 'in-flight intro survives next cue');
+
+  // Once the glow ends, later cues stay steady without re-triggering.
+  textEl.dispatchEvent({ type: 'animationend', target: textEl, animationName: 'ytsc-short-glow' });
+  assert.equal(demo.overlay.classList.contains('ytsc-fresh'), false);
+  demo.tick(5_000);
+  assert.equal(demo.screen.dataset.ytscStyle, 'tiktok');
+  assert.equal(demo.overlay.classList.contains('ytsc-fresh'), false, 'later cues in Short stay steady');
+
+  // Switching away to Frosted and back to Short triggers the intro once again.
+  demo.press('c', { altKey: true, code: 'KeyC' });
+  assert.equal(demo.screen.dataset.ytscStyle, 'frosted');
+  assert.equal(demo.overlay.classList.contains('ytsc-fresh'), false);
+  demo.press('c', { altKey: true, code: 'KeyC' });
+  assert.equal(demo.screen.dataset.ytscStyle, 'tiktok');
+  assert.equal(demo.overlay.classList.contains('ytsc-fresh'), true);
+
+  // Hiding captions with C and re-enabling them via Shift+C (clean-verbatim demo) arms the intro too.
+  textEl.dispatchEvent({ type: 'animationend', target: textEl, animationName: 'ytsc-short-glow' });
+  demo.press('c');
+  assert.equal(demo.overlay.classList.contains('ytsc-visible'), false);
+  demo.press('C', { shiftKey: true });
+  assert.equal(demo.overlay.classList.contains('ytsc-visible'), true);
+  assert.equal(demo.overlay.classList.contains('ytsc-fresh'), true, 'Shift+C from captions-off plays Short intro');
+});
+
+test('site/index.html disables Short entrance animations at matching specificity for reduced motion and forced colors', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../site/index.html'), 'utf8');
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.screen\[data-ytsc-style="tiktok"\] #ytsc-overlay\.ytsc-fresh,\s*\.screen\[data-ytsc-style="tiktok"\] #ytsc-overlay\.ytsc-fresh \.ytsc-text \{ animation: none; \}/);
+  assert.match(html, /@media \(forced-colors: active\)[\s\S]*\.screen\[data-ytsc-style="tiktok"\] #ytsc-overlay\.ytsc-fresh \.ytsc-text \{ animation: none; \}/);
 });

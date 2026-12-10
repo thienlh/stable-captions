@@ -73,6 +73,7 @@
   class CaptionOverlay {
     constructor() {
       this.el = null;
+      this.textEl = null;
       this.guide = null;
       this.guideInner = null;
       this.guideSvg = null;
@@ -87,6 +88,7 @@
       this.toast = null;
       this.toastTimer = 0;
       this.lift = 0; // steps up (+) or down (-) from the style's own position
+      this.introPending = true; // Short's entrance glow plays once per entry/first show
     }
 
     mount() {
@@ -99,6 +101,16 @@
         this.el = document.createElement('div');
         this.el.id = 'ytsc-overlay';
         this.el.setAttribute('aria-live', 'off');
+        // Persistent text wrapper lets Short's intro glow run uninterrupted across
+        // chunk updates while keeping any Short background box untouched.
+        this.textEl = document.createElement('span');
+        this.textEl.className = 'ytsc-text';
+        this.textEl.addEventListener?.('animationend', (e) => {
+          if (e.target === this.textEl && e.animationName === 'ytsc-short-glow') {
+            this.el?.classList.remove('ytsc-fresh');
+          }
+        });
+        this.el.appendChild(this.textEl);
         this._createGuide();
         // Scale text with the player (theater, fullscreen, mini player); styles.css
         // turns this into a font size using the size setting.
@@ -178,12 +190,33 @@
       return Math.min(0, Math.floor(steps + 1e-9));
     }
 
+    /** Arms Short's one-shot entrance glow for the next painted caption. */
+    armIntro() {
+      this.introPending = true;
+    }
+
+    /** Clears any pending or running Short entrance glow (e.g. leaving Short style). */
+    clearIntro() {
+      this.introPending = false;
+      this.el?.classList.remove('ytsc-fresh');
+    }
+
+    /**
+     * Plays a pending Short entrance glow immediately when a caption is already
+     * visible (e.g. switching into Short without repainting a new chunk).
+     */
+    flushIntro() {
+      if (!this.introPending || !this.chunk || !this.el?.classList.contains('ytsc-visible')) return;
+      this.introPending = false;
+      this._playIntro();
+    }
+
     clear() {
       this.chunk = null;
       this.spans = [];
       this.activeIndex = -1;
+      if (this.textEl) this.textEl.textContent = '';
       if (this.el) {
-        this.el.textContent = '';
         this.el.classList.remove('ytsc-visible', 'ytsc-fresh');
       }
       this._setGuideState('off');
@@ -220,8 +253,10 @@
       this.guideRect = null;
       this.el?.remove();
       this.el = null;
+      this.textEl = null;
       this.hideStyle?.remove();
       this.hideStyle = null;
+      this.introPending = true;
     }
 
     _createGuide() {
@@ -282,27 +317,38 @@
       }
     }
 
-    _paint(chunk) {
-      this.chunk = chunk;
-      this.activeIndex = -1;
-      this.el.textContent = '';
-      const words = chunk.words?.length ? chunk.words : [{ text: chunk.text }];
-      this.spans = words.map((word, i) => {
-        if (i && word.lineBreak) this.el.appendChild(document.createElement('br'));
-        else if (i) this.el.appendChild(document.createTextNode(' '));
-        // The marker follows its surviving speech, without its own timing/highlight.
-        if (word.speakerStart) this.el.appendChild(document.createTextNode('>> '));
-        const span = document.createElement('span');
-        span.className = 'ytsc-word';
-        paintWord(span, word.text);
-        this.el.appendChild(span);
-        return span;
-      });
-      this.el.classList.add('ytsc-visible');
-      // Restart the per-chunk entrance animation (only the TikTok style defines one).
+    _playIntro() {
+      if (!this.el) return;
       this.el.classList.remove('ytsc-fresh');
       void this.el.offsetWidth;
       this.el.classList.add('ytsc-fresh');
+    }
+
+    _paint(chunk) {
+      this.chunk = chunk;
+      this.activeIndex = -1;
+      const text = this.textEl;
+      text.textContent = '';
+      const words = chunk.words?.length ? chunk.words : [{ text: chunk.text }];
+      this.spans = words.map((word, i) => {
+        if (i && word.lineBreak) text.appendChild(document.createElement('br'));
+        else if (i) text.appendChild(document.createTextNode(' '));
+        // The marker follows its surviving speech, without its own timing/highlight.
+        if (word.speakerStart) text.appendChild(document.createTextNode('>> '));
+        const span = document.createElement('span');
+        span.className = 'ytsc-word';
+        paintWord(span, word.text);
+        text.appendChild(span);
+        return span;
+      });
+      this.el.classList.add('ytsc-visible');
+      // Short's entrance glow plays once when the style is switched to or first
+      // shown. Leaving ytsc-fresh untouched on subsequent chunks lets an in-flight
+      // glow finish smoothly across sentence boundaries without restarting.
+      if (this.introPending && document.documentElement?.dataset?.ytscStyle === 'tiktok') {
+        this.introPending = false;
+        this._playIntro();
+      }
       this._syncGuide();
     }
 

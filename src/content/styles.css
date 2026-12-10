@@ -26,13 +26,13 @@
   --ytsc-font: max(var(--ytsc-font-floor), calc(var(--ytsc-player-h, 500px) * var(--ytsc-size)));
   --ytsc-highlight-color: #ffe135;
   --ytsc-hdr-highlight-color: #ffed76;
-  /* Short's pink (Safari only, html[data-ytsc-tiktok-color="pink"]): the rose of
+  /* Short's default pink (html[data-ytsc-tiktok-color="pink"]): the rose of
      a Vice City mission briefing, sampled from the game. A muted pink, so it gets
      no wider-gamut boost below; HDR only lifts its lightness. */
   --ytsc-pink-highlight-color: #e283a5;
   --ytsc-hdr-pink-highlight-color: #f695b7;
   /* Festive Short highlight (1 December – 1 January, html[data-ytsc-festive="true"]):
-     warm holly crimson, distinct from both Chrome's yellow and Safari's rose pink. */
+     warm holly crimson, distinct from both the rose pink and yellow options. */
   --ytsc-festive-highlight-color: #ff5855;
   --ytsc-hdr-festive-highlight-color: #ff7773;
   position: absolute;
@@ -67,7 +67,7 @@
      position. In translate, 100% is the caption's height (including padding),
      so the whole caption stays 8px inside the player after wrapping or resizing.
      Lift the lower boundary with the controls too: manual positioning must not
-     cancel their clearance. This also stacks with Short's pop. */
+     cancel their clearance. */
   translate: 0 clamp(
     calc(100% - var(--ytsc-player-h, 500px) + 8px),
     calc((var(--ytsc-bottom-ratio) + var(--ytsc-lift, 0) * 0.05) * var(--ytsc-player-h, 500px) * -1 - var(--ytsc-controls-offset)),
@@ -113,6 +113,10 @@ html[data-ytsc-boring-window="100"] { --ytsc-boring-alpha: 1; }
 }
 
 #ytsc-overlay.ytsc-visible {
+  display: block;
+}
+
+#ytsc-overlay .ytsc-text {
   display: block;
 }
 
@@ -336,13 +340,20 @@ html[data-ytsc-style="tiktok"][data-ytsc-tiktok-color="pink"] #ytsc-guide {
 }
 
 /* A variable, not a color rule: a more specific selector here would beat the
-   highlight-off rule below. Only Safari's settings-bridge.js sets this attribute. */
+   highlight-off rule below. settings-bridge.js sets this attribute on all browsers. */
 html[data-ytsc-tiktok-color="pink"] #ytsc-overlay {
   --ytsc-tiktok-highlight-color: var(--ytsc-pink-highlight-color);
 }
 
+/* Short's mission-briefing entrance: fade in while a luminous white outer halo
+   hugs the stroked letters, hold briefly, then melt back to crisp black stroke.
+   The glow runs on .ytsc-text so any Short background box stays clean. */
 html[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-fresh {
-  animation: ytsc-pop 140ms ease-out;
+  animation: ytsc-short-fade 200ms ease-out;
+}
+
+html[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-fresh .ytsc-text {
+  animation: ytsc-short-glow 1800ms cubic-bezier(0.4, 0, 0.85, 1);
 }
 
 html[data-ytsc-style="tiktok"] #ytsc-overlay .ytsc-word {
@@ -497,14 +508,29 @@ html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-guide {
   --ytsc-guide-color: var(--ytsc-festive-guide-color, #ff5855);
 }
 
-@keyframes ytsc-pop {
-  from {
-    opacity: 0;
-    transform: translateX(-50%) scale(0.85);
+@keyframes ytsc-short-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Match filter functions in both keyframes so browsers interpolate smoothly to
+   none once the non-forwards animation completes. */
+@keyframes ytsc-short-glow {
+  0%, 36% {
+    filter:
+      contrast(0.84)
+      brightness(1.06)
+      drop-shadow(0 0 0.03em rgba(255, 255, 255, 0.95))
+      drop-shadow(0 0 0.12em rgba(255, 255, 255, 0.9))
+      drop-shadow(0 0 0.24em rgba(255, 255, 255, 0.5));
   }
-  to {
-    opacity: 1;
-    transform: translateX(-50%) scale(1);
+  100% {
+    filter:
+      contrast(1)
+      brightness(1)
+      drop-shadow(0 0 0 rgba(255, 255, 255, 0))
+      drop-shadow(0 0 0 rgba(255, 255, 255, 0))
+      drop-shadow(0 0 0 rgba(255, 255, 255, 0));
   }
 }
 
@@ -528,6 +554,10 @@ html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-guide {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-fresh,
+  html[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-fresh .ytsc-text {
+    animation: none;
+  }
   #ytsc-guide,
   #ytsc-guide .ytsc-guide-inner {
     transition: none;
@@ -546,6 +576,9 @@ html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-guide {
 }
 
 @media (forced-colors: active) {
+  html[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-fresh .ytsc-text {
+    animation: none;
+  }
   html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay {
     --ytsc-frosted-glow: 0 0 0 transparent;
     background-image: none;

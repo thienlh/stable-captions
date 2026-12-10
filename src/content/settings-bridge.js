@@ -95,7 +95,7 @@
   }
 
   const {
-    DEFAULTS, SIZES, SIZE_LABELS, WINDOWS, STYLES, STYLE_LABELS, windowLabel, sizeMigration, highlightSetting, isSafari,
+    DEFAULTS, SIZES, SIZE_LABELS, WINDOWS, STYLES, STYLE_LABELS, windowLabel, sizeMigration, highlightSetting,
     festiveActive,
   } = globalThis.YTSC.Settings;
   const ATTRS = {
@@ -112,19 +112,24 @@
     tiktokColor: 'ytscTiktokColor',
     festive: 'ytscFestive',
   };
-  // Short's pink is a Safari gift: elsewhere the attribute is never set, so styles.css
-  // keeps the yellow.
-  if (!isSafari(api)) delete ATTRS.tiktokColor;
   const current = { ...DEFAULTS };
   const apply = (settings) => {
     for (const [key, attr] of Object.entries(ATTRS)) {
       if (!(key in settings)) continue;
       current[key] = settings[key] ?? DEFAULTS[key];
       if (key === 'festive') {
-        if (festiveActive(current[key])) document.documentElement.dataset[attr] = 'true';
-        else delete document.documentElement.dataset[attr];
+        if (festiveActive(current[key])) {
+          if (document.documentElement.dataset[attr] !== 'true') {
+            document.documentElement.dataset[attr] = 'true';
+          }
+        } else if (attr in document.documentElement.dataset) {
+          delete document.documentElement.dataset[attr];
+        }
       } else {
-        document.documentElement.dataset[attr] = String(current[key]);
+        const next = String(current[key]);
+        if (document.documentElement.dataset[attr] !== next) {
+          document.documentElement.dataset[attr] = next;
+        }
       }
     }
   };
