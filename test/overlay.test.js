@@ -26,6 +26,14 @@ class FakeElement {
     this.offsetHeight = 0;
     this.dataset = {};
     this.animations = [];
+    this.listeners = new Map();
+  }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  dispatchEvent(event) {
+    for (const fn of this.listeners.get(event.type) || []) fn(event);
   }
   get isConnected() { return this === root || Boolean(this.parentNode?.isConnected); }
   set textContent(value) {
@@ -238,7 +246,9 @@ test('a music tag on a second authored line becomes a note without an empty firs
   const overlay = new CaptionOverlay();
   try {
     overlay.render(note, note.startMs);
-    assert.equal(overlay.el.children[0].tagName, 'span');
+    assert.equal(overlay.el.children.length, 1);
+    assert.equal(overlay.el.children[0].className, 'ytsc-text');
+    assert.equal(overlay.el.children[0].children[0].tagName, 'span');
     assert.equal(overlay.el.textContent, '♪');
   } finally {
     overlay.destroy();
@@ -253,7 +263,9 @@ test('overlay ignores a leading lineBreak but preserves interior line breaks', (
       { text: 'First', startMs: 0, lineBreak: true },
       { text: 'Second', startMs: 1000, lineBreak: true },
     ] }, 0);
-    assert.deepEqual(overlay.el.children.map(c => c.tagName), ['span', 'br', 'span']);
+    assert.equal(overlay.el.children.length, 1);
+    assert.equal(overlay.el.children[0].className, 'ytsc-text');
+    assert.deepEqual(overlay.el.children[0].children.map(c => c.tagName), ['span', 'br', 'span']);
   } finally {
     overlay.destroy();
   }
@@ -375,6 +387,86 @@ test('styles.css shows a dotted resting-position guide only while YouTube contro
   assert.match(css, /html\[data-ytsc-style="boring"\] #ytsc-guide \{[^}]*transition:\s*none/);
   assert.match(css, /html\[data-ytsc-style="boring"\] #ytsc-guide \.ytsc-guide-inner::before/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+});
+
+test('styles.css uses a fade and white-halo glow entrance for Short captions', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../src/content/styles.css'), 'utf8');
+  assert.match(css, /#ytsc-overlay \.ytsc-text \{[^}]*display:\s*block/);
+  assert.match(css, /html\[data-ytsc-style="tiktok"\] #ytsc-overlay\.ytsc-fresh \{[^}]*animation:\s*ytsc-short-fade\b/);
+  assert.match(css, /html\[data-ytsc-style="tiktok"\] #ytsc-overlay\.ytsc-fresh \.ytsc-text \{[^}]*animation:\s*ytsc-short-glow\b/);
+  assert.match(css, /@keyframes ytsc-short-fade \{[\s\S]*?opacity:\s*0[\s\S]*?opacity:\s*1/);
+  const glow = css.match(/@keyframes ytsc-short-glow \{([\s\S]*?)\n\}/);
+  assert.ok(glow, 'ytsc-short-glow keyframes');
+  assert.match(glow[1], /0%, 36% \{[\s\S]*?contrast\([\s\S]*?brightness\([\s\S]*?drop-shadow\(/);
+  assert.match(glow[1], /100% \{[\s\S]*?contrast\(1\)[\s\S]*?brightness\(1\)[\s\S]*?drop-shadow\(0 0 0 rgba\(255, 255, 255, 0\)\)/);
+  assert.doesNotMatch(css, /@keyframes ytsc-pop/, 'old scale pop keyframes removed');
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*html\[data-ytsc-style="tiktok"\] #ytsc-overlay\.ytsc-fresh,\s*html\[data-ytsc-style="tiktok"\] #ytsc-overlay\.ytsc-fresh \.ytsc-text \{[^}]*animation:\s*none/);
+  assert.match(css, /@media \(forced-colors: active\)[\s\S]*html\[data-ytsc-style="tiktok"\] #ytsc-overlay\.ytsc-fresh \.ytsc-text \{[^}]*animation:\s*none/);
+});
+
+test('Short entrance animation plays only on first show or when switching into Short, and survives mid-flight chunk swaps', () => {
+  const overlay = new CaptionOverlay();
+  const c1 = { text: 'first', words: [{ text: 'first', startMs: 0 }] };
+  const c2 = { text: 'second', words: [{ text: 'second', startMs: 1000 }] };
+  const c3 = { text: 'third', words: [{ text: 'third', startMs: 2000 }] };
+  const finishGlow = () => overlay.textEl.dispatchEvent({
+    type: 'animationend', target: overlay.textEl, animationName: 'ytsc-short-glow',
+  });
+  try {
+    // First showing while Short is already selected plays the entrance once.
+    root.dataset.ytscStyle = 'tiktok';
+    overlay.render(c1, 0);
+    const firstTextEl = overlay.textEl;
+    assert.equal(overlay.el.classList.contains('ytsc-fresh'), true, 'first caption in Short plays intro');
+
+    // A new sentence arriving mid-animation reuses .ytsc-text and keeps ytsc-fresh
+    // so the glow continues uninterrupted instead of disappearing or restarting.
+    overlay.render(c2, 1000);
+    assert.equal(overlay.textEl, firstTextEl, 'reuses the same .ytsc-text node across chunks');
+    assert.equal(overlay.el.classList.contains('ytsc-fresh'), true, 'in-flight intro continues across next sentence');
+
+    // Unrelated bubbling animations (e.g. festive snow puff) do not cancel the intro.
+    overlay.textEl.dispatchEvent({ type: 'animationend', target: overlay.spans[0], animationName: 'ytsc-snow-puff' });
+    assert.equal(overlay.el.classList.contains('ytsc-fresh'), true);
+
+    // Once the glow finishes, ytsc-fresh clears and later chunks or pauses do not replay it.
+    finishGlow();
+    assert.equal(overlay.el.classList.contains('ytsc-fresh'), false, 'animationend clears ytsc-fresh');
+    overlay.render(c3, 2000);
+    assert.equal(overlay.el.classList.contains('ytsc-fresh'), false, 'chunk after finished intro stays steady');
+    overlay.render(null);
+    overlay.render(c1, 0);
+    assert.equal(overlay.el.classList.contains('ytsc-fresh'), false, 'caption after a pause does not replay intro');
+
+    // Leaving Short clears any intro; switching back while visible triggers it immediately.
+    root.dataset.ytscStyle = 'frosted';
+    overlay.clearIntro();
+    assert.equal(overlay.el.classList.contains('ytsc-fresh'), false);
+
+    root.dataset.ytscStyle = 'tiktok';
+    overlay.armIntro();
+    overlay.flushIntro();
+    assert.equal(overlay.el.classList.contains('ytsc-fresh'), true, 'switching to Short while visible triggers intro');
+    finishGlow();
+    overlay.render(c2, 1000);
+    assert.equal(overlay.el.classList.contains('ytsc-fresh'), false, 'next chunk after finished switch intro stays steady');
+
+    // Switching to Short while hidden arms the intro for the next caption that appears.
+    overlay.render(null);
+    overlay.armIntro();
+    overlay.flushIntro();
+    assert.equal(overlay.el.classList.contains('ytsc-fresh'), false, 'hidden overlay stays unarmed until text paints');
+    overlay.render(c2, 1000);
+    assert.equal(overlay.el.classList.contains('ytsc-fresh'), true, 'first caption after switching while hidden plays intro');
+
+    // Destroying and remounting (e.g. extension toggled off/on) re-arms first show.
+    overlay.destroy();
+    overlay.render(c3, 2000);
+    assert.equal(overlay.el.classList.contains('ytsc-fresh'), true, 'first caption after destroy plays intro again');
+  } finally {
+    delete root.dataset.ytscStyle;
+    overlay.destroy();
+  }
 });
 
 test('showToast owns a single #ytsc-toast element, resets its timer, and cleans up on destroy', async () => {

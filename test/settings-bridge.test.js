@@ -173,26 +173,19 @@ test('the master switch is published only once storage is read', async () => {
   assert.equal(documentElement.dataset.ytscEnabled, 'false');
 });
 
-test("Short's pink highlight is Safari's: on by default there, and switchable to yellow", async () => {
-  const root = 'safari-web-extension://id/';
-  const fresh = load({ root, fetch: () => Promise.reject(new Error('unused')) });
-  assert.equal(fresh.documentElement.dataset.ytscTiktokColor, 'pink');
-  const yellow = load({ root, fetch: () => Promise.reject(new Error('unused')), stored: { tiktokColor: 'yellow' } });
-  await flush();
-  await flush();
-  assert.equal(yellow.documentElement.dataset.ytscTiktokColor, 'yellow');
-});
-
-test("Chrome and Firefox never get Short's pink, even if it was stored", async () => {
-  for (const root of ['chrome-extension://id/', 'moz-extension://id/']) {
-    const { documentElement } = load({
+test("Short's pink highlight is the default on every browser, and switchable to yellow", async () => {
+  for (const root of ['safari-web-extension://id/', 'chrome-extension://id/', 'moz-extension://id/']) {
+    const okFetch = () => Promise.resolve({ ok: true, text: () => Promise.resolve('') });
+    const fresh = load({ root, fetch: root.startsWith('safari-') ? () => Promise.reject(new Error('unused')) : okFetch });
+    assert.equal(fresh.documentElement.dataset.ytscTiktokColor, 'pink', `${root} defaults to pink`);
+    const yellow = load({
       root,
-      fetch: () => Promise.resolve({ ok: true, text: () => Promise.resolve('') }),
-      stored: { tiktokColor: 'pink' },
+      fetch: root.startsWith('safari-') ? () => Promise.reject(new Error('unused')) : okFetch,
+      stored: { tiktokColor: 'yellow' },
     });
     await flush();
     await flush();
-    assert.equal(documentElement.dataset.ytscTiktokColor, undefined, root);
+    assert.equal(yellow.documentElement.dataset.ytscTiktokColor, 'yellow', `${root} switches to yellow`);
   }
 });
 
@@ -244,4 +237,41 @@ test('data-ytsc-festive is published only during the festive season when enabled
   assert.equal(outOfSeason.documentElement.dataset.ytscFestive, undefined);
   outOfSeason.onStorageChanged({ festive: { newValue: true } }, 'sync');
   assert.equal(outOfSeason.documentElement.dataset.ytscFestive, undefined);
+});
+
+test('Alt+C does not write data-ytsc-style a second time when storage echoes the saved value', async () => {
+  const { keydownHandler, onStorageChanged, documentElement } = load({
+    root: 'chrome-extension://id/',
+    fetch: () => Promise.resolve({ ok: true, text: () => Promise.resolve('') }),
+  });
+  await flush();
+  await flush();
+
+  let styleWrites = 0;
+  let styleValue = documentElement.dataset.ytscStyle;
+  Object.defineProperty(documentElement.dataset, 'ytscStyle', {
+    get() { return styleValue; },
+    set(v) { styleWrites++; styleValue = v; },
+    configurable: true,
+    enumerable: true,
+  });
+
+  keydownHandler({
+    key: 'ç',
+    code: 'KeyC',
+    shiftKey: false,
+    altKey: true,
+    ctrlKey: false,
+    metaKey: false,
+    repeat: false,
+    target: null,
+    preventDefault() {},
+    stopImmediatePropagation() {},
+  });
+  assert.equal(styleValue, 'tiktok');
+  assert.equal(styleWrites, 1);
+
+  // Storage echoes the same value back: skip the redundant DOM write.
+  onStorageChanged({ style: { newValue: 'tiktok' } }, 'sync');
+  assert.equal(styleWrites, 1, 'storage echo must not re-write unchanged data-ytsc-style');
 });

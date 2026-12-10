@@ -159,3 +159,9 @@ test('the title link survives tabs.create failing (the click event is over by th
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(opened, ['https://stable.monster/']);
 });
+
+test("popup shows Short's pink/yellow swatches and defaults to pink in every browser", () => {
+  assert.doesNotMatch(popup, /isSafari/, 'Short highlight colour is not gated to Safari');
+  assert.match(popup, /const tiktokColor = TIKTOK_COLORS\.includes\(state\.tiktokColor\) \? state\.tiktokColor : DEFAULTS\.tiktokColor;/);
+  assert.match(popup, /\$\('tiktok-color'\)\.hidden = !\(state\.style === 'tiktok' && highlight && !festive\);/);
+});

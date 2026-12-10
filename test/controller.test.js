@@ -69,6 +69,7 @@ function makeController({ tracksAfter = 0 } = {}) {
     render(chunk) { this.calls.push(chunk ? `render:${chunk.text}` : 'render:null'); },
     clear() { this.calls.push('clear'); },
     destroy() { this.calls.push('destroy'); },
+    armIntro() { this.calls.push('armIntro'); },
     setLift(steps, nudge) { this.lift = steps; this.lastNudge = nudge; },
     minLift: -2,
     getMinLift() { return this.minLift; },
@@ -980,5 +981,38 @@ test('observeCcButton scopes aria-pressed to the player, handles replaced CC but
   } finally {
     document.querySelector = origQuery;
     globalThis.MutationObserver = origObserver;
+  }
+});
+
+test('watch-to-watch tap arriving before reload re-arms the Short intro before painting the new video', async () => {
+  const { controller, overlay } = makeController();
+  const fakeVideo = { isConnected: true, currentTime: 0, paused: true };
+  const origQuery = document.querySelector;
+  const tapFor = (videoId, lang, label, order) => ({
+    url: `https://yt/api/timedtext?v=${videoId}&lang=${lang}&signed=1`,
+    body: JSON.stringify(payload(label)),
+    videoId,
+    lang,
+    order,
+  });
+  document.querySelector = (s) => (s === 'video.html5-main-video' ? fakeVideo : origQuery(s));
+  try {
+    await controller.onTap(tapFor('A', 'en', 'video one', 1));
+    overlay.calls.length = 0;
+
+    // Same-video language switch does not re-arm the intro.
+    await controller.onTap(tapFor('A', 'es', 'video uno', 2));
+    assert.ok(!overlay.calls.includes('armIntro'), 'same-video tap does not re-arm intro');
+    overlay.calls.length = 0;
+
+    // Watch-to-watch navigation where the new video tap lands before reload() runs load().
+    watch('B');
+    await controller.onTap(tapFor('B', 'en', 'video two', 3));
+    const armIdx = overlay.calls.indexOf('armIntro');
+    const renderIdx = overlay.calls.indexOf('render:video two');
+    assert.ok(armIdx >= 0, 'new-video tap arms Short intro');
+    assert.ok(renderIdx > armIdx, 'intro is armed before the new video paints its first cue');
+  } finally {
+    document.querySelector = origQuery;
   }
 });

@@ -66,20 +66,40 @@
     tiktokWindow: 'off',
   };
 
+  const textEl = document.createElement('span');
+  textEl.className = 'ytsc-text';
+  textEl.addEventListener?.('animationend', (e) => {
+    if (e.target === textEl && e.animationName === 'ytsc-short-glow') {
+      overlay.classList.remove('ytsc-fresh');
+    }
+  });
+  overlay.appendChild(textEl);
+
+  let captionsWereOn = state.captions;
+  let shortIntroPending = state.style === 'tiktok';
+
   const apply = () => {
     screen.dataset.ytscStyle = state.style;
     screen.dataset.ytscSize = state.size;
     screen.dataset.ytscHighlight = String(state.highlight);
     screen.dataset.ytscFrostedWindow = state.frostedWindow;
     screen.dataset.ytscTiktokWindow = state.tiktokWindow;
-    if (!state.captions) overlay.classList.remove('ytsc-visible');
+    if (state.captions && !captionsWereOn && state.style === 'tiktok') shortIntroPending = true;
+    captionsWereOn = state.captions;
+    if (!state.captions) overlay.classList.remove('ytsc-visible', 'ytsc-fresh');
   };
 
   const pop = () => {
     if (reduceMotion || !overlay.classList.contains('ytsc-visible')) return;
+    shortIntroPending = false;
     overlay.classList.remove('ytsc-fresh');
     void overlay.offsetWidth;
     overlay.classList.add('ytsc-fresh');
+  };
+
+  const triggerShortIntro = () => {
+    if (overlay.classList.contains('ytsc-visible')) pop();
+    else shortIntroPending = true;
   };
 
   let toastTimer = 0;
@@ -164,23 +184,23 @@
     if (next === chunk) return;
     chunk = next;
     active = -1;
-    overlay.classList.remove('ytsc-demo', 'ytsc-clean', 'ytsc-fresh');
-    overlay.textContent = '';
+    overlay.classList.remove('ytsc-demo', 'ytsc-clean');
+    textEl.textContent = '';
     spans = [];
     if (!next || !state.captions) {
-      overlay.classList.remove('ytsc-visible');
+      overlay.classList.remove('ytsc-visible', 'ytsc-fresh');
       return;
     }
     next.words.forEach((word, i) => {
-      if (i) overlay.appendChild(document.createTextNode(' '));
+      if (i) textEl.appendChild(document.createTextNode(' '));
       const span = document.createElement('span');
       span.className = 'ytsc-word';
       span.textContent = word.text;
-      overlay.appendChild(span);
+      textEl.appendChild(span);
       spans.push(span);
     });
     overlay.classList.add('ytsc-visible');
-    if (state.style === 'tiktok') pop();
+    if (state.style === 'tiktok' && shortIntroPending) pop();
   };
 
   const setActive = (index) => {
@@ -220,17 +240,17 @@
     active = -1;
     overlay.classList.add('ytsc-demo');
     overlay.classList.remove('ytsc-clean');
-    overlay.textContent = '';
+    textEl.textContent = '';
     spans = [];
     DEMO_LINE.forEach((word) => {
       const span = document.createElement('span');
       span.className = word.drop ? 'ytsc-word ytsc-drop' : 'ytsc-word';
       span.textContent = word.text;
-      overlay.appendChild(span);
+      textEl.appendChild(span);
       spans.push(span);
     });
     overlay.classList.add('ytsc-visible');
-    if (state.style === 'tiktok') pop();
+    if (state.style === 'tiktok' && shortIntroPending) pop();
   };
 
   const finishDemo = () => {
@@ -273,7 +293,7 @@
     { at: 49, run: showCleanOff },
     { at: 56, run: showCleanOn },
     { at: 63, run() { if (demoOn) finishDemo(); } },
-    { at: 67, run() { state.style = 'tiktok'; apply(); pop(); indicate('style', '⌥C', 'Style: Short'); } },
+    { at: 67, run() { state.style = 'tiktok'; apply(); triggerShortIntro(); indicate('style', '⌥C', 'Style: Short'); } },
     { at: 75, run() { state.tiktokWindow = '25'; apply(); indicate('window', 'W', 'Background: 25%'); } },
     { at: 83, run() { state.tiktokWindow = '50'; apply(); indicate('window', 'W', 'Background: 50%'); } },
   ];
@@ -298,6 +318,8 @@
     state.clean = true;
     state.frostedWindow = 'medium';
     state.tiktokWindow = 'off';
+    shortIntroPending = false;
+    overlay.classList.remove('ytsc-fresh');
     apply();
     fired.clear();
   };
@@ -389,7 +411,11 @@
     if (styleKey) {
       state.style = state.style === 'tiktok' ? 'frosted' : 'tiktok';
       apply();
-      if (state.style === 'tiktok') pop();
+      if (state.style === 'tiktok') triggerShortIntro();
+      else {
+        shortIntroPending = false;
+        overlay.classList.remove('ytsc-fresh');
+      }
       indicate('style', '⌥C', `Style: ${state.style === 'tiktok' ? 'Short' : 'Frosted'}`);
     } else if (windowKey) stepWindow();
     else if (highlightKey) {

@@ -109,9 +109,6 @@ test("Short's pink is a variable, so the highlight-off rule still wins", () => {
   assert.match(css, /html\[data-ytsc-tiktok-color="pink"\] #ytsc-overlay \{\s*--ytsc-tiktok-highlight-color: var\(--ytsc-pink-highlight-color\);/);
   assert.doesNotMatch(css, /data-ytsc-tiktok-color="pink"\][^{]*\.ytsc-word/, 'no color rule that outranks highlight off');
   assert.match(css, /--ytsc-pink-highlight-color: var\(--ytsc-hdr-pink-highlight-color\)/, 'HDR lifts the pink too');
-  assert.equal(Settings.isSafari({ runtime: { getURL: () => 'safari-web-extension://id/' } }), true);
-  assert.equal(Settings.isSafari({ runtime: { getURL: () => 'chrome-extension://id/' } }), false);
-  assert.equal(Settings.isSafari(undefined), false);
 });
 
 test('popup preview opacity and blur constants match styles.css window rules', () => {

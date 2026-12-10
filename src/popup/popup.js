@@ -10,12 +10,10 @@
   const { Settings } = globalThis.YTSC;
   const {
     DEFAULTS, STYLES, SIZES, SIZE_LABELS, WINDOWS, windowLabel, sizeMigration, highlightSetting,
-    TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isSafari, isFestiveSeason, festiveActive,
+    TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isFestiveSeason, festiveActive,
   } = Settings;
   const api = globalThis.browser ?? globalThis.chrome;
   const store = api.storage.sync ?? api.storage.local; // Safari may lack sync
-  // Short's pink highlight is Safari's (the paid build); elsewhere it stays yellow.
-  const safari = isSafari(api);
 
   const state = { ...DEFAULTS };
   const $ = (id) => document.getElementById(id);
@@ -146,9 +144,9 @@
 
     // Short's colour: the previews and the TV's hopping word follow it (popup.css).
     // Hidden while the festive override replaces Short's highlight colour.
-    const tiktokColor = safari && TIKTOK_COLORS.includes(state.tiktokColor) ? state.tiktokColor : 'yellow';
+    const tiktokColor = TIKTOK_COLORS.includes(state.tiktokColor) ? state.tiktokColor : DEFAULTS.tiktokColor;
     document.body.dataset.tiktokColor = tiktokColor;
-    $('tiktok-color').hidden = !(safari && state.style === 'tiktok' && highlight && !festive);
+    $('tiktok-color').hidden = !(state.style === 'tiktok' && highlight && !festive);
     for (const b of swatches) {
       const picked = b.dataset.tiktokColor === tiktokColor;
       b.setAttribute('aria-checked', String(picked));

@@ -52,13 +52,9 @@
   // its own, off by default, so it starts out as plain as YouTube's captions.
   const highlightSetting = (style) => (style === 'boring' ? 'boringHighlight' : 'highlight');
 
-  // Colour of Short's highlighted word. Safari only (the paid build): it starts out a
-  // Vice City pink and can go back to yellow. Elsewhere Short is always yellow, whatever is
-  // stored, so the bridge and the popup ignore this setting there.
+  // Colour of Short's highlighted word: starts out Vice City pink and can switch to yellow.
   const TIKTOK_COLORS = ['pink', 'yellow'];
   const TIKTOK_COLOR_LABELS = { pink: 'Pink', yellow: 'Yellow' };
-  // Safari's extension pages and content scripts both see this scheme.
-  const isSafari = (api) => String(api?.runtime?.getURL?.('') ?? '').startsWith('safari-');
 
   // The festive theme dresses the popup (snow and fairy lights on the TV, snow in the
   // backdrop, a "ho ho!" sticker) and the Frosted and Short captions (leaving Boring
@@ -79,7 +75,7 @@
 
   const Settings = {
     STYLES, STYLE_LABELS, STYLE_TAGS, SIZES, SIZE_LABELS, SIZE_VALUES, WINDOWS, WINDOW_LABELS, DEFAULTS, windowLabel,
-    sizeMigration, highlightSetting, TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isSafari, isFestiveSeason, festiveActive,
+    sizeMigration, highlightSetting, TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isFestiveSeason, festiveActive,
   };
 
   globalThis.YTSC = Object.assign(globalThis.YTSC || {}, { Settings });
