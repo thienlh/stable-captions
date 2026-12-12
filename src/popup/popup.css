@@ -288,6 +288,23 @@ body[data-tiktok-color="yellow"] { --tiktok-highlight-color: var(--ytsc-highligh
 }
 .cap.frosted .w { opacity: 0.68; transition: opacity 90ms; }
 .cap.frosted .w.cur { opacity: 1; text-shadow: var(--pv-frosted-glow, 0 0 0.4em rgba(255, 255, 255, 0.45)); }
+/* Glass lens (Safari's build): a CSS likeness of the WebGL glass on the video, a clear
+   pill with a bright rim lit from the upper left. */
+.pv.lens .cap.frosted,
+body[data-festive="true"] .pv.lens .cap.frosted {
+  padding: 0.42em 0.85em;
+  border-radius: 999px;
+  background: rgba(28, 28, 32, 0.12);
+  background-image: none;
+  -webkit-backdrop-filter: blur(1px) saturate(1.2);
+  backdrop-filter: blur(1px) saturate(1.2);
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.8),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 0 0.7em rgba(255, 255, 255, 0.22),
+    0 0.2em 0.8em rgba(0, 0, 0, 0.3);
+}
+body[data-festive="true"] .pv.lens .cap.frosted::before { display: none; }
 .cap.tiktok {
   font: 800 calc(var(--fs) * 1.1)/1.2 "YTSC Inter", sans-serif;
   word-spacing: 0.12em;

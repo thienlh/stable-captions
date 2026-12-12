@@ -89,6 +89,7 @@
       this.toastTimer = 0;
       this.lift = 0; // steps up (+) or down (-) from the style's own position
       this.introPending = true; // Short's entrance glow plays once per entry/first show
+      this.glass = null; // liquid glass under the Frosted panel (Safari only, liquid-glass.js)
     }
 
     mount() {
@@ -122,6 +123,7 @@
             this.guide?.style.setProperty('--ytsc-player-h', height);
           }
           this._syncGuide();
+          this.glass?.kick();
         });
         this.setLift(this.lift);
       }
@@ -141,6 +143,7 @@
         this.resizeObserver.observe(this.el, { box: 'border-box' });
         this._syncGuide();
       }
+      this._attachGlass(player);
       if (this.toast && this.toast.parentNode !== player) player.appendChild(this.toast);
       return this.el;
     }
@@ -173,6 +176,7 @@
         else node.style.removeProperty('--ytsc-lift');
       }
       this._syncGuide();
+      this.glass?.kick();
       if (nudge?.delta) this._nudgeGuide(nudge);
     }
 
@@ -220,6 +224,7 @@
         this.el.classList.remove('ytsc-visible', 'ytsc-fresh');
       }
       this._setGuideState('off');
+      this.glass?.kick(); // shrinks away
     }
 
     showToast(text, durationMs = 1600) {
@@ -246,6 +251,8 @@
       this.toastTimer = 0;
       this.toast?.remove();
       this.toast = null;
+      this.glass?.destroy();
+      this.glass = null;
       this.guide?.remove();
       this.guide = null;
       this.guideInner = null;
@@ -257,6 +264,19 @@
       this.hideStyle?.remove();
       this.hideStyle = null;
       this.introPending = true;
+    }
+
+    /**
+     * Liquid glass is only bundled in the Safari build. Elsewhere, or when it cannot
+     * draw (no WebGL2, reduced transparency), the Frosted panel stays CSS.
+     */
+    _attachGlass(player) {
+      const LiquidGlass = globalThis.YTSC?.LiquidGlass;
+      if (!this.glass && LiquidGlass && !LiquidGlass.supported()) {
+        document.documentElement.dataset.ytscGlass = 'off: unsupported (no WebGL2, or Reduce Transparency is on)';
+      }
+      if (!this.glass && LiquidGlass?.supported()) this.glass = new LiquidGlass();
+      this.glass?.attach(player, this.el);
     }
 
     _createGuide() {
@@ -342,6 +362,7 @@
         return span;
       });
       this.el.classList.add('ytsc-visible');
+      this.glass?.kick(); // a new caption: the glass springs to its size
       // Short's entrance glow plays once when the style is switched to or first
       // shown. Leaving ytsc-fresh untouched on subsequent chunks lets an in-flight
       // glow finish smoothly across sentence boundaries without restarting.

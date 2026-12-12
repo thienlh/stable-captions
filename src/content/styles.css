@@ -94,6 +94,9 @@ html[data-ytsc-size="xxlarge"] #ytsc-overlay { --ytsc-size: 0.048; }
 
 /* Window setting. Set on <html> as variables so every overlay rule (incl. the
    controls-visible one) picks them up without specificity fights. */
+/* Glass lens (Safari's build) is drawn by liquid-glass.js; until it draws, or where it
+   can't, it looks like Clear. */
+html[data-ytsc-frosted-window="lens"] { --ytsc-panel-alpha: 0.12; --ytsc-panel-blur: 10px; }
 html[data-ytsc-frosted-window="clear"] { --ytsc-panel-alpha: 0.12; --ytsc-panel-blur: 10px; }
 html[data-ytsc-frosted-window="light"] { --ytsc-panel-alpha: 0.25; --ytsc-panel-blur: 14px; }
 html[data-ytsc-frosted-window="dark"] { --ytsc-panel-alpha: 0.55; --ytsc-panel-blur: 18px; }
@@ -106,6 +109,34 @@ html[data-ytsc-tiktok-window]:not([data-ytsc-tiktok-window="off"]) { --ytsc-tt-p
 html[data-ytsc-boring-window="25"] { --ytsc-boring-alpha: 0.25; }
 html[data-ytsc-boring-window="50"] { --ytsc-boring-alpha: 0.5; }
 html[data-ytsc-boring-window="100"] { --ytsc-boring-alpha: 1; }
+
+/* Glass lens (Frosted panel level, Safari's build, src/content/liquid-glass.js): WebGL
+   draws the panel as a refracting pill in #ytsc-glass, just under the text. The overlay
+   only wears .ytsc-liquid while the glass draws; otherwise the CSS panel above stays. */
+#ytsc-glass {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 30;
+  pointer-events: none;
+  display: none;
+}
+#ytsc-glass.ytsc-glass-on {
+  display: block;
+}
+#ytsc-overlay.ytsc-liquid,
+html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay.ytsc-liquid {
+  padding: 0.42em 0.85em;
+  border-radius: 999px;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+/* The festive hoarfrost would hide the rim's bend; the pixel snow still drifts over the glass. */
+html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay.ytsc-liquid::before {
+  display: none;
+}
 
 /* Sit above the control bar while it is showing, like native captions. */
 .html5-video-player:not(.ytp-autohide) #ytsc-overlay {

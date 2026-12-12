@@ -151,7 +151,7 @@ Same keys as YouTube's own captions:
 | `c` | Captions on/off — YouTube's own toggle; the overlay follows the player's CC state |
 | `=` / `+` | Larger caption text (while stable captions are showing) |
 | `-` | Smaller caption text |
-| `w` | Cycle background: frosted panel Clear → Light → Medium → Dark → Solid; Short box Off → 25–100% |
+| `w` | Cycle background: frosted panel Clear → Light → Medium → Dark → Solid (Safari: Glass lens first); Short box Off → 25–100% |
 | `h` | Word highlight on/off — off shows each caption plainly, without marking the spoken word |
 | `Alt+C` / `⌥C` | Switch style: Frosted ↔ Short |
 | `Shift+C` | Clean verbatim on/off — hide fillers and false starts |
@@ -214,18 +214,33 @@ DEVELOPMENT_TEAM=XXXXXXXXXX npm run safari:xcode   # same, with your signing tea
 from `manifest.json`, the Utilities category, the copyright line and
 `ITSAppUsesNonExemptEncryption = NO`. `safari/` is generated, so it isn't committed.
 
-The project references the files in `dist/safari/` (no copies), so after changing the
-extension run `npm run safari:build` again before building in Xcode. Run the converter
+The project references `dist/safari/`'s `src/`, `fonts/` and `icons/` folders,
+`manifest.json` and `LICENSE` (no copies), so after changing, adding or removing a file
+in those folders, run `npm run safari:build` again and build in Xcode. Run the converter
 on `dist/safari`, never on the repo root: it would copy the repo (and the project
-itself) into the extension's resources. Regenerate only if files are added or removed
-(the project lists each file); delete `safari/` first.
+itself) into the extension's resources. Regenerate only for a new top-level file or
+folder. `safari:xcode` stops while `safari/Stable Captions` exists
+(`scripts/safari-guard.js`): regenerating replaces the project, and a build without your
+signing team is a new extension to Safari (its permissions and settings start over).
+Move `safari/` aside first and pass `DEVELOPMENT_TEAM`.
 
-The Safari build differs only in its toolbar icon: a monochrome glyph
+The Safari build differs in two ways. Its toolbar icon is a monochrome glyph
 (`icons/toolbar-*.png`, source in `design/icons/toolbar.svg`) that Safari renders as a
 template image — grey normally, accent-tinted when the extension can run on the tab.
 Chrome and Firefox keep the colour icon. Switched off in the popup (click the TV), the toolbar shows
 `*-off.png` instead: the glyph with a slash on Safari (`design/icons/toolbar-off.svg`),
-a greyed colour icon elsewhere. The zip is for App Store Connect's packager.
+a greyed colour icon elsewhere.
+
+And its Frosted panel has one more level, below Clear: **Glass lens**
+(`src/content/liquid-glass.js`, tuned in `playground/liquid-glass.html`), a WebGL2 pill
+whose rim refracts the video under it. It costs a GPU pass per video frame, so only the
+Safari build lists the script, and the popup and `w` offer the level only when the
+manifest does. Without WebGL2, with Reduce Transparency on, when a video frame can't be
+read, or on an HDR video on an HDR display (WebGL can't show HDR brightness, so the glass
+would look like a dim patch), it looks like Clear; `document.documentElement.dataset.ytscGlass`
+says why.
+
+The zip is for App Store Connect's packager.
 
 The popup's title links to stable.monster, which has a Ko-fi tip button. If App Review
 rejects a build for that (guideline 3.1.1, tips outside in-app purchase), link the
@@ -257,6 +272,7 @@ Open directly in Chromium (no build step); both run the real `src/core` code:
 - `playground/speaker-marks.html` — ways to handle YouTube's `>>` speaker-change marks
 - `playground/popup-ui.html` — popup designs; A2 is what shipped
 - `playground/disfluency.html` — verbatim vs dimmed vs cleaned fillers/repeats, both styles
+- `playground/liquid-glass.html` — liquid glass caption panel (WebGL2 refraction), A/B against the CSS panel; Lens shipped as Safari's Glass lens panel
 
 Inter is bundled from https://rsms.me/inter (SIL OFL 1.1, see `fonts/Inter-LICENSE.txt`); the popup title uses
 Instrument Serif, latin subset (SIL OFL 1.1, see `fonts/InstrumentSerif-LICENSE.txt`), and the popup's interface

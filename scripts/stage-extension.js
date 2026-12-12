@@ -13,8 +13,10 @@ const SKIP_FILES = new Set([
   path.join(root, 'fonts', 'Caveat-Bold-new-free.woff2'),
 ]);
 
-function stageExtension({ target, transformManifest }) {
+// exclude: extra files (relative to the repo root) this build leaves out.
+function stageExtension({ target, transformManifest, exclude = [] }) {
   const out = path.join(root, 'dist', target);
+  const skip = new Set([...SKIP_FILES, ...exclude.map((file) => path.join(root, file))]);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
 
@@ -22,7 +24,7 @@ function stageExtension({ target, transformManifest }) {
     if (SKIP_ROOT.has(name) || name.startsWith('.')) continue;
     fs.cpSync(path.join(root, name), path.join(out, name), {
       recursive: true,
-      filter: (src) => path.basename(src) !== '.DS_Store' && !SKIP_FILES.has(src),
+      filter: (src) => path.basename(src) !== '.DS_Store' && !skip.has(src),
     });
   }
 

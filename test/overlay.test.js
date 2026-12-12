@@ -515,3 +515,40 @@ test('mount re-homes an existing toast into a rebuilt player so the detached pla
     document.querySelector = origQuery;
   }
 });
+
+test('liquid glass, when the build has it, sits under the overlay and follows it', () => {
+  const calls = [];
+  class FakeGlass {
+    static supported() { return true; }
+    attach(p, el) { calls.push(['attach', p === player, el.id]); }
+    kick() { calls.push(['kick']); }
+    destroy() { calls.push(['destroy']); }
+  }
+  globalThis.YTSC.LiquidGlass = FakeGlass;
+  try {
+    const overlay = new CaptionOverlay();
+    overlay.mount();
+    assert.deepEqual(calls.shift(), ['attach', true, 'ytsc-overlay']);
+    overlay.render({ text: 'hi', words: [{ text: 'hi', startMs: 0 }] }, 0);
+    assert.ok(calls.some(([c]) => c === 'kick'), 'a new caption redraws the glass');
+    calls.length = 0;
+    overlay.setLift(2);
+    assert.ok(calls.some(([c]) => c === 'kick'), 'so does moving it');
+    calls.length = 0;
+    overlay.render(null);
+    assert.ok(calls.some(([c]) => c === 'kick'), 'and taking it down (the glass shrinks away)');
+    overlay.destroy();
+    assert.deepEqual(calls.at(-1), ['destroy']);
+    assert.equal(overlay.glass, null);
+  } finally {
+    delete globalThis.YTSC.LiquidGlass;
+  }
+});
+
+test('without liquid glass (Chrome, Firefox) the overlay keeps its CSS panel', () => {
+  const overlay = new CaptionOverlay();
+  overlay.mount();
+  overlay.render({ text: 'hi', words: [{ text: 'hi', startMs: 0 }] }, 0);
+  assert.equal(overlay.glass, null);
+  overlay.destroy();
+});

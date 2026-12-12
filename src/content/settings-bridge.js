@@ -96,8 +96,9 @@
 
   const {
     DEFAULTS, SIZES, SIZE_LABELS, WINDOWS, STYLES, STYLE_LABELS, windowLabel, sizeMigration, highlightSetting,
-    festiveActive,
+    festiveActive, hasLens, windowLevels,
   } = globalThis.YTSC.Settings;
+  const lens = hasLens(api.runtime.getManifest?.()); // the Glass lens panel (Safari's build)
   const ATTRS = {
     enabled: 'ytscEnabled',
     style: 'ytscStyle',
@@ -223,7 +224,8 @@
       }
       if (windowKey) { // cycles like YouTube's own window-opacity key (wraps around)
         const w = WINDOWS[current.style] || WINDOWS.frosted;
-        const next = w.levels[(w.levels.indexOf(current[w.key]) + 1) % w.levels.length];
+        const list = windowLevels(current.style, lens);
+        const next = list[(list.indexOf(current[w.key]) + 1) % list.length];
         setting(w.key, next, `${w.label}: ${windowLabel(next)}`);
         return;
       }
