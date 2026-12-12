@@ -265,9 +265,9 @@
     }
 
     buildChunks(words, url = this.loadedUrl) {
+      const { TrackProvider } = globalThis.YTSC;
+      const language = TrackProvider?.languageFromUrl(url) || '';
       if (this.cleanEnabled()) {
-        const { TrackProvider } = globalThis.YTSC;
-        const language = TrackProvider.languageFromUrl(url);
         words = this.disfluency.clean(words, this.cleanOptions(language));
         if (TrackProvider.isAutoCaptionUrl(url)) {
           words = this.normalizer.normalize(words, {
@@ -276,7 +276,7 @@
           });
         }
       }
-      return this.chunker.build(words);
+      return this.chunker.build(words, { language });
     }
 
     rechunk() {

@@ -50,6 +50,89 @@
     'đã', 'đang', 'sẽ', 'không', 'rất', 'vì', 'nếu', 'khi', 'để',
   ]);
 
+  // English first-person contractions are always Title-Case even mid-sentence.
+  const EN_FIRST_PERSON = new Set(['i', "i'm", "i've", "i'll", "i'd", 'i’m', 'i’ve', 'i’ll', 'i’d']);
+
+  function resolveLocale(language) {
+    const tag = String(language || '').trim().replaceAll('_', '-');
+    if (!tag) return undefined;
+    try {
+      ''.toLocaleLowerCase(tag);
+      return tag;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function toLower(text, locale) {
+    return locale ? text.toLocaleLowerCase(locale) : text.toLocaleLowerCase();
+  }
+
+  function isSoundTag(text) {
+    return /^\[.*\]$/u.test(String(text || '').trim());
+  }
+
+  function wordCore(text) {
+    return String(text || '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  }
+
+  function lettersOf(text) {
+    return String(text || '').replace(/[^\p{L}]/gu, '');
+  }
+
+  function isTitleCase(core) {
+    const letters = [...lettersOf(core)];
+    return letters.length >= 2 && /\p{Lu}/u.test(letters[0]) && letters.slice(1).every((c) => /\p{Ll}/u.test(c));
+  }
+
+  function startsUpper(word, locale) {
+    if (!word || word.standalone || isSoundTag(word.text)) return false;
+    const core = wordCore(word.text);
+    const letters = lettersOf(core);
+    if (!letters.length || !/\p{Lu}/u.test(letters[0])) return false;
+    return !EN_FIRST_PERSON.has(toLower(core, locale));
+  }
+
+  /**
+   * On unpunctuated non-German ASR tracks, YouTube omits periods but still
+   * emits sentence-initial capitals. Find solo Title-Case words that appear
+   * mostly lowercase elsewhere in the same track (excluding proper nouns,
+   * multi-word titles, acronyms and English first-person contractions).
+   */
+  function likelySentenceStarts(words, language = '') {
+    const baseLang = String(language || '').trim().toLowerCase().split(/[-_]/)[0];
+    if (baseLang === 'de') return null;
+    const locale = resolveLocale(language);
+    const counts = new Map();
+    for (const word of words) {
+      if (word.standalone || isSoundTag(word.text)) continue;
+      const core = wordCore(word.text);
+      const letters = lettersOf(core);
+      if (letters.length < 2) continue;
+      const key = toLower(core, locale);
+      let entry = counts.get(key);
+      if (!entry) {
+        entry = { lower: 0, title: 0 };
+        counts.set(key, entry);
+      }
+      if (isTitleCase(core)) entry.title++;
+      else if (!/\p{Lu}/u.test(letters)) entry.lower++;
+    }
+    const starts = new Set();
+    for (let i = 1; i < words.length; i++) {
+      const word = words[i];
+      if (word.standalone || isSoundTag(word.text)) continue;
+      const core = wordCore(word.text);
+      if (!isTitleCase(core)) continue;
+      const key = toLower(core, locale);
+      if (EN_FIRST_PERSON.has(key)) continue;
+      if (startsUpper(words[i - 1], locale) || startsUpper(words[i + 1], locale)) continue;
+      const entry = counts.get(key);
+      if (entry && entry.lower > entry.title) starts.add(word);
+    }
+    return starts.size ? starts : null;
+  }
+
   /** Approximate spoken duration of a word in ms, for detecting pauses hidden by stretched ASR endMs. */
   function estimatedSpokenMs(text) {
     const len = String(text || '').replace(/[^\p{L}\p{N}]/gu, '').length;
@@ -117,10 +200,10 @@
 
     /**
      * Preferred cut index inside a full unpunctuated chunk: first at the strongest
-     * internal speech pause, otherwise stepping back past 1-2 dangling starters.
-     * Returns 0 when keeping the full chunk is best.
+     * internal speech pause, then before a likely sentence-start capital, otherwise
+     * stepping back past 1-2 dangling starters. Returns 0 when keeping the full chunk is best.
      */
-    unpunctuatedCut(current, next) {
+    unpunctuatedCut(current, next, sentenceStarts = null) {
       if (current.length < 3) return 0;
       // 1. Cut at the strongest internal speech pause when the moved tail fits with `next`.
       let bestPause = this.opts.softPauseMs;
@@ -137,8 +220,28 @@
       }
       if (pauseCut) return pauseCut;
 
-      // 2. Step back past up to 2 dangling words (e.g. "what a", "of my", "I'm the").
+      // 2. Cut before a likely sentence-start capital unless the preceding word
+      //    would be left dangling mid-phrase.
+      if (sentenceStarts) {
+        for (let cut = 2; cut < current.length; cut++) {
+          if (!sentenceStarts.has(current[cut])) continue;
+          const prev = current[cut - 1];
+          if (this._blocksSentenceCut(prev, current[cut])) continue;
+          if (this.fits([...current.slice(cut), next])) return cut;
+        }
+        // When `next` itself starts a new sentence, keep the boundary right before it
+        // instead of pulling a trailing word (e.g. Vietnamese question-final "không") across.
+        const last = current[current.length - 1];
+        if (sentenceStarts.has(next) && !this._blocksSentenceCut(last, next)) return 0;
+      }
+
+      // 3. Step back past up to 2 dangling words (e.g. "what a", "of my", "I'm the").
       return this.danglingCut(current, next);
+    }
+
+    _blocksSentenceCut(prev, next) {
+      // Vietnamese "không" also closes yes/no questions ("đúng không", "phải không").
+      return this.isDanglingEnd(prev, next) && wordCore(prev?.text).toLowerCase() !== 'không';
     }
 
     /** Steps back past up to 2 trailing dangling words when the moved words fit with `next`. */
@@ -288,11 +391,12 @@
       this.rules = new ChunkRules({ ...this.options, style });
     }
 
-    build(words) {
+    build(words, { language = '' } = {}) {
       const r = this.rules;
       words = r.text.groupSoundTags(r.text.withSpeakerBoundaries(words));
       const punctuated = words.filter((w) => !w.standalone && r.text.pauseAfter(w.text)).length;
       const unpunctuated = words.length >= 8 && punctuated * 50 < words.length;
+      const sentenceStarts = unpunctuated ? likelySentenceStarts(words, language || this.options.language) : null;
       const chunks = [];
       let current = [];
       let pulledIn = 0; // words of a stranded tail still to take past the size cap
@@ -312,7 +416,7 @@
           const tail = words.slice(i, i + r.strandedTail(words, i));
           if (tail.length && r.fits([...current, ...tail])) pulledIn = tail.length - 1;
           else if (tail.length) close(r.earlyCut(current, tail) || current.length);
-          else close((unpunctuated && r.unpunctuatedCut(current, word)) || current.length);
+          else close((unpunctuated && r.unpunctuatedCut(current, word, sentenceStarts)) || current.length);
         }
         current.push(word);
         if (r.breakAfter(current)) close();
