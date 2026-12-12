@@ -1,0 +1,547 @@
+(() => {
+  'use strict';
+
+  /**
+   * The Glass lens Frosted panel (html[data-ytsc-frosted-window="lens"]), drawn as liquid
+   * glass. Safari only: scripts/build-safari.js adds this file to the page scripts, and the
+   * popup and `w` offer the level only in a build that loads it. The overlay asks for it
+   * when YTSC.LiquidGlass exists; whenever it cannot draw, the panel stays CSS (like Clear).
+   *
+   * For each new video frame, the <video> is uploaded as a WebGL2 texture and a fragment
+   * shader draws the glass under the caption text: a pill whose rim bends what lies behind
+   * it, splits its colours slightly, catches the light and casts a soft shadow. The text
+   * stays DOM.
+   *
+   * Colour: WebGL2 in Safari receives SDR video frames as sRGB values whatever the canvas's
+   * colour space (measured), so the canvas stays sRGB to match the picture around it. It
+   * cannot show HDR brightness, so on an HDR video on an HDR display the panel stays CSS:
+   * the glass would sit over the video as a dimmer, flatter patch.
+   *
+   * Cost, measured in Safari 27 on an M1 (1080p video, caption strip at 2x): uploading the
+   * <video> itself takes ~0.7 ms of main thread a frame (~2 ms with the GPU's part), while
+   * copying the strip into a 2D canvas first took 10-15 ms (Safari reads that canvas back
+   * on the CPU to upload it). So: no 2D canvas, no mipmaps (the lens has no frost), a draw
+   * only when the video shows a new frame (requestVideoFrameCallback, not every display
+   * refresh), and layout read only while something moves.
+   *
+   * The optics follow liquid-glass by Bilal Gürsen (MIT,
+   * https://github.com/bilalgursen/liquid-glass), which credits the bezel bend to
+   * Glisse (MIT, https://github.com/0kzh/glisse). playground/liquid-glass.html tunes it.
+   * Single responsibility: drawing the glass; the overlay owns the caption.
+   */
+
+  // The "Lens" look from the playground. Lengths are fractions of the glass's height.
+  // The bend stops at the bezel's inner edge (bend <= bezel), so nothing from past the middle
+  // is mirrored into the rim; the playground's "Lens (max bend)" goes that far and turns busy
+  // video into rainbow bands.
+  const LENS = {
+    bezel: 0.3, bend: 0.3, zoom: 1.05, split: 0.18, sat: 1.2, tint: 0.12,
+    rim: 0.9, shine: 0.9, inner: 0.45, shadow: 0.3, wobble: 0.5,
+  };
+  const LEVEL = 'lens'; // the Frosted window level that is drawn as glass
+  const BUCKET = 32; // the canvas grows and shrinks in steps of this many CSS px
+  const MAX_SCALE = 2; // device px per CSS px, at most
+  const SPRING_OMEGA = 16;
+  const SETTLE_MS = 400; // display frames kept after a kick (controls slide, lift, new caption)
+
+  /** Damped spring step: s = { x, v } moves towards target. */
+  function stepSpring(s, target, omega, zeta, dt) {
+    const a = -2 * zeta * omega * s.v - omega * omega * (s.x - target);
+    s.v += a * dt;
+    s.x += s.v * dt;
+  }
+  const settled = (s, target) => Math.abs(s.v) < 0.5 && Math.abs(s.x - target) < 0.25;
+
+  /** Where a video's picture lies in its box (object-fit: contain). */
+  function containRect(box, videoWidth, videoHeight) {
+    if (!videoWidth || !videoHeight || !box.w || !box.h) return { ...box };
+    const s = Math.min(box.w / videoWidth, box.h / videoHeight);
+    const w = videoWidth * s;
+    const h = videoHeight * s;
+    return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h };
+  }
+
+  /** The canvas box around the glass (its shadow included), in whole buckets. */
+  function regionAround(cx, cy, hw, hh) {
+    const margin = Math.ceil(hh * 0.9 + 6);
+    const w = Math.ceil((2 * (hw + margin)) / BUCKET) * BUCKET;
+    const h = Math.ceil((2 * (hh + margin)) / BUCKET) * BUCKET;
+    return { x: Math.round(cx - w / 2), y: Math.round(cy - h / 2), w, h };
+  }
+
+  /**
+   * What wakes the glass next: nothing while there is no glass; display frames while
+   * something moves (a spring, a kick's settle time); otherwise each new video frame while
+   * the video plays; otherwise nothing.
+   */
+  function nextWake({ moving, settling, playing, glass, videoFrames }) {
+    if (!glass) return 'none'; // another level or style, or no caption: the next kick wakes it
+    if (moving || settling) return 'display';
+    if (playing) return videoFrames ? 'video' : 'display';
+    return 'none';
+  }
+
+  const VERTEX = `#version 300 es
+in vec2 a;
+void main() { gl_Position = vec4(a, 0.0, 1.0); }`;
+
+  // Lengths in CSS px of the canvas box, y down. uPic: where the video's picture lies in
+  // that box (its origin and size); the texture is the whole video frame.
+  const FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uSize;
+uniform float uScale;
+uniform vec4 uPic;
+uniform vec2 uCenter, uHalf;
+uniform float uRadius, uBezel, uBend, uZoom, uSplit, uSat, uTint, uRim, uShine, uInner, uShadow;
+out vec4 o;
+
+float box(vec2 p, vec2 b, float r) {
+  r = min(r, min(b.x, b.y));
+  vec2 q = abs(p) - b + r;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+// The video at p; black where the player shows no picture (letterbox).
+vec3 back(vec2 p) {
+  vec2 uv = (p - uPic.xy) / uPic.zw;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(0.0);
+  return texture(uTex, uv).rgb;
+}
+
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, uSize.y * uScale - gl_FragCoord.y) / uScale;
+  vec2 l = p - uCenter;
+  float d = box(l, uHalf, uRadius);
+
+  float sd = box(l - vec2(0.0, uHalf.y * 0.18), uHalf, uRadius);
+  vec4 outside = vec4(0.0, 0.0, 0.0, uShadow * (1.0 - smoothstep(-uHalf.y * 0.4, uHalf.y * 0.9, sd)));
+  float aa = max(fwidth(d), 1e-4);
+  float mask = 1.0 - smoothstep(-aa, aa, d);
+  if (mask <= 0.0) { o = outside; return; }
+
+  // The way in from the rim, on a shape at least as round as the bezel is wide.
+  float fr = max(uRadius, min(uBezel, min(uHalf.x, uHalf.y)));
+  float fd = box(l, uHalf, fr);
+  vec2 way = normalize(vec2(box(l + vec2(0.5, 0.0), uHalf, fr) - fd, box(l + vec2(0.0, 0.5), uHalf, fr) - fd) + 1e-6);
+
+  // Bezel bend (Glisse): x of the bezel in from the edge shows what lies
+  // bend * (1 - sqrt((2 - x) x)) further in; the very edge mirrors.
+  float x = clamp(-d / uBezel, 0.0, 1.0);
+  float pull = uBend * (1.0 - sqrt((2.0 - x) * x));
+  vec2 base = uCenter + l / uZoom - way * pull;
+  vec2 spread = way * pull * uSplit;
+  vec3 g = dot(spread, spread) * uScale * uScale > 0.04
+    ? vec3(back(base + spread).r, back(base).g, back(base - spread).b)
+    : back(base);
+
+  float luma = dot(g, vec3(0.2126, 0.7152, 0.0722));
+  g = max(mix(vec3(luma), g, uSat), 0.0);
+  g = mix(g, vec3(0.06, 0.06, 0.08), uTint);
+
+  // Light from the upper left, its echo on the lower right.
+  vec2 light = normalize(vec2(-0.6, -0.8));
+  float lc = dot(way, light);
+  float facing = max(lc, 0.0);
+  float away = max(-lc, 0.0);
+
+  float innerBand = smoothstep(-uBezel * 0.35, -uBezel * 0.02, d);
+  g *= 1.0 - innerBand * uInner * (0.35 + 0.65 * away) * 0.6;
+  g += vec3(1.0) * (1.0 - smoothstep(-1.0, 0.1, l.y / uHalf.y)) * 0.05 * uRim;
+
+  float rimLine = 1.0 - smoothstep(0.0, 1.76, abs(d + 1.76));
+  float fresnel = pow(1.0 - x, 5.0);
+  g += vec3(1.0) * (rimLine * (facing * 0.85 + away * 0.45) + fresnel * (facing * 0.35 + away * 0.15)) * uRim;
+
+  // Bezel shine: a hairline brightest at the very edge, on the sides facing the light.
+  float toLight = abs(way.x + way.y) / 1.41421356;
+  float along = max(-d, 0.0) / (1.22 * sqrt(max(1.0, toLight * 1.4)));
+  if (along < 1.0) g = mix(g, vec3(1.0), uShine * pow(min(1.0, toLight * 1.4), 1.5) * (1.0 - pow(along, 1.5)));
+
+  o = vec4(clamp(g, 0.0, 1.0), 1.0) * mask + outside * (1.0 - mask);
+}`;
+
+  const UNIFORMS = ['uTex', 'uSize', 'uScale', 'uPic', 'uCenter', 'uHalf', 'uRadius', 'uBezel', 'uBend', 'uZoom',
+    'uSplit', 'uSat', 'uTint', 'uRim', 'uShine', 'uInner', 'uShadow'];
+
+  const media = (query) => globalThis.matchMedia?.(query) || { matches: false };
+
+  class LiquidGlass {
+    /** WebGL2 is there, and the viewer has not asked for less transparency. */
+    static supported() {
+      if (typeof document === 'undefined' || typeof WebGL2RenderingContext === 'undefined') return false;
+      return !media('(prefers-reduced-transparency: reduce)').matches && !media('(forced-colors: active)').matches;
+    }
+
+    constructor() {
+      this.player = null;
+      this.overlayEl = null;
+      this.canvas = null;
+      this.gl = null;
+      this.failed = false;
+      this.on = false; // the overlay wears .ytsc-liquid and the canvas shows
+      this.raf = 0;
+      this.vfc = null; // { video, id }: a pending requestVideoFrameCallback
+      this.last = 0;
+      this.awakeUntil = 0;
+      this.springs = null; // { hw, hh, place } while the glass is out
+      this.geom = null; // the last layout read: player, caption and picture boxes
+      this.drawn = null; // what the last draw showed, to skip identical frames
+      this.uploaded = null; // the video frame in the texture (its time), while paused
+      this.observer = null;
+      this.watched = null; // the <video> whose play, seek and size changes wake the glass
+      // A seek, a new rendition or a new video can show another frame at the same time.
+      this.onVideo = () => {
+        this.drawn = this.uploaded = null;
+        this.kick();
+      };
+      this.reduceMotion = media('(prefers-reduced-motion: reduce)');
+      this.hdrDisplay = media('(dynamic-range: high)');
+      this.hdr = null; // whether the video plays as HDR, read again on each kick
+    }
+
+    /**
+     * Follows this player and overlay. The WebGL context is made only once there is glass
+     * to draw (Glass lens picked, a caption showing): on other levels and styles, a tab
+     * holds no context, shader or texture.
+     */
+    attach(player, overlayEl) {
+      if (this.failed) return;
+      this.overlayEl = overlayEl;
+      if (this.player !== player) {
+        this.player = player;
+        this.observer?.disconnect();
+        // The controls showing or hiding move the caption.
+        this.observer = new MutationObserver(() => this.kick());
+        this.observer.observe(player, { attributes: true, attributeFilter: ['class'] });
+        // The level, the style and the master switch decide whether there is glass at all.
+        this.observer.observe(document.documentElement, {
+          attributes: true, attributeFilter: ['data-ytsc-style', 'data-ytsc-frosted-window', 'data-ytsc-enabled'],
+        });
+      }
+      this._place();
+      this.kick();
+    }
+
+    /** The canvas sits just under the overlay (again, if YouTube rebuilt the player). */
+    _place() {
+      const { canvas, player, overlayEl } = this;
+      if (canvas && player && (canvas.parentNode !== player || canvas.nextSibling !== overlayEl)) {
+        player.insertBefore(canvas, overlayEl);
+      }
+    }
+
+    /**
+     * Something may have moved or changed (a new caption, the controls, a lift, a resize,
+     * a seek): measure and draw on display frames for a little while.
+     */
+    kick() {
+      if (this.failed || !this.player) return;
+      this.awakeUntil = performance.now() + SETTLE_MS;
+      this.geom = null;
+      this.hdr = null;
+      this._wake('display');
+    }
+
+    destroy() {
+      this._watch(null);
+      this._sleep();
+      this.observer?.disconnect();
+      this.observer = null;
+      this._setOn(false);
+      this.canvas?.remove();
+      // Let the GPU memory go now. Its webglcontextlost comes after this.canvas is cleared,
+      // so it is not taken for a failure.
+      const gl = this.gl;
+      this.canvas = this.gl = null;
+      gl?.getExtension('WEBGL_lose_context')?.loseContext();
+      this.player = this.overlayEl = null;
+    }
+
+    _init() {
+      const canvas = document.createElement('canvas');
+      canvas.id = 'ytsc-glass';
+      canvas.setAttribute('aria-hidden', 'true');
+      const gl = canvas.getContext('webgl2', {
+        alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false,
+        powerPreference: 'low-power', // a Mac with two GPUs keeps the discrete one asleep
+      });
+      if (!gl) return this._fail('no WebGL2 context');
+      let log = '';
+      const compile = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (gl.getShaderParameter(s, gl.COMPILE_STATUS)) return s;
+        log = gl.getShaderInfoLog(s);
+        return null;
+      };
+      const vs = compile(gl.VERTEX_SHADER, VERTEX);
+      const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT);
+      if (!vs || !fs) return this._fail(`shader: ${log}`);
+      const program = gl.createProgram();
+      gl.attachShader(program, vs);
+      gl.attachShader(program, fs);
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return this._fail(`link: ${gl.getProgramInfoLog(program)}`);
+      gl.useProgram(program);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(program, 'a');
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      this.u = Object.fromEntries(UNIFORMS.map((name) => [name, gl.getUniformLocation(program, name)]));
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.uniform1i(this.u.uTex, 0);
+      gl.clearColor(0, 0, 0, 0);
+      canvas.addEventListener('webglcontextlost', () => {
+        if (this.canvas === canvas) this._fail('WebGL context lost');
+      });
+      this.canvas = canvas;
+      this.gl = gl;
+      return true;
+    }
+
+    /** No glass on this page any more: the CSS panel takes over. */
+    _fail(reason) {
+      this.failed = true;
+      this.reason = reason;
+      // Once per page: why the Frosted panel is CSS again (Safari's console, or data-ytsc-glass on <html>).
+      console.info(`[ytsc] liquid glass off: ${reason}`);
+      document.documentElement.dataset.ytscGlass = `off: ${reason}`;
+      this._sleep();
+      this._setOn(false);
+      return false;
+    }
+
+    _setOn(on) {
+      if (this.on === on) return;
+      this.on = on;
+      this.overlayEl?.classList.toggle('ytsc-liquid', on);
+      this.canvas?.classList.toggle('ytsc-glass-on', on);
+      if (!on) {
+        this.springs = null;
+        this.drawn = null;
+        this.uploaded = null;
+      }
+    }
+
+    /** Asks for the next step: on a display frame, or on the video's next frame. */
+    _wake(kind) {
+      if (kind === 'display') {
+        this._cancelVideoFrame();
+        if (!this.raf) {
+          if (!this.vfc && !this.last) this.last = performance.now();
+          this.raf = requestAnimationFrame((now) => this._frame(now));
+        }
+        return;
+      }
+      if (kind === 'video' && !this.raf && !this.vfc) {
+        const video = this._video();
+        const id = video.requestVideoFrameCallback((now) => this._frame(now));
+        this.vfc = { video, id };
+      }
+    }
+
+    _cancelVideoFrame() {
+      if (!this.vfc) return;
+      this.vfc.video.cancelVideoFrameCallback?.(this.vfc.id);
+      this.vfc = null;
+    }
+
+    _sleep() {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      this._cancelVideoFrame();
+      this.last = 0;
+    }
+
+    _frame(now) {
+      this.raf = 0;
+      this.vfc = null;
+      const dt = this.last ? Math.min((now - this.last) / 1000, 1 / 20) : 1 / 60;
+      this.last = now;
+      let state;
+      try {
+        state = this._step(dt, now < this.awakeUntil);
+      } catch (err) {
+        // A tainted frame (SecurityError), a lost context: keep the CSS panel from here on.
+        this._fail(`${err?.name || 'Error'}: ${err?.message || err}`);
+        return;
+      }
+      const wake = nextWake({
+        ...state,
+        settling: now < this.awakeUntil,
+        videoFrames: typeof this._video()?.requestVideoFrameCallback === 'function',
+      });
+      if (wake === 'none') this.last = 0;
+      else this._wake(wake);
+    }
+
+    _video() {
+      const video = this.player?.querySelector('video.html5-main-video') || this.player?.querySelector('video');
+      this._watch(video);
+      return video;
+    }
+
+    /** Play (frames to follow), a seek while paused (a new frame) or a new size: draw again. */
+    _watch(video) {
+      if (video === this.watched) return;
+      for (const type of ['play', 'seeked', 'resize', 'loadeddata']) {
+        this.watched?.removeEventListener(type, this.onVideo);
+        video?.addEventListener(type, this.onVideo);
+      }
+      this.watched = video || null;
+    }
+
+    /** Draws one frame. Returns what decides the next: { moving, playing, glass }. */
+    _step(dt, settling) {
+      const el = this.overlayEl;
+      const html = document.documentElement;
+      const video = this._video();
+      const off = { moving: false, playing: false, glass: false };
+      // Glass first comes on with a decoded frame to show (HAVE_CURRENT_DATA); once on, it
+      // keeps its last frame through a seek rather than flashing back to the CSS panel.
+      const wanted = Boolean(el?.isConnected && this.player?.isConnected && video?.videoWidth)
+        && (this.on || video.readyState >= 2)
+        && html.dataset.ytscStyle === 'frosted' && html.dataset.ytscFrostedWindow === LEVEL
+        && html.dataset.ytscEnabled !== 'false';
+      if (!wanted) {
+        this._setOn(false);
+        return off;
+      }
+      // YouTube shows this badge (the same one styles.css lifts captions on) for an HDR rendition.
+      this.hdr ??= Boolean(this.hdrDisplay.matches && this.player.querySelector('.ytp-hdr-quality-badge'));
+      if (this.hdr) {
+        html.dataset.ytscGlass = 'off: HDR video (the glass cannot show HDR brightness)';
+        this._setOn(false);
+        return off;
+      }
+      const visible = el.classList.contains('ytsc-visible');
+      if (!visible && !this.springs) {
+        this._setOn(false);
+        return off;
+      }
+      if (!this.canvas) {
+        if (!this._init()) return off;
+        this._place();
+      }
+      // The class changes the panel's padding: put it on before measuring.
+      this._setOn(true);
+
+      // Layout is read only while things may move; between kicks the boxes stay put.
+      if (!this.geom || settling) this.geom = this._measure(video, visible);
+      const springs = this._follow(visible ? this.geom.caption : null, dt);
+      if (!springs) {
+        this._setOn(false);
+        return off;
+      }
+      if (this.springs) this.springs.moving = springs.moving;
+      const playing = !video.paused && !video.ended;
+      const { hw, hh, cx, cy, moving } = springs;
+      const { pr } = this.geom;
+      const key = `${cx}|${cy}|${hw.toFixed(2)}|${hh.toFixed(2)}|${pr.w}|${pr.h}|${video.currentTime}`;
+      if (!playing && key === this.drawn) return { moving, playing, glass: true };
+      this.drawn = key;
+      this._draw(video, playing, { cx, cy, hw, hh }, LENS);
+      if (html.dataset.ytscGlass !== 'on') html.dataset.ytscGlass = 'on';
+      return { moving, playing, glass: true };
+    }
+
+    /** The player, caption and picture boxes, in the player's CSS px. */
+    _measure(video, visible) {
+      const p = this.player.getBoundingClientRect();
+      const box = (r) => ({ x: r.left - p.left, y: r.top - p.top, w: r.width, h: r.height });
+      const v = box(video.getBoundingClientRect());
+      return {
+        pr: { w: p.width, h: p.height },
+        caption: visible ? box(this.overlayEl.getBoundingClientRect()) : null,
+        picture: containRect(v, video.videoWidth, video.videoHeight),
+      };
+    }
+
+    /** The glass's half size springs after the caption's; its place follows it exactly. */
+    _follow(rect, dt) {
+      const still = this.reduceMotion.matches;
+      if (rect) {
+        const target = { hw: rect.w / 2, hh: rect.h / 2 };
+        const place = { cx: rect.x + rect.w / 2, bottom: rect.y + rect.h };
+        if (!this.springs || still) {
+          // A fresh caption grows out of a slightly smaller pill.
+          const grow = still ? 1 : 0.85;
+          this.springs = { hw: { x: target.hw * grow, v: 0 }, hh: { x: target.hh * grow, v: 0 }, place, moving: !still };
+        }
+        this.springs.place = place;
+        stepSpring(this.springs.hw, target.hw, SPRING_OMEGA, LENS.wobble, dt);
+        stepSpring(this.springs.hh, target.hh, SPRING_OMEGA, LENS.wobble, dt);
+        const moving = !settled(this.springs.hw, target.hw) || !settled(this.springs.hh, target.hh);
+        const hh = Math.max(this.springs.hh.x, 0.5);
+        return { hw: Math.max(this.springs.hw.x, 0.5), hh, cx: place.cx, cy: place.bottom - hh, moving };
+      }
+      // The caption is gone: the glass shrinks away where it was.
+      if (!this.springs || still) return null;
+      stepSpring(this.springs.hw, 0, SPRING_OMEGA * 1.4, 1, dt);
+      stepSpring(this.springs.hh, 0, SPRING_OMEGA * 1.4, 1, dt);
+      if (this.springs.hh.x < 1) return null;
+      const hh = this.springs.hh.x;
+      return { hw: Math.max(this.springs.hw.x, hh), hh, cx: this.springs.place.cx, cy: this.springs.place.bottom - hh, moving: true };
+    }
+
+    _draw(video, playing, glass, lk) {
+      const gl = this.gl;
+      const scale = Math.min(globalThis.devicePixelRatio || 1, MAX_SCALE);
+      const region = regionAround(glass.cx, glass.cy, glass.hw, glass.hh);
+      const pw = Math.round(region.w * scale);
+      const ph = Math.round(region.h * scale);
+      if (this.canvas.width !== pw || this.canvas.height !== ph) {
+        this.canvas.width = pw;
+        this.canvas.height = ph;
+        this.canvas.style.width = `${region.w}px`;
+        this.canvas.style.height = `${region.h}px`;
+      }
+      this.canvas.style.transform = `translate(${region.x}px, ${region.y}px)`;
+
+      // The whole frame, straight from the <video> (Safari's fast path), once per frame.
+      // Mid-seek (no frame decoded yet) the texture keeps the last frame, and nothing is
+      // remembered as drawn, so the next wake (seeked) uploads the new one.
+      if (video.readyState < 2) {
+        this.drawn = this.uploaded = null;
+      } else if (playing || this.uploaded !== video.currentTime) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+        this.uploaded = playing ? null : video.currentTime;
+      }
+
+      const u = this.u;
+      const { picture } = this.geom;
+      const height = 2 * glass.hh;
+      gl.viewport(0, 0, pw, ph);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform2f(u.uSize, region.w, region.h);
+      gl.uniform1f(u.uScale, scale);
+      gl.uniform4f(u.uPic, picture.x - region.x, picture.y - region.y, picture.w, picture.h);
+      gl.uniform2f(u.uCenter, glass.cx - region.x, glass.cy - region.y);
+      gl.uniform2f(u.uHalf, glass.hw, glass.hh);
+      gl.uniform1f(u.uRadius, glass.hh); // a pill, like the overlay's border-radius
+      gl.uniform1f(u.uBezel, Math.max(lk.bezel * height, 1));
+      gl.uniform1f(u.uBend, lk.bend * height);
+      gl.uniform1f(u.uZoom, lk.zoom);
+      gl.uniform1f(u.uSplit, lk.split);
+      gl.uniform1f(u.uSat, lk.sat);
+      gl.uniform1f(u.uTint, lk.tint);
+      gl.uniform1f(u.uRim, lk.rim);
+      gl.uniform1f(u.uShine, lk.shine);
+      gl.uniform1f(u.uInner, lk.inner);
+      gl.uniform1f(u.uShadow, lk.shadow);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+  }
+
+  LiquidGlass.helpers = { stepSpring, containRect, regionAround, nextWake, LENS, LEVEL };
+
+  globalThis.YTSC = Object.assign(globalThis.YTSC || {}, { LiquidGlass });
+  if (typeof module !== 'undefined' && module.exports) module.exports = { LiquidGlass };
+})();

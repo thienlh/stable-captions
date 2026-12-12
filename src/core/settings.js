@@ -45,8 +45,23 @@
     tiktok: { key: 'tiktokWindow', levels: ['off', '25', '50', '75', '100'], label: 'Background' },
     boring: { key: 'boringWindow', levels: ['25', '50', '75', '100'], label: 'Background' },
   };
-  const WINDOW_LABELS = { clear: 'Clear', light: 'Light', medium: 'Medium', dark: 'Dark', solid: 'Solid', off: 'Off' };
+  const WINDOW_LABELS = {
+    lens: 'Glass lens', clear: 'Clear', light: 'Light', medium: 'Medium', dark: 'Dark', solid: 'Solid', off: 'Off',
+  };
   const windowLabel = (level) => WINDOW_LABELS[level] || `${level}%`;
+  // The popup's level picker has one narrow slot per level.
+  const windowShortLabel = (level) => (level === 'lens' ? 'Lens' : windowLabel(level));
+
+  // Glass lens: a Frosted panel below Clear, drawn as refracting liquid glass. Only a build
+  // whose manifest loads the glass script (Safari's, see scripts/build-safari.js) offers it;
+  // elsewhere a saved 'lens' shows as Clear (styles.css).
+  const LENS_SCRIPT = 'src/content/liquid-glass.js';
+  const hasLens = (manifest) => Boolean(manifest?.content_scripts?.some((script) => script.js?.includes(LENS_SCRIPT)));
+  /** The window levels to offer for a style, the glass lens first when this build has it. */
+  const windowLevels = (style, lens = false) => {
+    const { levels } = WINDOWS[style] || WINDOWS.frosted;
+    return lens && (style === 'frosted' || !WINDOWS[style]) ? ['lens', ...levels] : levels;
+  };
 
   // highlight: mark the word being spoken; off shows each caption plainly. Boring keeps
   // its own, off by default, so it starts out as plain as YouTube's captions.
@@ -75,6 +90,7 @@
 
   const Settings = {
     STYLES, STYLE_LABELS, STYLE_TAGS, SIZES, SIZE_LABELS, SIZE_VALUES, WINDOWS, WINDOW_LABELS, DEFAULTS, windowLabel,
+    LENS_SCRIPT, hasLens, windowLevels, windowShortLabel,
     sizeMigration, highlightSetting, TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isFestiveSeason, festiveActive,
   };
 

@@ -15,7 +15,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // Runs the bridge the way a content script would: one extension API, a real
 // documentElement, and a fetch we control. No browser and no jsdom.
-function load({ root, fetch: fetchImpl, stored = {}, embedUrl, now }) {
+function load({ root, fetch: fetchImpl, stored = {}, embedUrl, now, manifest }) {
   const nodes = [];
   const documentElement = {
     dataset: {},
@@ -59,6 +59,7 @@ function load({ root, fetch: fetchImpl, stored = {}, embedUrl, now }) {
     chrome: {
       runtime: {
         getURL: (file) => root + file,
+        ...(manifest ? { getManifest: () => manifest } : {}),
         onMessage: { addListener(fn) { onMessage = fn; } },
       },
       storage: {
@@ -274,4 +275,29 @@ test('Alt+C does not write data-ytsc-style a second time when storage echoes the
   // Storage echoes the same value back: skip the redundant DOM write.
   onStorageChanged({ style: { newValue: 'tiktok' } }, 'sync');
   assert.equal(styleWrites, 1, 'storage echo must not re-write unchanged data-ytsc-style');
+});
+
+test('`w` cycles through Glass lens, below Clear, only in a build that has the glass', async () => {
+  const pressW = (keydownHandler) => keydownHandler({
+    key: 'w', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, repeat: false, target: null,
+    preventDefault() {}, stopImmediatePropagation() {},
+  });
+  const okFetch = () => Promise.resolve({ ok: true, text: () => Promise.resolve('') });
+  const safari = load({
+    root: 'safari-web-extension://id/', fetch: okFetch, stored: { frostedWindow: 'solid' },
+    manifest: { content_scripts: [{ js: ['src/content/liquid-glass.js', 'src/content/overlay.js'] }] },
+  });
+  await flush();
+  await flush();
+  pressW(safari.keydownHandler);
+  assert.equal(safari.documentElement.dataset.ytscFrostedWindow, 'lens');
+  assert.equal(JSON.parse(safari.dispatched.at(-1).detail).text, 'Frosted panel: Glass lens');
+  pressW(safari.keydownHandler);
+  assert.equal(safari.documentElement.dataset.ytscFrostedWindow, 'clear');
+
+  const chrome = load({ root: 'chrome-extension://id/', fetch: okFetch, stored: { frostedWindow: 'solid' } });
+  await flush();
+  await flush();
+  pressW(chrome.keydownHandler);
+  assert.equal(chrome.documentElement.dataset.ytscFrostedWindow, 'clear', 'no lens to cycle through');
 });

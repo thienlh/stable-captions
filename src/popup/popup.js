@@ -10,9 +10,10 @@
   const { Settings } = globalThis.YTSC;
   const {
     DEFAULTS, STYLES, SIZES, SIZE_LABELS, WINDOWS, windowLabel, sizeMigration, highlightSetting,
-    TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isFestiveSeason, festiveActive,
+    TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isFestiveSeason, festiveActive, hasLens, windowLevels, windowShortLabel,
   } = Settings;
   const api = globalThis.browser ?? globalThis.chrome;
+  const lens = hasLens(api.runtime.getManifest?.()); // the Glass lens panel (Safari's build)
   const store = api.storage.sync ?? api.storage.local; // Safari may lack sync
 
   const state = { ...DEFAULTS };
@@ -20,7 +21,8 @@
 
   // ---------- Style previews ----------
 
-  const FROSTED_LEVELS = { clear: [0.12, 10], light: [0.25, 14], medium: [0.38, 16], dark: [0.55, 18], solid: [0.78, 20] };
+  // The Glass lens preview is a CSS likeness (.pv.lens in popup.css) over Clear's values.
+  const FROSTED_LEVELS = { lens: [0.12, 10], clear: [0.12, 10], light: [0.25, 14], medium: [0.38, 16], dark: [0.55, 18], solid: [0.78, 20] };
   const BOX_ALPHA = { off: 0, 25: 0.25, 50: 0.5, 75: 0.75, 100: 1 }; // Short's and Boring's background
 
   // A still caption per style: the look, without words changing under the eye.
@@ -52,6 +54,7 @@
       this.el.style.setProperty('--pv-tt-pad', shortAlpha ? '.12em .45em' : '0');
       this.el.style.setProperty('--pv-boring-alpha', BOX_ALPHA[state.boringWindow] ?? 0.75);
       this.el.classList.toggle('plain', !state[highlightSetting(this.style)]);
+      this.el.classList.toggle('lens', lens && state.frostedWindow === 'lens');
     }
   }
   const previews = [...document.querySelectorAll('[data-preview]')].map((el) => new Preview(el));
@@ -82,12 +85,13 @@
     windowListFor = state.style;
     const list = $('window-list');
     list.textContent = '';
-    for (const level of w.levels) {
+    for (const level of windowLevels(state.style, lens)) {
       const b = document.createElement('button');
       b.dataset.window = level;
       const label = document.createElement('span');
       label.className = 'lift'; // hover lifts the label (popup.css)
-      label.textContent = windowLabel(level);
+      label.textContent = windowShortLabel(level);
+      if (label.textContent !== windowLabel(level)) b.title = windowLabel(level);
       b.appendChild(label);
       list.appendChild(b);
     }
@@ -172,7 +176,8 @@
   };
   const cycleWindow = () => {
     const w = WINDOWS[state.style];
-    update({ [w.key]: w.levels[(w.levels.indexOf(state[w.key]) + 1) % w.levels.length] });
+    const list = windowLevels(state.style, lens);
+    update({ [w.key]: list[(list.indexOf(state[w.key]) + 1) % list.length] });
   };
 
   // ---------- Input ----------

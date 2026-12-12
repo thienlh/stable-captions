@@ -1,0 +1,837 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liquid Glass Captions Playground</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!--
+  Liquid glass experiment for the caption panel.
+
+  How it renders: the "video" (an animated 2D canvas, or a video file you drop in) is
+  uploaded each frame as a WebGL2 texture with mipmaps. A fragment shader draws the
+  glass under the caption: a rounded-rect SDF, an edge-only refraction (the bezel bend),
+  colour split along the bend, an optional frost blur, a tint for legibility, and the
+  rim light. The caption text stays real DOM on top, so it is as crisp as today's.
+
+  The optics follow liquid-glass by Bilal Gürsen (https://github.com/bilalgursen/liquid-glass,
+  MIT), which credits the bezel bend to Glisse (https://github.com/0kzh/glisse, MIT):
+  a point a share x of the bezel's width in from the edge shows what lies
+  bend × (1 − √((2 − x) x)) further in. This page reimplements a small subset of that
+  engine (no droplets, cohesion, mirror or press light); it does not copy its code.
+-->
+<style>
+  :root {
+    --bg: #f4f4f2;
+    --panel: #ffffff;
+    --ink: #1c1c1e;
+    --muted: #6b6b70;
+    --line: #dcdcd8;
+    --accent: #0a66d8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111113; --panel: #1b1b1f; --ink: #ececef; --muted: #9a9aa2; --line: #2e2e34; --accent: #5aa2ff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel); display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  h1 { font-size: 15px; margin: 0 auto 0 0; }
+  label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  button, select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; min-width: 68px; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
+  .hint { color: var(--muted); font-size: 12px; }
+
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; padding: 16px; align-items: start; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+
+  .player {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    background: #000;
+    border-radius: 10px;
+    overflow: hidden;
+    container-type: size;
+    user-select: none;
+  }
+  .player.dragover { outline: 3px dashed var(--accent); outline-offset: -3px; }
+  .player canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #glass { pointer-events: none; }
+  .badge { position: absolute; top: 10px; left: 10px; font: 600 11px/1 ui-monospace, monospace; color: #fff; background: rgba(0, 0, 0, 0.45); padding: 5px 7px; border-radius: 6px; pointer-events: none; }
+  .warn { position: absolute; inset: auto 10px 10px auto; color: #fff; background: #b3261e; padding: 6px 9px; border-radius: 6px; display: none; }
+
+  /* ---------- The caption (mirrors #ytsc-overlay in src/content/styles.css) ---------- */
+  .cap {
+    --size: 0.042;
+    --font: max(14px, calc(100cqh * var(--size)));
+    position: absolute;
+    left: 50%;
+    bottom: 8%;
+    translate: calc(-50% + var(--dx, 0px)) var(--dy, 0px);
+    width: max-content;
+    max-width: min(88%, 42ch);
+    text-align: center;
+    text-wrap: balance;
+    font-family: "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
+    font-size: var(--font);
+    font-weight: 600;
+    line-height: 1.3;
+    color: #fff;
+    padding: 0.35em 0.7em;
+    border-radius: 0.6em;
+    text-shadow: 0 0.03em 0.12em rgba(0, 0, 0, 0.35);
+    cursor: grab;
+    display: none;
+  }
+  @supports (font: -apple-system-body) { .cap { font-family: -apple-system, "SF Pro Text", "Inter", system-ui, sans-serif; } }
+  .cap.visible { display: block; }
+  .cap.dragging { cursor: grabbing; }
+  .cap .w { transition: opacity 90ms linear; }
+  .cap .w.future { opacity: 0.5; }
+  .cap .w.current { text-shadow: 0 0 0.4em rgba(255, 255, 255, 0.45), 0 0.03em 0.12em rgba(0, 0, 0, 0.35); }
+
+  /* Today's Frosted panel, "medium" window, for the A/B. */
+  .mode-frosted .cap {
+    background: rgba(28, 28, 32, 0.38);
+    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    backdrop-filter: blur(16px) saturate(1.4);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 0.2em 0.8em rgba(0, 0, 0, 0.2);
+  }
+  .mode-frosted #glass { visibility: hidden; }
+  /* Liquid glass: the panel is drawn by WebGL under the text. */
+  .mode-liquid .cap { background: transparent; }
+
+  /* ---------- Controls ---------- */
+  aside { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: grid; gap: 10px; }
+  aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 6px 0 0; }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; }
+  .presets button.on { border-color: var(--accent); color: var(--accent); }
+  .slider { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
+  .slider span { color: var(--muted); }
+  .slider output { font: 12px ui-monospace, monospace; text-align: right; }
+  .slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+  .notes { padding: 0 16px 24px; max-width: 900px; color: var(--muted); }
+  .notes li { margin: 4px 0; }
+</style>
+</head>
+<body class="mode-liquid">
+<header>
+  <h1>Liquid glass captions</h1>
+  <label>Scene
+    <select id="scene">
+      <option value="grid">Grid (shows the bend)</option>
+      <option value="city">Night city bokeh</option>
+      <option value="beach">Bright beach</option>
+      <option value="stripes">Busy stripes</option>
+      <option value="video">Your video…</option>
+    </select>
+  </label>
+  <input id="file" type="file" accept="video/*" hidden>
+  <label>Style
+    <select id="mode">
+      <option value="liquid">Liquid glass (WebGL)</option>
+      <option value="frosted">Frosted (shipping)</option>
+    </select>
+  </label>
+  <label>Size <select id="size"></select></label>
+  <button id="play" class="primary">Pause</button>
+  <span class="hint"><kbd>Space</kbd> play · <kbd>G</kbd> glass ⇄ frosted · drag the caption · drop a video on the player</span>
+</header>
+
+<div class="layout">
+  <div>
+    <div class="player" id="player">
+      <canvas id="scene-canvas"></canvas>
+      <canvas id="glass"></canvas>
+      <div class="cap" id="cap"></div>
+      <div class="badge" id="badge"></div>
+      <div class="warn" id="warn">WebGL2 unavailable: showing no glass</div>
+    </div>
+  </div>
+  <aside id="controls">
+    <h2>Presets</h2>
+    <div class="presets" id="presets"></div>
+    <h2>Shape</h2>
+    <div id="g-shape"></div>
+    <h2>Optics</h2>
+    <div id="g-optics"></div>
+    <h2>Surface</h2>
+    <div id="g-surface"></div>
+    <button id="copy">Copy settings as JSON</button>
+  </aside>
+</div>
+
+<ul class="notes">
+  <li>Glass is drawn by one WebGL2 fragment shader that samples the frame under the caption (here a canvas, on YouTube it would be the <code>&lt;video&gt;</code> element), so it works the same in Chrome, Safari and Firefox. No <code>backdrop-filter: url()</code>, which only Chromium supports.</li>
+  <li>The bend only acts within the bezel: the middle of the caption stays flat and readable, and only the rim refracts.</li>
+  <li>The glass springs to each new caption's size, so it stretches and settles instead of jumping.</li>
+</ul>
+
+<script src="../src/core/settings.js"></script>
+<script src="../src/core/text-utils.js"></script>
+<script src="../src/core/rolling-merger.js"></script>
+<script src="../src/core/json3-parser.js"></script>
+<script src="../src/core/cue-lookup.js"></script>
+<script src="../src/core/chunker.js"></script>
+<script>
+(() => {
+  'use strict';
+  const { Settings, Json3Parser, CaptionChunker, cueAtTime } = globalThis.YTSC;
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- Parameters ----------
+  // Lengths are fractions of the glass's height, so the look holds at every player and caption size.
+  const PARAMS = [
+    { group: 'shape', key: 'radius', label: 'Corner radius (× half height)', min: 0, max: 1, step: 0.01 },
+    { group: 'shape', key: 'pad', label: 'Extra padding (em)', min: 0, max: 0.6, step: 0.01 },
+    { group: 'shape', key: 'wobble', label: 'Spring wobble', min: 0.35, max: 1, step: 0.01, note: 'damping ratio: lower wobbles more' },
+    { group: 'optics', key: 'bezel', label: 'Bezel width (× height)', min: 0.05, max: 0.6, step: 0.01 },
+    { group: 'optics', key: 'bend', label: 'Bend at the rim (× height)', min: 0, max: 0.8, step: 0.01 },
+    { group: 'optics', key: 'zoom', label: 'Magnify', min: 1, max: 1.3, step: 0.005 },
+    { group: 'optics', key: 'split', label: 'Colour split', min: 0, max: 0.6, step: 0.01 },
+    { group: 'optics', key: 'frost', label: 'Frost blur (px)', min: 0, max: 24, step: 0.5 },
+    { group: 'surface', key: 'tint', label: 'Dark tint', min: 0, max: 0.8, step: 0.01 },
+    { group: 'surface', key: 'sat', label: 'Vibrancy (saturation)', min: 0.5, max: 2, step: 0.01 },
+    { group: 'surface', key: 'rim', label: 'Rim light', min: 0, max: 1.5, step: 0.01 },
+    { group: 'surface', key: 'shine', label: 'Bezel shine', min: 0, max: 1, step: 0.01 },
+    { group: 'surface', key: 'inner', label: 'Inner shade', min: 0, max: 1, step: 0.01 },
+    { group: 'surface', key: 'shadow', label: 'Drop shadow', min: 0, max: 0.8, step: 0.01 },
+  ];
+  const PRESETS = {
+    'Clear (iOS 26)': { radius: 1, pad: 0.12, wobble: 0.62, bezel: 0.32, bend: 0.3, zoom: 1.03, split: 0.18, frost: 1.5, tint: 0.22, sat: 1.35, rim: 0.7, shine: 0.75, inner: 0.35, shadow: 0.25 },
+    'Regular': { radius: 0.62, pad: 0.06, wobble: 0.7, bezel: 0.26, bend: 0.24, zoom: 1.02, split: 0.14, frost: 6, tint: 0.3, sat: 1.4, rim: 0.6, shine: 0.6, inner: 0.3, shadow: 0.25 },
+    'Frosted liquid': { radius: 0.62, pad: 0.06, wobble: 0.75, bezel: 0.22, bend: 0.2, zoom: 1, split: 0.1, frost: 14, tint: 0.36, sat: 1.4, rim: 0.5, shine: 0.5, inner: 0.25, shadow: 0.2 },
+    'Lens': { radius: 1, pad: 0.07, wobble: 0.5, bezel: 0.3, bend: 0.3, zoom: 1.05, split: 0.18, frost: 0, tint: 0.12, sat: 1.2, rim: 0.9, shine: 0.9, inner: 0.45, shadow: 0.3 },
+    'Lens (max bend)': { radius: 1, pad: 0.07, wobble: 0.5, bezel: 0.5, bend: 0.62, zoom: 1.12, split: 0.35, frost: 0, tint: 0.12, sat: 1.2, rim: 0.9, shine: 0.9, inner: 0.45, shadow: 0.3 },
+  };
+  const P = { ...PRESETS['Clear (iOS 26)'] };
+
+  // ---------- Captions (same synthetic ASR track as caption-styles.html) ----------
+  const SAMPLE = 'Every autumn, millions of monarch butterflies begin a journey of nearly five thousand kilometres. ' +
+    'None of them has ever made the trip before, yet somehow they know exactly where to go. ' +
+    'Scientists are still trying to understand how, and the answer seems to involve the sun, ' +
+    'a tiny internal clock, and perhaps even the magnetic field of the Earth itself.';
+
+  function timedWords(text) {
+    const words = [];
+    let t = 700;
+    for (const w of text.split(' ')) {
+      words.push({ text: w, t });
+      t += 150 + 36 * [...w].length + (/[.?!]$/.test(w) ? 320 : /,$/.test(w) ? 160 : 0);
+    }
+    return { words, duration: t + 1500 };
+  }
+  function toJson3(words) {
+    const rows = [];
+    let row = [];
+    let chars = 0;
+    for (const w of words) {
+      if (row.length && chars + w.text.length + 1 > 32) { rows.push(row); row = []; chars = 0; }
+      row.push(w);
+      chars += w.text.length + 1;
+    }
+    if (row.length) rows.push(row);
+    const events = [{ tStartMs: 0, dDurationMs: 999999, wWinId: 0 }];
+    rows.forEach((r, i) => {
+      const start = r[0].t;
+      const next = rows[i + 1]?.[0].t;
+      const end = (next ?? r[r.length - 1].t) + 2500;
+      events.push({
+        tStartMs: start, dDurationMs: end - start, wWinId: 1,
+        segs: r.map((w, j) => (j ? { utf8: ` ${w.text}`, tOffsetMs: w.t - start } : { utf8: w.text })),
+      });
+      if (next != null) events.push({ tStartMs: next - 10, dDurationMs: 2500, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] });
+    });
+    return { events };
+  }
+  const track = timedWords(SAMPLE);
+  const chunks = new CaptionChunker().build(new Json3Parser().parseWords(toJson3(track.words)));
+
+  const cap = $('cap');
+  let shownChunk;
+  let spans = [];
+  let activeWord = null;
+  function renderCaption(t) {
+    const chunk = cueAtTime(chunks, t);
+    if (chunk !== shownChunk) {
+      shownChunk = chunk;
+      activeWord = null;
+      cap.textContent = '';
+      cap.classList.toggle('visible', !!chunk);
+      spans = (chunk?.words || []).map((w, i) => {
+        if (i) cap.append(' ');
+        const s = document.createElement('span');
+        s.className = 'w';
+        s.textContent = w.text;
+        cap.append(s);
+        return s;
+      });
+    }
+    if (!chunk) return;
+    let active = -1;
+    chunk.words.forEach((w, i) => { if (w.startMs <= t) active = i; });
+    if (active === activeWord) return;
+    activeWord = active;
+    spans.forEach((s, i) => {
+      s.classList.toggle('current', i === active);
+      s.classList.toggle('future', i > active);
+    });
+  }
+
+  // ---------- Scenes: the "video" under the caption ----------
+  const player = $('player');
+  const sceneCanvas = $('scene-canvas');
+  const sc = sceneCanvas.getContext('2d');
+  const video = document.createElement('video');
+  video.muted = true;
+  video.loop = true;
+  video.playsInline = true;
+
+  const SCENES = {
+    grid(ctx, w, h, t) {
+      const g = ctx.createLinearGradient(0, 0, w, h);
+      g.addColorStop(0, '#1d2b53');
+      g.addColorStop(1, '#7e2553');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      const cell = h / 9;
+      const ox = (t * cell * 0.35) % (cell * 2);
+      for (let y = -1; y < 11; y++) {
+        for (let x = -2; x < w / cell + 2; x++) {
+          if ((x + y) % 2) continue;
+          ctx.fillStyle = (x * 7 + y * 3) % 5 === 0 ? '#ffec27' : (x + y * 2) % 3 === 0 ? '#29adff' : 'rgba(255,255,255,0.88)';
+          ctx.fillRect(x * cell - ox + cell * 0.08, y * cell + cell * 0.08, cell * 0.84, cell * 0.84);
+        }
+      }
+      ctx.fillStyle = '#ff004d';
+      ctx.font = `800 ${h * 0.16}px Inter, system-ui, sans-serif`;
+      ctx.textBaseline = 'middle';
+      const text = 'LIQUID GLASS · REFRACTION · ';
+      const tw = ctx.measureText(text).width;
+      for (let x = -((t * h * 0.12) % tw); x < w; x += tw) ctx.fillText(text, x, h * 0.86);
+    },
+    city(ctx, w, h, t) {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#0b0f1e');
+      g.addColorStop(1, '#241634');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      const colors = ['#ff9f43', '#ff4d6d', '#4dd2ff', '#ffe66d', '#a78bfa', '#ff7b00'];
+      for (let i = 0; i < 46; i++) {
+        const r = h * (0.03 + ((i * 37) % 11) / 110);
+        const x = ((i * 0.618 * w + t * w * 0.02 * (1 + (i % 3))) % (w + 2 * r)) - r;
+        const y = h * (0.25 + 0.7 * (((i * 0.381) % 1))) + Math.sin(t * 0.7 + i) * h * 0.02;
+        const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
+        rg.addColorStop(0, colors[i % colors.length]);
+        rg.addColorStop(0.7, colors[i % colors.length] + '88');
+        rg.addColorStop(1, colors[i % colors.length] + '00');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+    beach(ctx, w, h, t) {
+      const sky = ctx.createLinearGradient(0, 0, 0, h * 0.6);
+      sky.addColorStop(0, '#7ec8f5');
+      sky.addColorStop(1, '#e9f6ff');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h * 0.6);
+      ctx.fillStyle = '#2b8fd6';
+      ctx.fillRect(0, h * 0.6, w, h * 0.12);
+      for (let i = 0; i < 6; i++) {
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        const y = h * 0.62 + i * h * 0.018;
+        const x = ((t * w * 0.05 * (i % 2 ? 1 : -0.7)) % w + w) % w;
+        ctx.fillRect(x - w, y, w * 0.4, 2);
+        ctx.fillRect(x, y, w * 0.4, 2);
+      }
+      const sand = ctx.createLinearGradient(0, h * 0.72, 0, h);
+      sand.addColorStop(0, '#f4dfae');
+      sand.addColorStop(1, '#e5c27e');
+      ctx.fillStyle = sand;
+      ctx.fillRect(0, h * 0.72, w, h * 0.28);
+      ctx.fillStyle = '#fffbe6';
+      ctx.beginPath();
+      ctx.arc(w * 0.78, h * 0.18, h * 0.09, 0, Math.PI * 2);
+      ctx.fill();
+      for (let i = 0; i < 5; i++) {
+        const x = ((i * w * 0.27 + t * w * 0.025) % (w * 1.3)) - w * 0.15;
+        const y = h * (0.12 + 0.07 * i);
+        ctx.fillStyle = '#ffffff';
+        for (const [dx, dy, r] of [[0, 0, 0.06], [0.06, -0.02, 0.07], [0.13, 0, 0.055]]) {
+          ctx.beginPath();
+          ctx.arc(x + dx * h, y + dy * h, r * h, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.fillStyle = '#d9483b';
+      ctx.fillRect(w * 0.3 + Math.sin(t) * w * 0.05, h * 0.78, w * 0.12, h * 0.05);
+    },
+    stripes(ctx, w, h, t) {
+      ctx.fillStyle = '#999';
+      ctx.fillRect(0, 0, w, h);
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      ctx.rotate(-0.42);
+      const cols = ['#d9d2c4', '#3d4a3f', '#f2efe7', '#7a5b3e', '#1b1b1b', '#e9e2cf'];
+      const band = h * 0.04;
+      const off = (t * band * 2) % (band * cols.length);
+      for (let i = -60; i < 60; i++) {
+        ctx.fillStyle = cols[((i % cols.length) + cols.length) % cols.length];
+        ctx.fillRect(i * band + off - w, -w, band, w * 2);
+      }
+      ctx.restore();
+      for (let i = 0; i < 7; i++) {
+        ctx.fillStyle = i % 2 ? 'rgba(255,236,170,0.95)' : 'rgba(255,255,255,0.95)';
+        ctx.beginPath();
+        ctx.arc(w * (0.1 + 0.13 * i) + Math.sin(t * 1.3 + i) * w * 0.04, h * (0.55 + 0.3 * Math.cos(t * 0.9 + i * 1.7)), h * 0.045, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+    video(ctx, w, h) {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, w, h);
+      if (!video.videoWidth) {
+        ctx.fillStyle = '#888';
+        ctx.font = `500 ${h * 0.04}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('Pick or drop a video file', w / 2, h / 2);
+        ctx.textAlign = 'start';
+        return;
+      }
+      const s = Math.min(w / video.videoWidth, h / video.videoHeight);
+      const vw = video.videoWidth * s;
+      const vh = video.videoHeight * s;
+      ctx.drawImage(video, (w - vw) / 2, (h - vh) / 2, vw, vh);
+    },
+  };
+
+  function loadVideo(file) {
+    if (!file || !file.type.startsWith('video/')) return;
+    if (video.src) URL.revokeObjectURL(video.src);
+    video.src = URL.createObjectURL(file);
+    video.play().catch(() => {});
+    $('scene').value = 'video';
+  }
+  $('file').addEventListener('change', (e) => loadVideo(e.target.files[0]));
+  player.addEventListener('dragover', (e) => { e.preventDefault(); player.classList.add('dragover'); });
+  player.addEventListener('dragleave', () => player.classList.remove('dragover'));
+  player.addEventListener('drop', (e) => {
+    e.preventDefault();
+    player.classList.remove('dragover');
+    loadVideo(e.dataTransfer.files[0]);
+  });
+  $('scene').addEventListener('change', (e) => {
+    if (e.target.value === 'video' && !video.src) $('file').click();
+  });
+
+  // ---------- WebGL2 glass ----------
+  const glassCanvas = $('glass');
+  const gl = glassCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
+
+  const VERTEX = `#version 300 es
+in vec2 a;
+void main() { gl_Position = vec4(a, 0.0, 1.0); }`;
+
+  // All lengths in CSS px of the player, y down.
+  const FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uPlayer;      // player size
+uniform float uDpr;        // glass canvas px per CSS px
+uniform float uCanvasH;    // glass canvas height in its own px
+uniform float uTexScale;   // backdrop texels per CSS px
+uniform vec2 uCenter, uHalf;
+uniform float uRadius, uBezel, uBend, uZoom, uSplit, uFrost, uSat, uTint, uRim, uShine, uInner, uShadow;
+out vec4 o;
+
+float box(vec2 p, vec2 b, float r) {
+  r = min(r, min(b.x, b.y));
+  vec2 q = abs(p) - b + r;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+vec3 back(vec2 p, float lod) {
+  return textureLod(uTex, clamp(p / uPlayer, vec2(0.0005), vec2(0.9995)), lod).rgb;
+}
+// Gaussian blur of deviation sigma: 24 taps on a golden-angle spiral out to 2.5 sigma, each read
+// from a mip about as wide as the gap between taps, so the frost stays smooth while the video moves.
+vec3 frosted(vec2 p, float sigma) {
+  if (sigma < 0.25) return back(p, 0.0);
+  float lod = max(log2(sigma * uTexScale * 0.8) - 0.5, 0.0);
+  vec3 sum = vec3(0.0);
+  float total = 0.0;
+  for (int i = 0; i < 24; i++) {
+    float f = float(i) + 0.5;
+    float r = sqrt(f / 24.0) * 2.5 * sigma;
+    float a = f * 2.39996323;
+    float w = exp(-0.5 * r * r / (sigma * sigma));
+    sum += back(p + r * vec2(cos(a), sin(a)), lod) * w;
+    total += w;
+  }
+  return sum / total;
+}
+
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, uCanvasH - gl_FragCoord.y) / uDpr;
+  vec2 l = p - uCenter;
+  float d = box(l, uHalf, uRadius);
+
+  // Drop shadow: soft, a little below the glass.
+  float sd = box(l - vec2(0.0, uHalf.y * 0.18), uHalf, uRadius);
+  float shadow = uShadow * (1.0 - smoothstep(-uHalf.y * 0.4, uHalf.y * 0.9, sd));
+  vec4 outside = vec4(0.0, 0.0, 0.0, shadow);
+
+  float aa = max(fwidth(d), 1e-4);
+  float mask = 1.0 - smoothstep(-aa, aa, d);
+  if (mask <= 0.0) { o = outside; return; }
+
+  // The way in from the rim, from a shape whose corners are at least as round as the bezel is
+  // wide, so the bend turns smoothly round each corner instead of breaking along the diagonals.
+  float fr = max(uRadius, min(uBezel, min(uHalf.x, uHalf.y)));
+  float fd = box(l, uHalf, fr);
+  vec2 way = normalize(vec2(box(l + vec2(0.5, 0.0), uHalf, fr) - fd, box(l + vec2(0.0, 0.5), uHalf, fr) - fd) + 1e-6);
+
+  // Bezel bend (Glisse): x of the bezel in from the edge shows what lies bend × (1 − √((2 − x) x))
+  // further in. The middle (x = 1) is flat; the very edge looks furthest in and mirrors.
+  float x = clamp(-d / uBezel, 0.0, 1.0);
+  float pull = uBend * (1.0 - sqrt((2.0 - x) * x));
+  vec2 base = uCenter + l / uZoom - way * pull;
+  vec2 spread = way * pull * uSplit;
+  vec3 g;
+  if (dot(spread, spread) * uTexScale * uTexScale > 0.04) {
+    g = vec3(frosted(base + spread, uFrost).r, frosted(base, uFrost).g, frosted(base - spread, uFrost).b);
+  } else {
+    g = frosted(base, uFrost);
+  }
+
+  // Vibrancy, then the tint that keeps white text legible on bright frames.
+  float luma = dot(g, vec3(0.2126, 0.7152, 0.0722));
+  g = max(mix(vec3(luma), g, uSat), 0.0);
+  g = mix(g, vec3(0.06, 0.06, 0.08), uTint);
+
+  // Light from the upper left (y down), its echo on the lower right.
+  vec2 light = normalize(vec2(-0.6, -0.8));
+  float lc = dot(way, light);
+  float facing = max(lc, 0.0);
+  float away = max(-lc, 0.0);
+  float rim = 1.0 - x;
+
+  // Inner shade: a thin dark band just inside the rim, deeper on the side away from the light.
+  float innerBand = smoothstep(-uBezel * 0.35, -uBezel * 0.02, d);
+  g *= 1.0 - innerBand * uInner * (0.35 + 0.65 * away) * 0.6;
+
+  // Top sheen: the upper part of the glass catches a little sky.
+  float ny = l.y / uHalf.y;
+  g += vec3(1.0) * (1.0 - smoothstep(-1.0, 0.1, ny)) * 0.05 * uRim;
+
+  // Rim light and fresnel.
+  float rimW = 1.1;
+  float rimLine = 1.0 - smoothstep(0.0, rimW * 1.6, abs(d + rimW * 1.6));
+  float fresnel = pow(rim, 5.0);
+  g += vec3(1.0) * (rimLine * (facing * 0.85 + away * 0.45) + fresnel * (facing * 0.35 + away * 0.15)) * uRim;
+
+  // Bezel shine (as iOS draws it): a hairline brightest at the very edge, on the two sides facing
+  // the light and its echo, fading out over the corners between.
+  float toLight = abs(way.x + way.y) / 1.41421356;
+  float along = max(-d, 0.0) / (1.22 * sqrt(max(1.0, toLight * 1.4)));
+  if (along < 1.0) g = mix(g, vec3(1.0), uShine * pow(min(1.0, toLight * 1.4), 1.5) * (1.0 - pow(along, 1.5)));
+
+  vec4 glass = vec4(clamp(g, 0.0, 1.0), 1.0);
+  o = glass * mask + outside * (1.0 - mask);
+}`;
+
+  let program;
+  let U = {};
+  let tex;
+  if (gl) {
+    const compile = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    program = gl.createProgram();
+    gl.attachShader(program, compile(gl.VERTEX_SHADER, VERTEX));
+    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, FRAGMENT));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(program, 'a');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    for (const name of ['uTex', 'uPlayer', 'uDpr', 'uCanvasH', 'uTexScale', 'uCenter', 'uHalf', 'uRadius', 'uBezel', 'uBend', 'uZoom', 'uSplit', 'uFrost', 'uSat', 'uTint', 'uRim', 'uShine', 'uInner', 'uShadow']) {
+      U[name] = gl.getUniformLocation(program, name);
+    }
+    tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.uniform1i(U.uTex, 0);
+  } else {
+    $('warn').style.display = 'block';
+  }
+
+  // ---------- Sizing ----------
+  const view = { w: 0, h: 0, dpr: 1 };
+  function resize() {
+    const r = player.getBoundingClientRect();
+    view.w = r.width;
+    view.h = r.height;
+    view.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (const c of [sceneCanvas, glassCanvas]) {
+      c.width = Math.round(view.w * view.dpr);
+      c.height = Math.round(view.h * view.dpr);
+    }
+  }
+  new ResizeObserver(resize).observe(player);
+  resize();
+
+  // ---------- The glass follows the caption on springs ----------
+  // Critically damped would just glide; a little under-damped stretches and settles like a liquid.
+  const springs = { cx: { x: 0, v: 0 }, cy: { x: 0, v: 0 }, hw: { x: 0, v: 0 }, hh: { x: 0, v: 0 } };
+  let springsReady = false;
+  function stepSpring(s, target, omega, zeta, dt) {
+    const a = -2 * zeta * omega * s.v - omega * omega * (s.x - target);
+    s.v += a * dt;
+    s.x += s.v * dt;
+  }
+
+  function captionRect() {
+    if (!cap.classList.contains('visible')) return null;
+    const pr = player.getBoundingClientRect();
+    const r = cap.getBoundingClientRect();
+    const font = parseFloat(getComputedStyle(cap).fontSize);
+    const pad = P.pad * font;
+    return { cx: r.left - pr.left + r.width / 2, cy: r.top - pr.top + r.height / 2, hw: r.width / 2 + pad, hh: r.height / 2 + pad };
+  }
+
+  let shown = 0; // glass opacity-ish: shrink to nothing between captions
+  function drawGlass(dt) {
+    if (!gl) return;
+    const target = captionRect();
+    if (target) {
+      if (!springsReady) {
+        // First caption: grow from a pill at its centre.
+        Object.assign(springs.cx, { x: target.cx, v: 0 });
+        Object.assign(springs.cy, { x: target.cy, v: 0 });
+        Object.assign(springs.hw, { x: target.hh, v: 0 });
+        Object.assign(springs.hh, { x: target.hh * 0.6, v: 0 });
+        springsReady = true;
+      }
+      const omega = 16;
+      const zeta = P.wobble;
+      for (const k of Object.keys(springs)) stepSpring(springs[k], target[k], omega, zeta, dt);
+    } else if (springsReady) {
+      // No caption: shrink away.
+      stepSpring(springs.hw, 0, 18, 1, dt);
+      stepSpring(springs.hh, 0, 18, 1, dt);
+      if (springs.hh.x < 1) springsReady = false;
+    }
+    shown = springsReady ? 1 : 0;
+
+    gl.viewport(0, 0, glassCanvas.width, glassCanvas.height);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!shown) return;
+
+    // Backdrop: this frame of the "video".
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sceneCanvas);
+    gl.generateMipmap(gl.TEXTURE_2D);
+
+    const hw = Math.max(springs.hw.x, 0.5);
+    const hh = Math.max(springs.hh.x, 0.5);
+    const H = 2 * hh;
+    gl.uniform2f(U.uPlayer, view.w, view.h);
+    gl.uniform1f(U.uDpr, view.dpr);
+    gl.uniform1f(U.uCanvasH, glassCanvas.height);
+    gl.uniform1f(U.uTexScale, sceneCanvas.width / view.w);
+    gl.uniform2f(U.uCenter, springs.cx.x, springs.cy.x);
+    gl.uniform2f(U.uHalf, hw, hh);
+    gl.uniform1f(U.uRadius, P.radius * hh);
+    gl.uniform1f(U.uBezel, Math.max(P.bezel * H, 1));
+    gl.uniform1f(U.uBend, P.bend * H);
+    gl.uniform1f(U.uZoom, P.zoom);
+    gl.uniform1f(U.uSplit, P.split);
+    gl.uniform1f(U.uFrost, P.frost);
+    gl.uniform1f(U.uSat, P.sat);
+    gl.uniform1f(U.uTint, P.tint);
+    gl.uniform1f(U.uRim, P.rim);
+    gl.uniform1f(U.uShine, P.shine);
+    gl.uniform1f(U.uInner, P.inner);
+    gl.uniform1f(U.uShadow, P.shadow);
+
+    // Only shade the glass and its shadow.
+    const m = hh * 1.6 + 4;
+    const x0 = Math.max(0, Math.floor((springs.cx.x - hw - m) * view.dpr));
+    const x1 = Math.min(glassCanvas.width, Math.ceil((springs.cx.x + hw + m) * view.dpr));
+    const y0 = Math.max(0, Math.floor((springs.cy.x - hh - m) * view.dpr));
+    const y1 = Math.min(glassCanvas.height, Math.ceil((springs.cy.x + hh + m) * view.dpr));
+    if (x1 <= x0 || y1 <= y0) return;
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(x0, glassCanvas.height - y1, x1 - x0, y1 - y0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // ---------- Dragging the caption ----------
+  const drag = { dx: 0, dy: 0, from: null };
+  cap.addEventListener('pointerdown', (e) => {
+    drag.from = { x: e.clientX - drag.dx, y: e.clientY - drag.dy };
+    cap.setPointerCapture(e.pointerId);
+    cap.classList.add('dragging');
+  });
+  cap.addEventListener('pointermove', (e) => {
+    if (!drag.from) return;
+    drag.dx = e.clientX - drag.from.x;
+    drag.dy = e.clientY - drag.from.y;
+    cap.style.setProperty('--dx', `${drag.dx}px`);
+    cap.style.setProperty('--dy', `${drag.dy}px`);
+  });
+  const endDrag = () => { drag.from = null; cap.classList.remove('dragging'); };
+  cap.addEventListener('pointerup', endDrag);
+  cap.addEventListener('pointercancel', endDrag);
+  cap.addEventListener('dblclick', () => {
+    drag.dx = drag.dy = 0;
+    cap.style.removeProperty('--dx');
+    cap.style.removeProperty('--dy');
+  });
+
+  // ---------- Controls ----------
+  const inputs = {};
+  for (const p of PARAMS) {
+    const row = document.createElement('label');
+    row.className = 'slider';
+    row.innerHTML = '<span></span><output></output><input type="range">';
+    row.querySelector('span').textContent = p.label;
+    if (p.note) row.title = p.note;
+    const input = row.querySelector('input');
+    Object.assign(input, { min: p.min, max: p.max, step: p.step, value: P[p.key] });
+    const out = row.querySelector('output');
+    const sync = () => { out.textContent = Number(input.value).toFixed(p.step < 0.01 ? 3 : 2); };
+    input.addEventListener('input', () => {
+      P[p.key] = Number(input.value);
+      sync();
+      markPreset();
+      save();
+    });
+    inputs[p.key] = { input, sync };
+    sync();
+    $(`g-${p.group}`).append(row);
+  }
+  for (const name of Object.keys(PRESETS)) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.addEventListener('click', () => applyPreset(PRESETS[name]));
+    $('presets').append(b);
+  }
+  function applyPreset(values) {
+    Object.assign(P, values);
+    for (const [k, { input, sync }] of Object.entries(inputs)) { input.value = P[k]; sync(); }
+    markPreset();
+    save();
+  }
+  function markPreset() {
+    const names = Object.keys(PRESETS);
+    [...$('presets').children].forEach((b, i) => {
+      b.classList.toggle('on', Object.entries(PRESETS[names[i]]).every(([k, v]) => Math.abs(P[k] - v) < 1e-6));
+    });
+  }
+  $('copy').addEventListener('click', async () => {
+    const text = JSON.stringify(P, null, 2);
+    try { await navigator.clipboard.writeText(text); $('copy').textContent = 'Copied'; } catch { console.log(text); $('copy').textContent = 'Logged to console'; }
+    setTimeout(() => { $('copy').textContent = 'Copy settings as JSON'; }, 1200);
+  });
+
+  for (const key of Settings.SIZES) {
+    const o = document.createElement('option');
+    o.value = key;
+    o.textContent = `${Settings.SIZE_LABELS[key]} (${Settings.SIZE_VALUES[key]})`;
+    $('size').append(o);
+  }
+
+  // Remember choices between reloads.
+  const STORE = 'ytsc-liquid-glass-playground';
+  function save() {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({ P, scene: $('scene').value === 'video' ? 'grid' : $('scene').value, mode: $('mode').value, size: $('size').value }));
+    } catch { /* private mode */ }
+  }
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(STORE) || '{}'); } catch { /* ignore */ }
+  if (saved.P) applyPreset({ ...P, ...saved.P });
+  $('scene').value = saved.scene || 'grid';
+  $('mode').value = saved.mode || 'liquid';
+  $('size').value = saved.size || 'xlarge';
+  markPreset();
+
+  function applyMode() {
+    document.body.className = `mode-${$('mode').value}`;
+    save();
+  }
+  function applySize() {
+    cap.style.setProperty('--size', Settings.SIZE_VALUES[$('size').value]);
+    save();
+  }
+  $('mode').addEventListener('change', applyMode);
+  $('size').addEventListener('change', applySize);
+  $('scene').addEventListener('change', save);
+  applyMode();
+  applySize();
+
+  // ---------- Clock ----------
+  const clock = { t: 0, playing: true, scene: 0 };
+  function setPlaying(on) {
+    clock.playing = on;
+    $('play').textContent = on ? 'Pause' : 'Play';
+    if ($('scene').value === 'video' && video.src) (on ? video.play() : video.pause())?.catch?.(() => {});
+  }
+  $('play').addEventListener('click', () => setPlaying(!clock.playing));
+  document.addEventListener('keydown', (e) => {
+    if (e.target.closest('select, input')) return;
+    if (e.code === 'Space') { e.preventDefault(); setPlaying(!clock.playing); }
+    if (e.code === 'KeyG') {
+      $('mode').value = $('mode').value === 'liquid' ? 'frosted' : 'liquid';
+      applyMode();
+    }
+  });
+
+  let last = performance.now();
+  let fpsAcc = 0;
+  let fpsFrames = 0;
+  let workAcc = 0;
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 1 / 20);
+    last = now;
+    if (clock.playing) {
+      clock.t = (clock.t + dt * 1000) % track.duration;
+      clock.scene += dt;
+    }
+    const t0 = performance.now();
+    SCENES[$('scene').value](sc, sceneCanvas.width, sceneCanvas.height, clock.scene);
+    renderCaption(clock.t);
+    if ($('mode').value === 'liquid') drawGlass(dt);
+    workAcc += performance.now() - t0;
+    fpsAcc += dt;
+    fpsFrames++;
+    if (fpsAcc >= 0.5) {
+      $('badge').textContent = `${Math.round(fpsFrames / fpsAcc)} fps · ${(workAcc / fpsFrames).toFixed(1)} ms CPU/frame · ${gl ? 'WebGL2' : 'no WebGL2'}`;
+      fpsAcc = fpsFrames = workAcc = 0;
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

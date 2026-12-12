@@ -156,3 +156,25 @@ test('festive caption styles stay scoped to Frosted and Short, keep highlight-of
     .replace(/url\(\s*(?:"data:[^"]*"|'data:[^']*')\s*\)/g, '');
   assert.doesNotMatch(withoutCommentsOrData, /url\(/, 'styles.css must not use relative or external url()');
 });
+
+test('Glass lens sits below Clear, for the Frosted panel only, and only when offered', () => {
+  const frosted = Settings.WINDOWS.frosted.levels;
+  assert.deepEqual(Settings.windowLevels('frosted'), frosted, 'not offered: the usual five');
+  assert.ok(!frosted.includes('lens'), 'never in the base list');
+  assert.deepEqual(Settings.windowLevels('frosted', true), ['lens', ...frosted]);
+  assert.deepEqual(Settings.windowLevels('tiktok', true), Settings.WINDOWS.tiktok.levels);
+  assert.deepEqual(Settings.windowLevels('boring', true), Settings.WINDOWS.boring.levels);
+  assert.equal(Settings.windowLabel('lens'), 'Glass lens');
+  assert.equal(Settings.windowShortLabel('lens'), 'Lens', 'fits a slot in the popup');
+  assert.equal(Settings.windowShortLabel('clear'), 'Clear');
+  assert.notEqual(Settings.DEFAULTS.frostedWindow, 'lens', 'opt-in');
+});
+
+test('a saved Glass lens without the glass looks like Clear, on the video and in the popup', () => {
+  const rule = (level) => css.match(new RegExp(`data-ytsc-frosted-window="${level}"\\] \\{ ([^}]*) \\}`))?.[1];
+  assert.ok(rule('lens'));
+  assert.equal(rule('lens'), rule('clear'));
+  const popup = fs.readFileSync(path.join(__dirname, '../src/popup/popup.js'), 'utf8');
+  const levels = new Function(`return (${popup.match(/const FROSTED_LEVELS = (\{[^;]*\});/)[1]})`)();
+  assert.deepEqual(levels.lens, levels.clear);
+});
