@@ -406,3 +406,96 @@ test('unpunctuated tracks step back past dangling starters and split at internal
     ["really it's gorgeous", "it's very", "Valentine's Day dress"]
   );
 });
+
+test('unpunctuated tracks split full chunks before likely sentence-start capitals', () => {
+  // Real pattern from YouTube Vietnamese ASR: no punctuation, "Thế" starts a new
+  // sentence while "thế" appears lowercase elsewhere in the same track.
+  const timed = (texts, step = 200) =>
+    texts.map((text, i) => ({ text, startMs: i * step, endMs: (i + 1) * step }));
+  const vi = timed([
+    'trải', 'nghiệm', 'nha', 'Thế', 'còn', 'đây', 'chính', 'là',
+    'phòng', 'khách', 'như', 'thế', 'này', 'như', 'thế', 'kia',
+  ]);
+  const chunks = new CaptionChunker().build(vi, { language: 'vi' }).map((c) => c.text);
+  assert.equal(chunks[0], 'trải nghiệm nha');
+  assert.ok(chunks[1].startsWith('Thế còn đây'), chunks.join(' | '));
+
+  // Vietnamese question-final "không" stays at the end of its sentence instead of
+  // being pulled across onto the capitalized start of the next sentence.
+  const viQuestion = timed([
+    'mọi', 'người', 'biết', 'tại', 'sao', 'không', 'Bởi', 'vì', 'bởi', 'vì', 'bởi', 'vậy',
+  ]);
+  assert.deepEqual(
+    new CaptionChunker().build(viQuestion, { language: 'vi' }).map((c) => c.text),
+    ['mọi người biết tại sao không', 'Bởi vì bởi vì bởi vậy']
+  );
+
+  // Proper nouns (never lowercase), adjacent Title-Case pairs ("New York"),
+  // and mid-phrase dangling predecessors ("và Trải") are not treated as sentence breaks.
+  const noSplit = timed([
+    'bạn', 'cùng', 'gặp', 'Hà', 'và', 'Trải', 'nghiệm', 'ở',
+    'nhà', 'trải', 'nghiệm', 'trải', 'nghiệm', 'cùng', 'gặp', 'bạn',
+  ]);
+  assert.equal(
+    new CaptionChunker().build(noSplit, { language: 'vi' })[0].text,
+    'bạn cùng gặp Hà và Trải'
+  );
+  const titlePair = timed([
+    'we', 'visited', 'New', 'York', 'for', 'fun', 'then',
+    'new', 'new', 'new', 'fun', 'later',
+  ]);
+  assert.equal(
+    new CaptionChunker().build(titlePair, { language: 'en' })[0].text,
+    'we visited New York for fun'
+  );
+
+  // English "I" / "I'm" / etc. are always capitalized, so they must not mask a
+  // sentence-start capital immediately before them (e.g. "After I", "Because I'm").
+  const beforeI = timed([
+    'we', 'went', 'home', 'early', 'After', 'I', 'think',
+    'after', 'after', 'after', 'home', 'again',
+  ]);
+  assert.equal(
+    new CaptionChunker().build(beforeI, { language: 'en' })[0].text,
+    'we went home early'
+  );
+  const beforeIm = timed([
+    'we', 'went', 'home', 'early', 'Because', "I'm", 'tired',
+    'because', 'because', 'because', 'home', 'again',
+  ]);
+  assert.equal(
+    new CaptionChunker().build(beforeIm, { language: 'en' })[0].text,
+    'we went home early'
+  );
+
+  // German capitalizes all nouns, so language: 'de' opts out of capital cuts.
+  const de = timed([
+    'wir', 'haben', 'großes', 'Haus', 'und', 'Garten', 'hier',
+    'haus', 'haus', 'haus', 'garten', 'garten', 'garten',
+  ]);
+  assert.equal(
+    new CaptionChunker().build(de, { language: 'de' })[0].text,
+    'wir haben großes Haus'
+  );
+  assert.equal(
+    new CaptionChunker().build(de, { language: 'en' })[0].text,
+    'wir haben großes'
+  );
+
+  // An internal soft pause still beats a sentence-start capital inside the same chunk.
+  const pauseBeatsCap = [
+    { text: 'trải', startMs: 0, endMs: 200 },
+    { text: 'nghiệm', startMs: 200, endMs: 400 },
+    { text: 'Thế', startMs: 400, endMs: 600 },
+    { text: 'còn', startMs: 600, endMs: 1200 }, // 600ms step (~350ms silence)
+    { text: 'đây', startMs: 1200, endMs: 1400 },
+    { text: 'chính', startMs: 1400, endMs: 1600 },
+    { text: 'là', startMs: 1600, endMs: 1800 },
+    { text: 'thế', startMs: 1800, endMs: 2000 },
+    { text: 'thế', startMs: 2000, endMs: 2200 },
+  ];
+  assert.equal(
+    new CaptionChunker().build(pauseBeatsCap, { language: 'vi' })[0].text,
+    'trải nghiệm Thế còn'
+  );
+});
