@@ -521,6 +521,8 @@ test('liquid glass, when the build has it, sits under the overlay and follows it
   class FakeGlass {
     static supported() { return true; }
     attach(p, el) { calls.push(['attach', p === player, el.id]); }
+    setSpeaker(turn, isSwitch) { calls.push(['speaker', turn, isSwitch]); }
+    resetSpeaker() { calls.push(['resetSpeaker']); }
     kick() { calls.push(['kick']); }
     destroy() { calls.push(['destroy']); }
   }
@@ -531,12 +533,26 @@ test('liquid glass, when the build has it, sits under the overlay and follows it
     assert.deepEqual(calls.shift(), ['attach', true, 'ytsc-overlay']);
     overlay.render({ text: 'hi', words: [{ text: 'hi', startMs: 0 }] }, 0);
     assert.ok(calls.some(([c]) => c === 'kick'), 'a new caption redraws the glass');
+    assert.deepEqual(calls.find(([c]) => c === 'speaker'), ['speaker', null, false]);
+    calls.length = 0;
+    overlay.render({
+      text: '>> hello',
+      speakerTurn: 1,
+      words: [{ text: 'hello', startMs: 1000, speakerStart: true }],
+    }, 1000);
+    assert.equal(overlay.textEl.children[0].className, 'ytsc-speaker', '>> is wrapped so Glass lens CSS can hide it');
+    assert.equal(overlay.textEl.children[0].textContent, '>> ');
+    assert.deepEqual(calls.find(([c]) => c === 'speaker'), ['speaker', 1, true]);
     calls.length = 0;
     overlay.setLift(2);
     assert.ok(calls.some(([c]) => c === 'kick'), 'so does moving it');
     calls.length = 0;
     overlay.render(null);
     assert.ok(calls.some(([c]) => c === 'kick'), 'and taking it down (the glass shrinks away)');
+    assert.ok(!calls.some(([c]) => c === 'resetSpeaker'), 'ordinary caption gaps keep speaker history');
+    calls.length = 0;
+    overlay.resetSpeaker();
+    assert.deepEqual(calls, [['resetSpeaker']], 'resetSpeaker forwards to the glass on video/track changes');
     overlay.destroy();
     assert.deepEqual(calls.at(-1), ['destroy']);
     assert.equal(overlay.glass, null);

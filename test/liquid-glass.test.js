@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const root = path.join(__dirname, '..');
 const { LiquidGlass } = require('../src/content/liquid-glass.js');
-const { stepSpring, containRect, regionAround, nextWake, LENS, LEVEL } = LiquidGlass.helpers;
+const { stepSpring, containRect, regionAround, cappedLens, nextWake, LENS, SPEAKER_LIGHT, LEVEL } = LiquidGlass.helpers;
 const { transformManifest, LIQUID_GLASS } = require('../scripts/build-safari.js');
 
 const manifest = () => JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
@@ -108,7 +108,7 @@ test('the glass reads the <video> straight into WebGL, never through a 2D canvas
 
 // ---------- The glass on a fake player, video and WebGL ----------
 
-function fakeEnv({ level = 'lens', readyState = 4, hdrDisplay = false } = {}) {
+function fakeEnv({ level = 'lens', readyState = 4, hdrDisplay = false, reduceMotion = false, fontSize = 24, capRect = [400, 600, 480, 50] } = {}) {
   const listeners = (obj) => {
     const map = new Map();
     obj.addEventListener = (type, fn) => map.set(type, [...(map.get(type) || []), fn]);
@@ -123,11 +123,16 @@ function fakeEnv({ level = 'lens', readyState = 4, hdrDisplay = false } = {}) {
   const rect = (x, y, w, h) => () => ({ left: x, top: y, width: w, height: h, right: x + w, bottom: y + h });
   const uploads = [];
   const lost = [];
+  const uniforms = {};
   let contexts = 0;
   const gl = new Proxy({
     getShaderParameter: () => true, getProgramParameter: () => true, getAttribLocation: () => 0,
     getUniformLocation: (p, name) => name, createProgram: () => ({}), createShader: () => ({}),
     texImage2D: (...args) => uploads.push(args.at(-1)),
+    uniform1f: (name, v) => { uniforms[name] = v; },
+    uniform2f: (name, x, y) => { uniforms[name] = [x, y]; },
+    uniform3f: (name, x, y, z) => { uniforms[name] = [x, y, z]; },
+    uniform4f: (name, x, y, z, w) => { uniforms[name] = [x, y, z, w]; },
     getExtension: (name) => (name === 'WEBGL_lose_context' ? { loseContext: () => lost.push(canvasRef.canvas) } : null),
   }, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' && /^[A-Z_0-9]+$/.test(k) ? k : () => {}) });
   const canvasRef = {};
@@ -138,7 +143,7 @@ function fakeEnv({ level = 'lens', readyState = 4, hdrDisplay = false } = {}) {
     hdrBadge: null, // YouTube's HDR quality badge, when the rendition is HDR
     querySelector: (sel) => (sel === '.ytp-hdr-quality-badge' ? player.hdrBadge : video),
   };
-  const overlayEl = { isConnected: true, classList: classList('ytsc-visible'), getBoundingClientRect: rect(400, 600, 480, 50) };
+  const overlayEl = { isConnected: true, classList: classList('ytsc-visible'), getBoundingClientRect: rect(...capRect) };
   const video = listeners({
     videoWidth: 1920, videoHeight: 1080, readyState, paused: true, ended: false, currentTime: 10,
     getBoundingClientRect: rect(0, 0, 1280, 720),
@@ -156,10 +161,13 @@ function fakeEnv({ level = 'lens', readyState = 4, hdrDisplay = false } = {}) {
         return canvas;
       },
     },
+    getComputedStyle: () => ({ fontSize: `${fontSize}px` }),
     MutationObserver: class { observe() {} disconnect() {} },
     requestAnimationFrame: (fn) => frames.push(fn),
     cancelAnimationFrame: () => {},
-    matchMedia: (q) => ({ matches: hdrDisplay && q === '(dynamic-range: high)' }),
+    matchMedia: (q) => ({
+      matches: (hdrDisplay && q === '(dynamic-range: high)') || (reduceMotion && q === '(prefers-reduced-motion: reduce)'),
+    }),
     devicePixelRatio: 2,
   });
   let now = 1000;
@@ -169,7 +177,7 @@ function fakeEnv({ level = 'lens', readyState = 4, hdrDisplay = false } = {}) {
       frames.shift()(now);
     }
   };
-  return { html, player, overlayEl, video, uploads, lost, frames, run, canvasRef, contexts: () => contexts };
+  return { html, player, overlayEl, video, uploads, lost, uniforms, frames, run, canvasRef, contexts: () => contexts };
 }
 
 test('no WebGL context until Glass lens has a caption to draw, and no display frames for nothing', () => {
@@ -260,5 +268,148 @@ test('an HDR video on an SDR display still gets the glass', () => {
   glass.attach(env.player, env.overlayEl);
   env.run(1);
   assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), true);
+  glass.destroy();
+});
+
+test('two-line captions keep the one-line pill corner curve and bezel thickness (cappedLens)', () => {
+  // 1-line caption at 24px font (~51px tall, hh = 25.5): stays a full pill.
+  const one = cappedLens(25.5, 24);
+  assert.equal(one.radius, 25.5);
+  assert.equal(one.opticH, 51);
+
+  // 2-line caption at 24px font (~84px tall, hh = 42): capped near 1-line curvature.
+  const two = cappedLens(42, 24);
+  assert.ok(two.radius < 42 && two.radius > 25, 'corner radius stays close to a 1-line pill');
+  assert.ok(two.opticH < 84 && two.opticH > 51, 'bezel does not double on 2-line captions');
+  assert.deepEqual(cappedLens(25, 0), { radius: 25, opticH: 50 }, 'falls back to full pill without font size');
+});
+
+test('speaker turns shift the reflected light between cool daylight and warm tungsten, then settle', () => {
+  assert.equal(SPEAKER_LIGHT.colors.length, 2);
+  assert.equal(SPEAKER_LIGHT.colorStrength, 0.45);
+  assert.equal(SPEAKER_LIGHT.bezelGlow, 0.1);
+  assert.equal(SPEAKER_LIGHT.sheen, 0.05);
+  assert.equal(SPEAKER_LIGHT.ambient, 0.02);
+  assert.equal(SPEAKER_LIGHT.glintAmt, 0.25);
+  assert.equal(SPEAKER_LIGHT.fadeMs, 360);
+
+  const env = fakeEnv();
+  const glass = new LiquidGlass();
+  glass.attach(env.player, env.overlayEl);
+
+  // Solo video (no speaker turn): stays pure neutral white with zero colour tint or glint.
+  glass.setSpeaker(null, false);
+  env.run(3);
+  assert.equal(env.uniforms.uColorStrength, 0);
+  assert.equal(env.uniforms.uGlint, 0);
+
+  // First speaker-marked chunk switches to slot 0 (#b4dcff) with a brief catchlight glint.
+  glass.setSpeaker(0, true);
+  glass.kick();
+  env.run(1);
+  assert.ok(env.uniforms.uGlint > 0, 'speaker switch triggers the catchlight glint');
+  env.run(80);
+  assert.equal(env.uniforms.uGlint, 0, 'glint decays to zero');
+  assert.equal(env.uniforms.uColorStrength, SPEAKER_LIGHT.colorStrength);
+  assert.deepEqual(env.uniforms.uLightCol, SPEAKER_LIGHT.colors[0]);
+  assert.equal(env.frames.length, 0, 'paused glass goes back to sleep once light and springs settle');
+
+  // Same speaker on the next chunk: steady colour, no fresh glint.
+  glass.setSpeaker(0, false);
+  glass.kick();
+  env.run(1);
+  assert.equal(env.uniforms.uGlint, 0, 'same speaker does not replay the switch glint');
+
+  // Second speaker switches to slot 1 (#ffc987) with a glint and settles cleanly.
+  glass.setSpeaker(1, true);
+  glass.kick();
+  env.run(1);
+  assert.ok(env.uniforms.uGlint > 0);
+  env.run(80);
+  assert.deepEqual(env.uniforms.uLightCol, SPEAKER_LIGHT.colors[1]);
+  assert.equal(env.uniforms.uGlint, 0);
+  assert.equal(env.frames.length, 0);
+
+  glass.destroy();
+});
+
+test('reduced motion snaps speaker light immediately with no glint', () => {
+  const env = fakeEnv({ reduceMotion: true });
+  const glass = new LiquidGlass();
+  glass.attach(env.player, env.overlayEl);
+  glass.setSpeaker(0, true);
+  glass.setSpeaker(1, true);
+  glass.kick();
+  env.run(1);
+  assert.deepEqual(env.uniforms.uLightCol, SPEAKER_LIGHT.colors[1]);
+  assert.equal(env.uniforms.uColorStrength, SPEAKER_LIGHT.colorStrength);
+  assert.equal(env.uniforms.uGlint, 0);
+  glass.destroy();
+});
+
+test('styles.css hides the >> speaker marker only while the Glass lens is active', () => {
+  const css = fs.readFileSync(path.join(root, 'src/content/styles.css'), 'utf8');
+  assert.match(css, /#ytsc-overlay\.ytsc-liquid \.ytsc-speaker \{[^}]*display:\s*none/);
+});
+
+test('resetSpeaker clears turn history between videos so the next video opens cleanly', () => {
+  const env = fakeEnv();
+  const glass = new LiquidGlass();
+  glass.attach(env.player, env.overlayEl);
+
+  // Previous video ends on speaker 1 (warm tungsten).
+  glass.setSpeaker(1, true);
+  env.run(30);
+  assert.deepEqual(env.uniforms.uLightCol, SPEAKER_LIGHT.colors[1]);
+
+  // Navigating to a new video resets speaker state; its first caption snaps to slot 0 with no glint.
+  glass.resetSpeaker();
+  glass.setSpeaker(0, true);
+  glass.kick();
+  env.run(1);
+  assert.deepEqual(env.uniforms.uLightCol, SPEAKER_LIGHT.colors[0]);
+  assert.equal(env.uniforms.uGlint, 0, 'first caption of a new video does not glint from the old video');
+  glass.destroy();
+});
+
+test('speaker changes while the Glass lens is off snap cleanly without replaying a stale glint later', () => {
+  const env = fakeEnv({ level: 'medium' });
+  const glass = new LiquidGlass();
+  glass.attach(env.player, env.overlayEl);
+  env.run(5);
+  assert.equal(glass.on, false);
+
+  // Captions switch speakers while Glass lens is not drawing.
+  glass.setSpeaker(0, true);
+  glass.setSpeaker(1, true);
+
+  // Switching to Glass lens later shows speaker 1 immediately with no stale crossfade or glint.
+  env.html.dataset.ytscFrostedWindow = 'lens';
+  glass.kick();
+  env.run(1);
+  assert.equal(glass.on, true);
+  assert.deepEqual(env.uniforms.uLightCol, SPEAKER_LIGHT.colors[1]);
+  assert.equal(env.uniforms.uColorStrength, SPEAKER_LIGHT.colorStrength);
+  assert.equal(env.uniforms.uGlint, 0);
+  glass.destroy();
+});
+
+test('two-line captions keep capped corner radius and bezel while shrinking away', () => {
+  // 2-line caption (~84px tall) at 24px font size.
+  const env = fakeEnv({ fontSize: 24, capRect: [400, 566, 480, 84] });
+  const glass = new LiquidGlass();
+  glass.attach(env.player, env.overlayEl);
+  env.run(40);
+  const steadyRadius = env.uniforms.uRadius;
+  const steadyBezel = env.uniforms.uBezel;
+  assert.ok(steadyRadius < 32, '2-line caption stays soft-capped while visible');
+
+  // Caption clears while springs shrink away; even if computed fontSize disappears, lastFont holds.
+  env.overlayEl.classList.remove('ytsc-visible');
+  globalThis.getComputedStyle = () => ({ fontSize: '' });
+  glass.kick();
+  env.run(1);
+  assert.ok(env.uniforms.uRadius <= steadyRadius + 0.5, 'corner radius does not jump to an uncapped pill');
+  assert.ok(env.uniforms.uBezel <= steadyBezel + 0.5, 'bezel thickness does not jump while shrinking');
   glass.destroy();
 });

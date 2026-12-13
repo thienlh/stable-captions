@@ -215,6 +215,11 @@
       this._playIntro();
     }
 
+    /** Resets Glass lens speaker-turn history when switching videos or caption tracks. */
+    resetSpeaker() {
+      this.glass?.resetSpeaker?.();
+    }
+
     clear() {
       this.chunk = null;
       this.spans = [];
@@ -354,7 +359,13 @@
         if (i && word.lineBreak) text.appendChild(document.createElement('br'));
         else if (i) text.appendChild(document.createTextNode(' '));
         // The marker follows its surviving speech, without its own timing/highlight.
-        if (word.speakerStart) text.appendChild(document.createTextNode('>> '));
+        // Wrapped in a span so the Glass lens can hide it and signal turns with reflected light.
+        if (word.speakerStart) {
+          const marker = document.createElement('span');
+          marker.className = 'ytsc-speaker';
+          marker.textContent = '>> ';
+          text.appendChild(marker);
+        }
         const span = document.createElement('span');
         span.className = 'ytsc-word';
         paintWord(span, word.text);
@@ -362,6 +373,7 @@
         return span;
       });
       this.el.classList.add('ytsc-visible');
+      this.glass?.setSpeaker?.(chunk.speakerTurn ?? null, Boolean(words[0]?.speakerStart));
       this.glass?.kick(); // a new caption: the glass springs to its size
       // Short's entrance glow plays once when the style is switched to or first
       // shown. Leaving ytsc-fresh untouched on subsequent chunks lets an in-flight
