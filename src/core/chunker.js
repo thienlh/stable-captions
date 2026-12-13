@@ -424,10 +424,17 @@
       if (current.length) close();
 
       const { holdMs } = r.opts;
+      const hasSpeakers = chunks.some((chunk) => chunk.words[0]?.speakerStart);
+      let speakerTurn = 0;
       return chunks.map((chunk, index) => {
         const nextStart = chunks[index + 1]?.startMs ?? Infinity;
         const endMs = Math.min(chunk.endMs + holdMs, nextStart);
-        return { ...chunk, endMs: Math.max(endMs, chunk.startMs + 1), index };
+        const out = { ...chunk, endMs: Math.max(endMs, chunk.startMs + 1), index };
+        if (hasSpeakers) {
+          if (index > 0 && chunk.words[0]?.speakerStart) speakerTurn++;
+          out.speakerTurn = speakerTurn;
+        }
+        return out;
       });
     }
   }
@@ -444,6 +451,7 @@
       this.count = 0;
       this.openTag = 0; // words into a "[…]" tag that has not closed yet
       this.speakerStart = false;
+      this.speakerTurn = -1;
     }
 
     /** Chunk for this caption style from now on; words already pending stay. */
@@ -488,7 +496,11 @@
     }
 
     _close() {
+      if (this.pending[0]?.speakerStart) {
+        this.speakerTurn = this.speakerTurn < 0 ? (this.count ? 1 : 0) : this.speakerTurn + 1;
+      }
       const chunk = { ...this.rules.toChunk(this.pending), index: this.count++ };
+      if (this.speakerTurn >= 0) chunk.speakerTurn = this.speakerTurn;
       this.pending = [];
       this.openTag = 0;
       return chunk;

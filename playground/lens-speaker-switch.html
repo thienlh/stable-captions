@@ -1,0 +1,1764 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glass Lens Speaker Switch Playground</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!--
+  Playground for speaker-switch signalling on the implemented Glass lens panel
+  (src/content/liquid-glass.js + src/content/styles.css).
+
+  Idea under test: instead of prefixing ">> " when a speaker changes, use a line
+  break (<br>) and subtly shift the colour of the light reflected by the glass
+  panel's rim, bevel and surface sheen — keeping the refracted interior clear and
+  the caption text crisp white.
+
+  Uses the exact implemented LENS constants and spring physics from
+  src/content/liquid-glass.js, plus the real src/core JSON3 parser and chunker.
+-->
+<style>
+  :root {
+    --bg: #f4f4f2;
+    --panel: #ffffff;
+    --ink: #1c1c1e;
+    --muted: #6b6b70;
+    --line: #dcdcd8;
+    --accent: #0a66d8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111113;
+      --panel: #1b1b1f;
+      --ink: #ececef;
+      --muted: #9a9aa2;
+      --line: #2e2e34;
+      --accent: #5aa2ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    display: grid;
+    gap: 10px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+  h1 { font-size: 15px; margin: 0 auto 0 0; }
+  label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  button, select {
+    font: inherit;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 4px 8px;
+    cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; min-width: 68px; }
+  button.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
+  kbd {
+    font: 11px ui-monospace, monospace;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    padding: 0 4px;
+  }
+  .hint { color: var(--muted); font-size: 12px; }
+  .time { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 82px; font-size: 12px; }
+
+  /* Timeline scrubber with speaker-switch markers */
+  .scrub-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 180px;
+    display: flex;
+    align-items: center;
+    height: 22px;
+  }
+  .scrub-wrap input[type=range] {
+    width: 100%;
+    margin: 0;
+    accent-color: var(--accent);
+    position: relative;
+    z-index: 2;
+  }
+  .scrub-ticks {
+    position: absolute;
+    left: 7px;
+    right: 7px;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .scrub-tick {
+    position: absolute;
+    top: 2px;
+    width: 2px;
+    height: 18px;
+    border-radius: 1px;
+    transform: translateX(-50%);
+    opacity: 0.7;
+  }
+
+  .speaker-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 9px 2px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .speaker-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 6px currentColor;
+    border: 1px solid rgba(0, 0, 0, 0.2);
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 316px;
+    gap: 16px;
+    padding: 16px;
+    align-items: start;
+  }
+  @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+
+  .stage { display: grid; gap: 12px; }
+  .player {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    background: #000;
+    border-radius: 10px;
+    overflow: hidden;
+    container-type: size;
+    user-select: none;
+  }
+  .player.dragover { outline: 3px dashed var(--accent); outline-offset: -3px; }
+  .player canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #glass { pointer-events: none; }
+  .badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    font: 600 11px/1 ui-monospace, monospace;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.45);
+    padding: 5px 8px;
+    border-radius: 6px;
+    pointer-events: none;
+  }
+  .mode-chip {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    font: 600 11px/1.2 system-ui, -apple-system, sans-serif;
+    color: rgba(255, 255, 255, 0.92);
+    background: rgba(0, 0, 0, 0.45);
+    padding: 5px 9px;
+    border-radius: 999px;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mode-chip .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #fff;
+  }
+  .warn {
+    position: absolute;
+    inset: auto 10px 10px auto;
+    color: #fff;
+    background: #b3261e;
+    padding: 6px 9px;
+    border-radius: 6px;
+    display: none;
+  }
+
+  /* ---------- The caption (mirrors #ytsc-overlay.ytsc-liquid in src/content/styles.css) ---------- */
+  .cap {
+    --size: 0.036;
+    --font: max(14px, calc(100cqh * var(--size)));
+    position: absolute;
+    left: 50%;
+    bottom: 8%;
+    translate: calc(-50% + var(--dx, 0px)) var(--dy, 0px);
+    width: max-content;
+    max-width: min(88%, 42ch);
+    white-space: normal;
+    text-align: center;
+    text-wrap: balance;
+    font-family: "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
+    font-size: var(--font);
+    font-weight: 600;
+    line-height: 1.3;
+    color: #fff;
+    padding: 0.42em 0.85em;
+    border-radius: 999px;
+    background: transparent;
+    text-shadow: 0 0.03em 0.12em rgba(0, 0, 0, 0.35);
+    cursor: grab;
+    display: none;
+    z-index: 2;
+  }
+  @supports (font: -apple-system-body) {
+    .cap { font-family: -apple-system, "SF Pro Text", "Inter", system-ui, sans-serif; }
+  }
+  .cap.visible { display: block; }
+  .cap.dragging { cursor: grabbing; }
+  .cap.two-line { padding: 0.44em 0.95em; }
+  .cap .ytsc-word {
+    opacity: 0.68;
+    transition: opacity 90ms linear, text-shadow 90ms linear;
+  }
+  .cap .ytsc-word.ytsc-active {
+    opacity: 1;
+    text-shadow: 0 0 0.4em rgba(255, 255, 255, 0.45), 0 0.03em 0.12em rgba(0, 0, 0, 0.35);
+  }
+  .cap .ytsc-prev-line {
+    opacity: 0.56;
+  }
+  .cap .ytsc-prev-line .ytsc-word {
+    opacity: 1;
+  }
+  .cap .ytsc-marker {
+    opacity: 0.72;
+  }
+
+  /* Quick speaker test bar under player */
+  .quick-bar {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    align-items: center;
+  }
+  .quick-bar .label { color: var(--muted); font-size: 12px; font-weight: 600; }
+  .swatch-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+  }
+  .swatch-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 1px solid rgba(0, 0, 0, 0.25);
+  }
+
+  /* ---------- Controls ---------- */
+  aside {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px;
+    display: grid;
+    gap: 10px;
+  }
+  aside h2 {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin: 6px 0 0;
+  }
+  aside h2:first-child { margin-top: 0; }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; }
+  .control-grid { display: grid; gap: 8px; }
+  .field { display: grid; gap: 3px; }
+  .field span { color: var(--muted); font-size: 12px; }
+  .field select { width: 100%; }
+  .slider { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
+  .slider span { color: var(--muted); font-size: 12px; }
+  .slider output { font: 12px ui-monospace, monospace; text-align: right; }
+  .slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
+  .colors {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .color-pick {
+    display: grid;
+    gap: 3px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .color-pick input[type=color] {
+    width: 100%;
+    height: 26px;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg);
+    cursor: pointer;
+  }
+  .actions { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+  details { border-top: 1px solid var(--line); padding-top: 8px; }
+  summary {
+    cursor: pointer;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    font-weight: 600;
+    user-select: none;
+  }
+  details[open] summary { margin-bottom: 8px; }
+  .notes { padding: 0 16px 24px; max-width: 960px; color: var(--muted); }
+  .notes li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>Glass lens · speaker-switch light playground</h1>
+    <label>Sample
+      <select id="sample">
+        <option value="interview">Interview (2 speakers)</option>
+        <option value="podcast">Podcast (3 speakers)</option>
+        <option value="solo">Solo vlog (false &gt;&gt;)</option>
+      </select>
+    </label>
+    <label>Scene
+      <select id="scene">
+        <option value="studio">Studio interview</option>
+        <option value="city">Night city bokeh</option>
+        <option value="beach">Bright beach</option>
+        <option value="cinema">Dark cinema</option>
+        <option value="grid">Grid (optics check)</option>
+        <option value="video">Your video…</option>
+      </select>
+    </label>
+    <input id="file" type="file" accept="video/*" hidden>
+    <label>Size <select id="size"></select></label>
+    <label>Speed
+      <select id="rate">
+        <option value="0.75">0.75×</option>
+        <option value="1" selected>1×</option>
+        <option value="1.25">1.25×</option>
+      </select>
+    </label>
+  </div>
+  <div class="row">
+    <button id="play" class="primary">Pause</button>
+    <button id="restart" title="Restart">⟲</button>
+    <button id="prev-switch" title="Previous speaker switch ([)">‹ Switch</button>
+    <button id="next-switch" title="Next speaker switch (])">Switch ›</button>
+    <div class="scrub-wrap">
+      <div class="scrub-ticks" id="scrub-ticks"></div>
+      <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
+    </div>
+    <span class="time" id="time">0:00 / 0:00</span>
+    <span class="speaker-pill" id="speaker-pill">
+      <span class="speaker-dot" id="speaker-dot"></span>
+      <span id="speaker-name">—</span>
+    </span>
+  </div>
+  <div class="hint">
+    <kbd>Space</kbd> play/pause · <kbd>[</kbd>/<kbd>]</kbd> jump speaker switch · <kbd>B</kbd> A/B vs shipping <code>&gt;&gt;</code> · <kbd>S</kbd> trigger switch glint · drag caption to test over bright/dark areas · drop a video onto the player
+  </div>
+</header>
+
+<div class="layout">
+  <div class="stage">
+    <div class="player" id="player">
+      <canvas id="scene-canvas"></canvas>
+      <canvas id="glass"></canvas>
+      <div class="cap" id="cap"></div>
+      <div class="badge" id="badge"></div>
+      <div class="mode-chip" id="mode-chip"><span class="dot" id="chip-dot"></span><span id="chip-text"></span></div>
+      <div class="warn" id="warn">WebGL2 unavailable: showing no glass</div>
+    </div>
+
+    <div class="quick-bar">
+      <span class="label">Inspect reflection:</span>
+      <button class="swatch-btn" data-force-spk="0"><span class="swatch-dot" id="sw-0"></span>Light A</button>
+      <button class="swatch-btn" data-force-spk="1"><span class="swatch-dot" id="sw-1"></span>Light B</button>
+      <button class="swatch-btn" data-force-spk="2"><span class="swatch-dot" id="sw-2"></span>Light C</button>
+      <button id="ab-btn" title="Compare against shipping >> white lens (B)">A/B: Shipping <code>&gt;&gt;</code></button>
+      <button id="glint-btn" title="Replay catchlight glint (S)">Replay glint</button>
+      <span class="hint" id="chunk-info" style="margin-left:auto"></span>
+    </div>
+  </div>
+
+  <aside id="controls">
+    <h2>Behavior</h2>
+    <div class="control-grid">
+      <label class="field">
+        <span>Speaker break</span>
+        <select id="break-mode">
+          <option value="dialogue">Line break (&lt;br&gt; with previous line)</option>
+          <option value="inline">Line break (&lt;br&gt; inside short turns)</option>
+          <option value="chunk">New chunk only (no &gt;&gt;)</option>
+          <option value="shipping">Shipping (&gt;&gt; prefix, neutral white)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Glass reflection layout</span>
+        <select id="reflect-layout">
+          <option value="whole">Whole panel shifts to active speaker</option>
+          <option value="split">Split glass (top prev / bottom active on &lt;br&gt;)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>2-line corner shape</span>
+        <select id="corner-mode">
+          <option value="capped">Soft-capped pill (keeps 1-line curve)</option>
+          <option value="pill">Full pill (implemented uRadius = hh)</option>
+        </select>
+      </label>
+    </div>
+
+    <h2>Reflection presets</h2>
+    <div class="presets" id="effect-presets"></div>
+
+    <h2>Light palettes</h2>
+    <div class="presets" id="palette-presets"></div>
+    <div class="colors">
+      <label class="color-pick">Light A<input type="color" id="col-0"></label>
+      <label class="color-pick">Light B<input type="color" id="col-1"></label>
+      <label class="color-pick">Light C<input type="color" id="col-2"></label>
+    </div>
+    <label class="field">
+      <span>Speaker light cycle</span>
+      <select id="light-cycle">
+        <option value="2">2 lights (A ⇄ B on each &gt;&gt;)</option>
+        <option value="3">3 lights (A → B → C on each &gt;&gt;)</option>
+      </select>
+    </label>
+
+    <h2>Reflected light tuning</h2>
+    <div id="g-light"></div>
+
+    <details>
+      <summary>Implemented lens optics (from liquid-glass.js)</summary>
+      <div id="g-lens" class="control-grid"></div>
+    </details>
+
+    <div class="actions">
+      <button id="copy">Copy settings as JSON</button>
+      <button id="reset">Reset</button>
+    </div>
+  </aside>
+</div>
+
+<ul class="notes">
+  <li>Built directly on the implemented Glass lens optics from <code>src/content/liquid-glass.js</code> (<code>LENS</code> constants, bottom-anchored spring physics, no mipmaps/frost, <code>#ytsc-overlay.ytsc-liquid</code> padding &amp; word opacity).</li>
+  <li>Instead of tinting the glass interior like a coloured badge, only the <strong>optical light layers</strong> carry the speaker's light colour: Fresnel &amp; rim refraction, the curved bevel caustic, the upper surface sheen, and a luminous specular hairline. The refracted video inside stays clear so white text remains legible on bright and dark scenes.</li>
+  <li>Because YouTube captions only emit <code>&gt;&gt;</code> (speaker-changed boundaries, not speaker IDs), the pipeline alternates lights strictly from <code>word.speakerStart</code> emitted by <code>src/core/json3-parser.js</code> and <code>src/core/chunker.js</code>.</li>
+</ul>
+
+<script src="../src/core/settings.js"></script>
+<script src="../src/core/text-utils.js"></script>
+<script src="../src/core/rolling-merger.js"></script>
+<script src="../src/core/json3-parser.js"></script>
+<script src="../src/core/cue-lookup.js"></script>
+<script src="../src/core/chunker.js"></script>
+<script src="../src/content/liquid-glass.js"></script>
+<script>
+(() => {
+  'use strict';
+  const { Settings, Json3Parser, CaptionChunker, cueAtTime, LiquidGlass } = globalThis.YTSC;
+  const { LENS: SHIPPED_LENS, stepSpring } = LiquidGlass.helpers;
+  const SPRING_OMEGA = 16;
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- Colour helpers ----------
+  function hexToRgb(hex) {
+    const n = parseInt(hex.replace('#', ''), 16);
+    return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+  }
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  // ---------- Parameters ----------
+  const LIGHT_PARAMS = [
+    { key: 'colorStrength', label: 'Reflected colour strength', min: 0, max: 1, step: 0.01 },
+    { key: 'bezelGlow', label: 'Bevel refraction glow', min: 0, max: 0.45, step: 0.01 },
+    { key: 'sheen', label: 'Surface reflection sheen', min: 0, max: 0.3, step: 0.005 },
+    { key: 'ambient', label: 'Subtle glass body bounce', min: 0, max: 0.25, step: 0.01 },
+    { key: 'angleShift', label: 'Opposite-side light angle', min: 0, max: 1, step: 0.05 },
+    { key: 'glintAmt', label: 'Switch catchlight glint', min: 0, max: 1, step: 0.02 },
+    { key: 'fadeMs', label: 'Light crossfade (ms)', min: 80, max: 900, step: 10 },
+  ];
+
+  const LENS_PARAMS = [
+    { key: 'bezel', label: 'Bezel width (× height)', min: 0.05, max: 0.5, step: 0.01 },
+    { key: 'bend', label: 'Bend at rim (× height)', min: 0, max: 0.5, step: 0.01 },
+    { key: 'zoom', label: 'Magnify', min: 1, max: 1.2, step: 0.005 },
+    { key: 'split', label: 'Chromatic split', min: 0, max: 0.4, step: 0.01 },
+    { key: 'tint', label: 'Dark tint', min: 0, max: 0.5, step: 0.01 },
+    { key: 'sat', label: 'Vibrancy', min: 0.6, max: 1.8, step: 0.01 },
+    { key: 'rim', label: 'Rim light', min: 0, max: 1.5, step: 0.01 },
+    { key: 'shine', label: 'Bezel shine', min: 0, max: 1.2, step: 0.01 },
+    { key: 'inner', label: 'Inner shade', min: 0, max: 1, step: 0.01 },
+    { key: 'shadow', label: 'Drop shadow', min: 0, max: 0.6, step: 0.01 },
+    { key: 'wobble', label: 'Spring wobble', min: 0.35, max: 1, step: 0.01 },
+  ];
+
+  const EFFECT_PRESETS = {
+    'Whisper': {
+      colorStrength: 0.45, bezelGlow: 0.10, sheen: 0.05, ambient: 0.02, angleShift: 0.0, glintAmt: 0.25, fadeMs: 360,
+    },
+    'Reflected': {
+      colorStrength: 0.68, bezelGlow: 0.18, sheen: 0.09, ambient: 0.05, angleShift: 0.65, glintAmt: 0.48, fadeMs: 320,
+    },
+    'Studio rim': {
+      colorStrength: 0.88, bezelGlow: 0.28, sheen: 0.13, ambient: 0.08, angleShift: 1.0, glintAmt: 0.65, fadeMs: 280,
+    },
+    'Pure crossfade': {
+      colorStrength: 0.72, bezelGlow: 0.20, sheen: 0.08, ambient: 0.04, angleShift: 0.0, glintAmt: 0.0, fadeMs: 420,
+    },
+  };
+
+  const PALETTES = {
+    'Daylight / Warm': ['#b4dcff', '#ffc987', '#a8f0cf'],
+    'Neutral / Warm': ['#ffffff', '#ffc57a', '#9fd8ff'],
+    'Ice / Rose': ['#94deff', '#ffaac7', '#c8b4ff'],
+    'Aqua / Orchid': ['#85f0ff', '#d6a4ff', '#ffbc8c'],
+    'Mint / Amber': ['#96f5cb', '#ffd07d', '#a9c7ff'],
+  };
+
+  const DEFAULTS = {
+    breakMode: 'chunk',
+    reflectLayout: 'split',
+    cornerMode: 'capped',
+    lightCycle: 2,
+    colors: [...PALETTES['Daylight / Warm']],
+    ...EFFECT_PRESETS['Whisper'],
+    lens: { ...SHIPPED_LENS },
+  };
+
+  const S = structuredClone(DEFAULTS);
+
+  // ---------- Dialogue samples -> synthetic YouTube ASR json3 ----------
+  const SAMPLES = {
+    interview: {
+      speakers: ['Host', 'Guest'],
+      utterances: [
+        { spk: 0, text: ">> Welcome back to the show. Today I'm joined by a chef who cooks only with fire." },
+        { spk: 1, text: ">> Thanks for having me. It's great to be here." },
+        { spk: 0, text: ">> So why fire? Most people just use a stove." },
+        { spk: 1, text: ">> Honestly, it started as a mistake. My oven broke the week we opened." },
+        { spk: 0, text: ">> No way." },
+        { spk: 1, text: ">> Yeah, so we built a grill in the parking lot, and people loved it." },
+        { spk: 0, text: ">> And that became the whole restaurant?" },
+        { spk: 1, text: ">> Pretty much >> Wow >> We never fixed the oven.", spkMap: [1, 0, 1] },
+        { spk: 0, text: ">> Okay, I have to try this food after the show." },
+      ],
+    },
+    podcast: {
+      speakers: ['Host', 'Maya', 'Sam'],
+      utterances: [
+        { spk: 0, text: ">> Let's talk about glass interfaces. Why do they feel so different from frosted cards?" },
+        { spk: 1, text: ">> Because the rim bends whatever moves behind it. Your eye reads it as a physical lens." },
+        { spk: 2, text: ">> Right, and you barely need any dark fill when the edge catches light." },
+        { spk: 0, text: ">> What happens when two people interrupt each other?" },
+        { spk: 1, text: ">> Those double arrows always felt noisy to me." },
+        { spk: 2, text: ">> Totally. A line break plus a warm shift on the rim is way calmer." },
+        { spk: 0, text: ">> Let's test it on a bright scene and see if it still reads." },
+      ],
+    },
+    solo: {
+      speakers: ['Vlogger'],
+      utterances: [
+        { spk: 0, text: ">> Hey everyone, so today we're going to >> fix this old bike I found on the street." },
+        { spk: 0, text: "First thing, the chain is completely rusted, so we'll soak it overnight." },
+        { spk: 0, text: "Then the brakes. Honestly, these brakes >> are the scariest part of the whole thing." },
+        { spk: 0, text: "If you like this kind of video, let me know in the comments." },
+      ],
+    },
+  };
+
+  function tokenize(sample) {
+    const words = [];
+    let t = 600;
+    sample.utterances.forEach((u, ui) => {
+      if (ui) t += 520;
+      let seg = -1;
+      for (const text of u.text.split(' ')) {
+        if (text === '>>') {
+          seg++;
+          if (u.spkMap && seg) t += 340;
+          words.push({ text, t, spk: u.spkMap ? u.spkMap[seg] : u.spk, marker: true });
+          continue;
+        }
+        const spk = u.spkMap ? u.spkMap[Math.max(0, seg)] : u.spk;
+        words.push({ text, t, spk });
+        t += 145 + 36 * [...text].length + (/[.?!]$/.test(text) ? 260 : /,$/.test(text) ? 140 : 0);
+      }
+    });
+    return { words, duration: t + 1400 };
+  }
+
+  function toJson3(words) {
+    const rows = [];
+    let row = [];
+    let chars = 0;
+    for (const w of words) {
+      if (row.length && chars + w.text.length + 1 > 32) { rows.push(row); row = []; chars = 0; }
+      row.push(w);
+      chars += w.text.length + 1;
+    }
+    if (row.length) rows.push(row);
+    const events = [{ tStartMs: 0, dDurationMs: 999999, wWinId: 0 }];
+    rows.forEach((r, i) => {
+      const start = r[0].t;
+      const next = rows[i + 1]?.[0].t;
+      const end = (next ?? r[r.length - 1].t) + 2500;
+      events.push({
+        tStartMs: start,
+        dDurationMs: end - start,
+        wWinId: 1,
+        segs: r.map((w, j) => (j ? { utf8: ` ${w.text}`, tOffsetMs: w.t - start } : { utf8: w.text })),
+      });
+      if (next != null) events.push({ tStartMs: next - 10, dDurationMs: 2500, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] });
+    });
+    return { events };
+  }
+
+  // ---------- Chunking per break mode ----------
+  let trackData = null;
+  let switchTimes = [];
+
+  function buildTrack(sampleName) {
+    const sample = SAMPLES[sampleName];
+    const { words: rawWords, duration } = tokenize(sample);
+    const parsedWords = new Json3Parser().parseWords(toJson3(rawWords));
+
+    // Assign speaker turn index strictly from word.speakerStart (real YouTube signal).
+    let turn = 0;
+    let seenAny = false;
+    const taggedWords = parsedWords.map((w) => {
+      if (w.speakerStart && seenAny) turn++;
+      seenAny = true;
+      return { ...w, turn };
+    });
+
+    const baseChunks = new CaptionChunker().build(taggedWords);
+    // Re-tag chunks with their turn info and switch points.
+    const switches = [];
+    const dialogueChunks = baseChunks.map((chunk, idx) => {
+      const prev = idx > 0 ? baseChunks[idx - 1] : null;
+      const isSwitch = Boolean(prev && chunk.words[0]?.speakerStart);
+      if (isSwitch) switches.push({ t: chunk.startMs, turn: chunk.words[0].turn });
+      const prevGap = prev ? chunk.startMs - prev.endMs : Infinity;
+      return {
+        ...chunk,
+        turn: chunk.words[0]?.turn ?? 0,
+        prevTurn: prev?.words[0]?.turn ?? 0,
+        isSwitch,
+        // Keep the previous speaker's line above a <br> on speaker switch when conversational.
+        prevLine: isSwitch && prev && prevGap <= 2600 ? prev.words : null,
+      };
+    });
+
+    // Inline <br> mode: pair short consecutive turns into one two-line chunk separated by <br>.
+    const inlineChunks = [];
+    for (let i = 0; i < baseChunks.length; i++) {
+      const a = baseChunks[i];
+      const b = baseChunks[i + 1];
+      const bIsSwitch = Boolean(b && b.words[0]?.speakerStart);
+      const aLen = a.words.map((w) => w.text).join(' ').length;
+      const bLen = b ? b.words.map((w) => w.text).join(' ').length : 999;
+      if (bIsSwitch && aLen <= 28 && bLen <= 34 && (b.startMs - a.endMs) <= 1400) {
+        const mergedWords = [
+          ...a.words,
+          ...b.words.map((w, wi) => (wi === 0 ? { ...w, lineBreak: true } : w)),
+        ];
+        inlineChunks.push({
+          startMs: a.startMs,
+          endMs: b.endMs,
+          words: mergedWords,
+          turn: a.words[0]?.turn ?? 0,
+          hasInlineSwitch: true,
+          switchWordIndex: a.words.length,
+          prevTurn: a.words[0]?.turn ?? 0,
+          nextTurn: b.words[0]?.turn ?? 0,
+          isSwitch: Boolean(i > 0 && a.words[0]?.speakerStart),
+        });
+        i++;
+      } else {
+        inlineChunks.push({
+          ...a,
+          turn: a.words[0]?.turn ?? 0,
+          isSwitch: Boolean(i > 0 && a.words[0]?.speakerStart),
+        });
+      }
+    }
+
+    trackData = { sample, rawWords, duration, baseChunks, dialogueChunks, inlineChunks };
+    switchTimes = switches;
+    renderScrubTicks();
+  }
+
+  function activeChunks() {
+    if (!trackData) return [];
+    if (S.breakMode === 'dialogue') return trackData.dialogueChunks;
+    if (S.breakMode === 'inline') return trackData.inlineChunks;
+    return trackData.dialogueChunks; // chunk & shipping use base timing + turn metadata
+  }
+
+  function renderScrubTicks() {
+    const el = $('scrub-ticks');
+    el.textContent = '';
+    if (!trackData) return;
+    for (const sw of switchTimes) {
+      const tick = document.createElement('span');
+      tick.className = 'scrub-tick';
+      tick.style.left = `${(sw.t / trackData.duration) * 100}%`;
+      tick.style.background = S.colors[sw.turn % S.lightCycle];
+      el.append(tick);
+    }
+  }
+
+  // ---------- Caption rendering + speaker light state ----------
+  const cap = $('cap');
+  let shownChunk = null;
+  let spans = [];
+  let activeWordIdx = -1;
+  let lastBreakMode = null;
+
+  // Live optical light state (smoothly transitions on speaker switches).
+  const lightState = {
+    currentSlot: 0,
+    prevSlot: 0,
+    hasSplit: false,
+    splitY: 0,
+    // Smoothed RGB & direction in shader
+    rgb: hexToRgb(S.colors[0]),
+    prevRgb: hexToRgb(S.colors[0]),
+    splitMix: 0,
+    dirX: -0.6,
+    glint: 0,
+    glintPos: -1.2,
+    forcedSlot: null,
+  };
+
+  function slotForTurn(turn) {
+    return ((turn % S.lightCycle) + S.lightCycle) % S.lightCycle;
+  }
+
+  function triggerSpeakerLight(newSlot, { prevSlot = lightState.currentSlot, hasSplit = false, glint = true } = {}) {
+    const changed = newSlot !== lightState.currentSlot;
+    lightState.prevSlot = prevSlot;
+    lightState.currentSlot = newSlot;
+    lightState.hasSplit = hasSplit;
+    if (changed && glint && S.breakMode !== 'shipping') {
+      lightState.glint = 1.0;
+      lightState.glintPos = -1.15;
+    }
+  }
+
+  function replayGlint() {
+    lightState.glint = 1.0;
+    lightState.glintPos = -1.15;
+  }
+
+  function renderCaption(t, { allowGlint = true } = {}) {
+    const chunks = activeChunks();
+    const chunk = cueAtTime(chunks, t);
+    const modeChanged = lastBreakMode !== S.breakMode;
+
+    if (chunk !== shownChunk || modeChanged) {
+      shownChunk = chunk;
+      lastBreakMode = S.breakMode;
+      activeWordIdx = -1;
+      cap.textContent = '';
+      cap.classList.toggle('visible', Boolean(chunk));
+      spans = [];
+
+      if (chunk) {
+        const isDialogueTwoLine = S.breakMode === 'dialogue' && Boolean(chunk.prevLine);
+        const isInlineTwoLine = S.breakMode === 'inline' && Boolean(chunk.hasInlineSwitch);
+        cap.classList.toggle('two-line', isDialogueTwoLine || isInlineTwoLine);
+
+        if (isDialogueTwoLine) {
+          const prevWrap = document.createElement('span');
+          prevWrap.className = 'ytsc-prev-line';
+          chunk.prevLine.forEach((w, i) => {
+            if (i) prevWrap.append(' ');
+            const s = document.createElement('span');
+            s.className = 'ytsc-word';
+            s.textContent = w.text;
+            prevWrap.append(s);
+          });
+          cap.append(prevWrap, document.createElement('br'));
+        }
+
+        spans = chunk.words.map((w, i) => {
+          if (i && w.lineBreak) cap.append(document.createElement('br'));
+          else if (i) cap.append(' ');
+          if (S.breakMode === 'shipping' && w.speakerStart) {
+            const m = document.createElement('span');
+            m.className = 'ytsc-marker';
+            m.textContent = '>> ';
+            cap.append(m);
+          }
+          const s = document.createElement('span');
+          s.className = 'ytsc-word';
+          s.textContent = w.text;
+          cap.append(s);
+          return s;
+        });
+
+        if (lightState.forcedSlot == null) {
+          const slot = slotForTurn(chunk.turn);
+          const prevSlot = slotForTurn(chunk.prevTurn ?? chunk.turn);
+          triggerSpeakerLight(slot, {
+            prevSlot,
+            hasSplit: isDialogueTwoLine,
+            glint: Boolean(allowGlint && chunk.isSwitch && !modeChanged),
+          });
+        }
+      }
+      updateChunkInfo(chunk);
+    }
+
+    if (!chunk) return;
+    let active = -1;
+    for (let i = 0; i < chunk.words.length; i++) {
+      if (chunk.words[i].startMs <= t) active = i;
+      else break;
+    }
+    if (active !== activeWordIdx) {
+      spans[activeWordIdx]?.classList.remove('ytsc-active');
+      spans[active]?.classList.add('ytsc-active');
+      activeWordIdx = active;
+
+      // In inline <br> mode, shift reflected light the moment speech crosses onto line 2.
+      if (S.breakMode === 'inline' && chunk.hasInlineSwitch && lightState.forcedSlot == null && active >= 0) {
+        const onSecondSpeaker = active >= chunk.switchWordIndex;
+        const targetSlot = slotForTurn(onSecondSpeaker ? chunk.nextTurn : chunk.prevTurn);
+        const prevSlot = slotForTurn(chunk.prevTurn);
+        triggerSpeakerLight(targetSlot, {
+          prevSlot,
+          hasSplit: onSecondSpeaker,
+          glint: allowGlint && onSecondSpeaker,
+        });
+      }
+    }
+  }
+
+  function updateChunkInfo(chunk) {
+    const el = $('chunk-info');
+    if (!chunk) { el.textContent = 'Between captions'; return; }
+    const twoLine = (S.breakMode === 'dialogue' && chunk.prevLine) || (S.breakMode === 'inline' && chunk.hasInlineSwitch);
+    const label = S.breakMode === 'shipping'
+      ? (chunk.words[0]?.speakerStart ? 'Shipping: >> marker' : 'Shipping: neutral glass')
+      : twoLine
+        ? 'Speaker switch: <br> + reflected light shift'
+        : (chunk.isSwitch ? 'Speaker switch: reflected light shift' : 'Same speaker: steady light');
+    el.textContent = label;
+  }
+
+  // ---------- Scenes (realistic video backdrops) ----------
+  const player = $('player');
+  const sceneCanvas = $('scene-canvas');
+  const sc = sceneCanvas.getContext('2d');
+  const video = document.createElement('video');
+  video.muted = true;
+  video.loop = true;
+  video.playsInline = true;
+
+  const SCENES = {
+    studio(ctx, w, h, t) {
+      // Moody warm/cool interview studio with subtle depth bokeh & drifting key light.
+      const bg = ctx.createLinearGradient(0, 0, w, h);
+      bg.addColorStop(0, '#131926');
+      bg.addColorStop(0.52, '#1d1c28');
+      bg.addColorStop(1, '#261a18');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Soft studio wall panels / acoustic slats
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
+      const slats = 18;
+      const sw = w / slats;
+      for (let i = 0; i < slats; i++) {
+        ctx.fillRect(i * sw + sw * 0.25, 0, sw * 0.35, h);
+      }
+
+      // Cool key wash on left, warm practical lamp on right
+      const cool = ctx.createRadialGradient(w * (0.22 + Math.sin(t * 0.35) * 0.03), h * 0.36, 0, w * 0.22, h * 0.36, w * 0.48);
+      cool.addColorStop(0, 'rgba(90, 155, 235, 0.34)');
+      cool.addColorStop(0.6, 'rgba(55, 95, 165, 0.12)');
+      cool.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = cool;
+      ctx.fillRect(0, 0, w, h);
+
+      const warm = ctx.createRadialGradient(w * (0.78 + Math.cos(t * 0.3) * 0.03), h * 0.42, 0, w * 0.78, h * 0.42, w * 0.46);
+      warm.addColorStop(0, 'rgba(245, 158, 82, 0.34)');
+      warm.addColorStop(0.6, 'rgba(180, 96, 48, 0.11)');
+      warm.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = warm;
+      ctx.fillRect(0, 0, w, h);
+
+      // Desk / foreground horizon + out-of-focus studio lights near the lower third (under the caption!)
+      const table = ctx.createLinearGradient(0, h * 0.68, 0, h);
+      table.addColorStop(0, '#1e1b22');
+      table.addColorStop(1, '#111015');
+      ctx.fillStyle = table;
+      ctx.fillRect(0, h * 0.7, w, h * 0.3);
+
+      // Subtle desk reflection streaks so the glass bezel refraction is visibly alive
+      for (let i = 0; i < 9; i++) {
+        const x = ((i * w * 0.14 + t * w * 0.018 * (i % 2 ? 1 : -0.6)) % (w * 1.2) + w * 1.2) % (w * 1.2) - w * 0.1;
+        const y = h * (0.74 + (i % 4) * 0.055);
+        const rw = w * (0.08 + (i % 3) * 0.04);
+        const rg = ctx.createRadialGradient(x, y, 0, x, y, rw);
+        const c = i % 2 === 0 ? 'rgba(150, 200, 255, 0.22)' : 'rgba(255, 185, 120, 0.22)';
+        rg.addColorStop(0, c);
+        rg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.ellipse(x, y, rw, h * 0.04, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Soft speaker silhouettes (host left, guest right)
+      const drawPerson = (cx, tint) => {
+        ctx.fillStyle = tint;
+        ctx.beginPath();
+        ctx.ellipse(cx, h * 0.72, w * 0.14, h * 0.22, 0, Math.PI, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx, h * 0.43, h * 0.105, 0, Math.PI * 2);
+        ctx.fill();
+      };
+      drawPerson(w * 0.27, 'rgba(14, 18, 28, 0.78)');
+      drawPerson(w * 0.73, 'rgba(22, 16, 18, 0.78)');
+
+      // Practical studio fairy bokeh lights in background
+      const bokeh = ['#ffd8a8', '#a5d8ff', '#ffe8cc', '#74c0fc', '#ffa94d'];
+      for (let i = 0; i < 22; i++) {
+        const r = h * (0.014 + (i % 5) * 0.008);
+        const x = ((i * 0.417 * w + Math.sin(t * 0.4 + i) * w * 0.015) % w + w) % w;
+        const y = h * (0.14 + ((i * 0.293) % 0.72));
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, bokeh[i % bokeh.length] + '99');
+        g.addColorStop(1, bokeh[i % bokeh.length] + '00');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+    city(ctx, w, h, t) {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#0b0f1e');
+      g.addColorStop(1, '#241634');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      const colors = ['#ff9f43', '#ff4d6d', '#4dd2ff', '#ffe66d', '#a78bfa', '#ff7b00'];
+      for (let i = 0; i < 46; i++) {
+        const r = h * (0.03 + ((i * 37) % 11) / 110);
+        const x = ((i * 0.618 * w + t * w * 0.02 * (1 + (i % 3))) % (w + 2 * r)) - r;
+        const y = h * (0.25 + 0.7 * ((i * 0.381) % 1)) + Math.sin(t * 0.7 + i) * h * 0.02;
+        const rg = ctx.createRadialGradient(x, y, 0, x, y, r);
+        rg.addColorStop(0, colors[i % colors.length]);
+        rg.addColorStop(0.7, colors[i % colors.length] + '88');
+        rg.addColorStop(1, colors[i % colors.length] + '00');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+    beach(ctx, w, h, t) {
+      const sky = ctx.createLinearGradient(0, 0, 0, h * 0.6);
+      sky.addColorStop(0, '#7ec8f5');
+      sky.addColorStop(1, '#e9f6ff');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h * 0.6);
+      ctx.fillStyle = '#2b8fd6';
+      ctx.fillRect(0, h * 0.6, w, h * 0.12);
+      for (let i = 0; i < 6; i++) {
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        const y = h * 0.62 + i * h * 0.018;
+        const x = ((t * w * 0.05 * (i % 2 ? 1 : -0.7)) % w + w) % w;
+        ctx.fillRect(x - w, y, w * 0.4, 2);
+        ctx.fillRect(x, y, w * 0.4, 2);
+      }
+      const sand = ctx.createLinearGradient(0, h * 0.72, 0, h);
+      sand.addColorStop(0, '#f4dfae');
+      sand.addColorStop(1, '#e5c27e');
+      ctx.fillStyle = sand;
+      ctx.fillRect(0, h * 0.72, w, h * 0.28);
+      ctx.fillStyle = '#d9483b';
+      ctx.fillRect(w * 0.3 + Math.sin(t) * w * 0.05, h * 0.78, w * 0.12, h * 0.05);
+    },
+    cinema(ctx, w, h, t) {
+      const g = ctx.createRadialGradient(w * 0.5, h * 0.4, h * 0.05, w * 0.5, h * 0.5, w * 0.7);
+      g.addColorStop(0, '#2a2e38');
+      g.addColorStop(0.55, '#13161d');
+      g.addColorStop(1, '#07080b');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 6; i++) {
+        const x = w * (0.12 + i * 0.16) + Math.sin(t * 0.5 + i) * w * 0.03;
+        const rg = ctx.createLinearGradient(x, 0, x + w * 0.08, h);
+        rg.addColorStop(0, 'rgba(255,255,255,0.035)');
+        rg.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = rg;
+        ctx.fillRect(x, 0, w * 0.06, h);
+      }
+    },
+    grid(ctx, w, h, t) {
+      const g = ctx.createLinearGradient(0, 0, w, h);
+      g.addColorStop(0, '#1d2b53');
+      g.addColorStop(1, '#7e2553');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      const cell = h / 9;
+      const ox = (t * cell * 0.35) % (cell * 2);
+      for (let y = -1; y < 11; y++) {
+        for (let x = -2; x < w / cell + 2; x++) {
+          if ((x + y) % 2) continue;
+          ctx.fillStyle = (x * 7 + y * 3) % 5 === 0 ? '#ffec27' : (x + y * 2) % 3 === 0 ? '#29adff' : 'rgba(255,255,255,0.88)';
+          ctx.fillRect(x * cell - ox + cell * 0.08, y * cell + cell * 0.08, cell * 0.84, cell * 0.84);
+        }
+      }
+    },
+    video(ctx, w, h) {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, w, h);
+      if (!video.videoWidth) {
+        ctx.fillStyle = '#888';
+        ctx.font = `500 ${h * 0.04}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('Pick or drop a video file', w / 2, h / 2);
+        ctx.textAlign = 'start';
+        return;
+      }
+      const s = Math.min(w / video.videoWidth, h / video.videoHeight);
+      const vw = video.videoWidth * s;
+      const vh = video.videoHeight * s;
+      ctx.drawImage(video, (w - vw) / 2, (h - vh) / 2, vw, vh);
+    },
+  };
+
+  function syncVideoPlayback() {
+    if (!video.src) return;
+    if ($('scene').value === 'video' && clock.playing) video.play().catch(() => {});
+    else video.pause();
+  }
+  function loadVideo(file) {
+    if (!file || !file.type.startsWith('video/')) return;
+    if (video.src) URL.revokeObjectURL(video.src);
+    video.src = URL.createObjectURL(file);
+    $('scene').value = 'video';
+    syncVideoPlayback();
+  }
+  $('file').addEventListener('change', (e) => loadVideo(e.target.files[0]));
+  player.addEventListener('dragover', (e) => { e.preventDefault(); player.classList.add('dragover'); });
+  player.addEventListener('dragleave', () => player.classList.remove('dragover'));
+  player.addEventListener('drop', (e) => {
+    e.preventDefault();
+    player.classList.remove('dragover');
+    loadVideo(e.dataTransfer.files[0]);
+  });
+  $('scene').addEventListener('change', (e) => {
+    if (e.target.value === 'video' && !video.src) $('file').click();
+    syncVideoPlayback();
+    save();
+  });
+
+  // ---------- WebGL2 glass (exact implemented lens shader + reflected speaker light) ----------
+  const glassCanvas = $('glass');
+  const gl = glassCanvas.getContext('webgl2', {
+    alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false,
+  });
+
+  const VERTEX = `#version 300 es
+in vec2 a;
+void main() { gl_Position = vec4(a, 0.0, 1.0); }`;
+
+  const FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uSize;
+uniform float uScale;
+uniform vec4 uPic;
+uniform vec2 uCenter, uHalf;
+uniform float uRadius, uBezel, uBend, uZoom, uSplit, uSat, uTint, uRim, uShine, uInner, uShadow;
+// Speaker-switch reflected light uniforms
+uniform vec3 uLightCol, uPrevLightCol;
+uniform float uSplitMix, uSplitY;
+uniform float uColorStrength, uSheen, uBezelGlow, uAmbient;
+uniform vec2 uLightDir;
+uniform float uGlint, uGlintPos;
+out vec4 o;
+
+float box(vec2 p, vec2 b, float r) {
+  r = min(r, min(b.x, b.y));
+  vec2 q = abs(p) - b + r;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+vec3 back(vec2 p) {
+  vec2 uv = (p - uPic.xy) / uPic.zw;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(0.0);
+  return texture(uTex, uv).rgb;
+}
+
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, uSize.y * uScale - gl_FragCoord.y) / uScale;
+  vec2 l = p - uCenter;
+  float d = box(l, uHalf, uRadius);
+
+  float sd = box(l - vec2(0.0, uHalf.y * 0.18), uHalf, uRadius);
+  vec4 outside = vec4(0.0, 0.0, 0.0, uShadow * (1.0 - smoothstep(-uHalf.y * 0.4, uHalf.y * 0.9, sd)));
+  float aa = max(fwidth(d), 1e-4);
+  float mask = 1.0 - smoothstep(-aa, aa, d);
+  if (mask <= 0.0) { o = outside; return; }
+
+  // The way in from the rim, on a shape at least as round as the bezel is wide.
+  float fr = max(uRadius, min(uBezel, min(uHalf.x, uHalf.y)));
+  float fd = box(l, uHalf, fr);
+  vec2 way = normalize(vec2(box(l + vec2(0.5, 0.0), uHalf, fr) - fd, box(l + vec2(0.0, 0.5), uHalf, fr) - fd) + 1e-6);
+
+  // Bezel bend (Glisse), identical to src/content/liquid-glass.js.
+  float x = clamp(-d / uBezel, 0.0, 1.0);
+  float pull = uBend * (1.0 - sqrt((2.0 - x) * x));
+  vec2 base = uCenter + l / uZoom - way * pull;
+  vec2 spread = way * pull * uSplit;
+  vec3 g = dot(spread, spread) * uScale * uScale > 0.04
+    ? vec3(back(base + spread).r, back(base).g, back(base - spread).b)
+    : back(base);
+
+  // Per-pixel light colour: optionally split vertically on 2-line <br> dialogue.
+  vec2 normPos = l / max(uHalf, vec2(1.0));
+  float splitT = smoothstep(uSplitY - 0.38, uSplitY + 0.38, normPos.y);
+  vec3 rawCol = mix(uLightCol, mix(uPrevLightCol, uLightCol, splitT), uSplitMix);
+  vec3 lightCol = mix(vec3(1.0), rawCol, uColorStrength);
+  vec3 specCol  = mix(vec3(1.0), rawCol, uColorStrength * 0.52);
+
+  float luma = dot(g, vec3(0.2126, 0.7152, 0.0722));
+  g = max(mix(vec3(luma), g, uSat), 0.0);
+  vec3 glassTint = mix(vec3(0.06, 0.06, 0.08), rawCol * 0.28, uAmbient * uColorStrength);
+  g = mix(g, glassTint, uTint);
+
+  // Light direction (defaults to upper-left (-0.6, -0.8); can shift per speaker).
+  vec2 light = normalize(uLightDir);
+  float lc = dot(way, light);
+  float facing = max(lc, 0.0);
+  float away = max(-lc, 0.0);
+
+  // Inner shade just inside the rim.
+  float innerBand = smoothstep(-uBezel * 0.35, -uBezel * 0.02, d);
+  g *= 1.0 - innerBand * uInner * (0.35 + 0.65 * away) * 0.6;
+
+  // Surface reflection sheen (shipping top sheen + subtle directional coloured bounce).
+  float topSheen = 1.0 - smoothstep(-1.0, 0.1, normPos.y);
+  float sideBias = 0.52 + 0.48 * clamp(dot(normPos, light), -1.0, 1.0);
+  g += lightCol * topSheen * 0.05 * uRim;
+  g += rawCol * topSheen * sideBias * uSheen * uColorStrength;
+
+  // Internal bevel refraction glow: coloured light trapped along the curved glass rim.
+  float bevelCurve = pow(1.0 - x, 2.3);
+  float causticDir = 0.22 + 0.78 * (facing * 0.85 + away * 0.45);
+  g += rawCol * bevelCurve * causticDir * uBezelGlow * uColorStrength;
+
+  // Rim line & Fresnel glow, tinted by the reflected light.
+  float rimLine = 1.0 - smoothstep(0.0, 1.76, abs(d + 1.76));
+  float fresnel = pow(1.0 - x, 5.0);
+  float pulseBoost = 1.0 + uGlint * 0.38;
+  g += lightCol * (rimLine * (facing * 0.85 + away * 0.45) + fresnel * (facing * 0.35 + away * 0.15)) * uRim * pulseBoost;
+
+  // Catchlight glint sweeping subtly across the rim when the speaker changes.
+  if (uGlint > 0.001) {
+    float sweep = exp(-pow((normPos.x - uGlintPos) * 2.4, 2.0));
+    float sweepMask = rimLine * 0.62 + fresnel * 0.5 + topSheen * 0.16;
+    g += specCol * sweep * sweepMask * uGlint * 0.65;
+  }
+
+  // Bezel specular hairline shine: matches abs(way.x + way.y) / sqrt(2) at light = (-0.6, -0.8).
+  vec2 shineAxis = normalize(vec2(light.x * 1.3333333, light.y));
+  float toLight = abs(dot(way, shineAxis));
+  float along = max(-d, 0.0) / (1.22 * sqrt(max(1.0, toLight * 1.4)));
+  if (along < 1.0) {
+    float shineMask = uShine * pow(min(1.0, toLight * 1.4), 1.5) * (1.0 - pow(along, 1.5));
+    g = mix(g, specCol, clamp(shineMask * (1.0 + uGlint * 0.2), 0.0, 1.0));
+  }
+
+  o = vec4(clamp(g, 0.0, 1.0), 1.0) * mask + outside * (1.0 - mask);
+}`;
+
+  const UNIFORMS = [
+    'uTex', 'uSize', 'uScale', 'uPic', 'uCenter', 'uHalf', 'uRadius', 'uBezel', 'uBend',
+    'uZoom', 'uSplit', 'uSat', 'uTint', 'uRim', 'uShine', 'uInner', 'uShadow',
+    'uLightCol', 'uPrevLightCol', 'uSplitMix', 'uSplitY',
+    'uColorStrength', 'uSheen', 'uBezelGlow', 'uAmbient',
+    'uLightDir', 'uGlint', 'uGlintPos',
+  ];
+
+  let U = {};
+  let tex = null;
+  if (gl) {
+    const compile = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    const program = gl.createProgram();
+    gl.attachShader(program, compile(gl.VERTEX_SHADER, VERTEX));
+    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, FRAGMENT));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(program, 'a');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    U = Object.fromEntries(UNIFORMS.map((name) => [name, gl.getUniformLocation(program, name)]));
+    tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.uniform1i(U.uTex, 0);
+  } else {
+    $('warn').style.display = 'block';
+  }
+
+  // ---------- Sizing ----------
+  const view = { w: 0, h: 0, dpr: 1 };
+  function resize() {
+    const r = player.getBoundingClientRect();
+    view.w = r.width;
+    view.h = r.height;
+    view.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (const c of [sceneCanvas, glassCanvas]) {
+      c.width = Math.round(view.w * view.dpr);
+      c.height = Math.round(view.h * view.dpr);
+    }
+  }
+  new ResizeObserver(resize).observe(player);
+  resize();
+
+  // ---------- Bottom-anchored spring (mirrors src/content/liquid-glass.js) ----------
+  let springs = null;
+  function followCaption(dt) {
+    if (!cap.classList.contains('visible')) {
+      if (!springs) return null;
+      stepSpring(springs.hw, 0, SPRING_OMEGA * 1.4, 1, dt);
+      stepSpring(springs.hh, 0, SPRING_OMEGA * 1.4, 1, dt);
+      if (springs.hh.x < 1) { springs = null; return null; }
+      const hh = springs.hh.x;
+      return { hw: Math.max(springs.hw.x, hh), hh, cx: springs.place.cx, cy: springs.place.bottom - hh };
+    }
+    const pr = player.getBoundingClientRect();
+    const r = cap.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1 || pr.width < 1 || pr.height < 1) return null;
+    if (Math.abs(pr.width - view.w) > 0.5 || Math.abs(pr.height - view.h) > 0.5) resize();
+    const target = { hw: r.width / 2, hh: r.height / 2 };
+    const place = { cx: r.left - pr.left + r.width / 2, bottom: r.top - pr.top + r.height };
+    if (!springs) {
+      springs = { hw: { x: target.hw * 0.85, v: 0 }, hh: { x: target.hh * 0.85, v: 0 }, place };
+    }
+    springs.place = place;
+    stepSpring(springs.hw, target.hw, SPRING_OMEGA, S.lens.wobble, dt);
+    stepSpring(springs.hh, target.hh, SPRING_OMEGA, S.lens.wobble, dt);
+    const hh = Math.max(springs.hh.x, 0.5);
+    return { hw: Math.max(springs.hw.x, 0.5), hh, cx: place.cx, cy: place.bottom - hh };
+  }
+
+  function stepLightState(dt) {
+    const isShipping = S.breakMode === 'shipping';
+    const slot = lightState.forcedSlot ?? lightState.currentSlot;
+    const prevSlot = lightState.prevSlot;
+    const targetRgb = isShipping ? [1, 1, 1] : hexToRgb(S.colors[slot]);
+    const targetPrevRgb = isShipping ? [1, 1, 1] : hexToRgb(S.colors[prevSlot]);
+    const alpha = 1 - Math.exp(-dt / Math.max(0.04, S.fadeMs / 1000 / 3));
+
+    for (let i = 0; i < 3; i++) {
+      lightState.rgb[i] = lerp(lightState.rgb[i], targetRgb[i], alpha);
+      lightState.prevRgb[i] = lerp(lightState.prevRgb[i], targetPrevRgb[i], alpha);
+    }
+
+    const wantSplit = !isShipping && S.reflectLayout === 'split' && lightState.hasSplit && lightState.forcedSlot == null ? 1 : 0;
+    lightState.splitMix = lerp(lightState.splitMix, wantSplit, alpha);
+
+    // Subtle opposite-side light angle per speaker slot (slot 0: left, slot 1: right, slot 2: top-left/center).
+    const baseDirX = slot % 2 === 1 ? 0.6 : -0.6;
+    const targetDirX = isShipping ? -0.6 : lerp(-0.6, baseDirX, S.angleShift);
+    lightState.dirX = lerp(lightState.dirX, targetDirX, alpha);
+
+    if (lightState.glint > 0.001) {
+      lightState.glint = Math.max(0, lightState.glint - dt * 1.9);
+      lightState.glintPos += dt * 3.8;
+    } else {
+      lightState.glint = 0;
+    }
+  }
+
+  function drawGlass(dt) {
+    if (!gl) return;
+    stepLightState(dt);
+    const glass = followCaption(dt);
+    gl.viewport(0, 0, glassCanvas.width, glassCanvas.height);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!glass) return;
+
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sceneCanvas);
+
+    const lk = S.lens;
+    const isShipping = S.breakMode === 'shipping';
+    const font = parseFloat(getComputedStyle(cap).fontSize) || 20;
+    // Implemented lens uses uRadius = hh; "capped" keeps the 1-line pill curvature on 2-line <br> panels.
+    const oneLineHH = (font * 1.3 + font * 0.84) / 2;
+    const radius = S.cornerMode === 'capped' ? Math.min(glass.hh, oneLineHH * 1.08) : glass.hh;
+    // Reference height for bezel optics so 2-line panels don't double the refraction thickness.
+    const opticH = S.cornerMode === 'capped' ? Math.min(2 * glass.hh, oneLineHH * 2.35) : 2 * glass.hh;
+
+    gl.uniform2f(U.uSize, view.w, view.h);
+    gl.uniform1f(U.uScale, view.dpr);
+    gl.uniform4f(U.uPic, 0, 0, view.w, view.h);
+    gl.uniform2f(U.uCenter, glass.cx, glass.cy);
+    gl.uniform2f(U.uHalf, glass.hw, glass.hh);
+    gl.uniform1f(U.uRadius, radius);
+    gl.uniform1f(U.uBezel, Math.max(lk.bezel * opticH, 1));
+    gl.uniform1f(U.uBend, lk.bend * opticH);
+    gl.uniform1f(U.uZoom, lk.zoom);
+    gl.uniform1f(U.uSplit, lk.split);
+    gl.uniform1f(U.uSat, lk.sat);
+    gl.uniform1f(U.uTint, lk.tint);
+    gl.uniform1f(U.uRim, lk.rim);
+    gl.uniform1f(U.uShine, lk.shine);
+    gl.uniform1f(U.uInner, lk.inner);
+    gl.uniform1f(U.uShadow, lk.shadow);
+
+    gl.uniform3fv(U.uLightCol, lightState.rgb);
+    gl.uniform3fv(U.uPrevLightCol, lightState.prevRgb);
+    gl.uniform1f(U.uSplitMix, lightState.splitMix);
+    gl.uniform1f(U.uSplitY, 0.0);
+    gl.uniform1f(U.uColorStrength, isShipping ? 0 : S.colorStrength);
+    gl.uniform1f(U.uSheen, isShipping ? 0 : S.sheen);
+    gl.uniform1f(U.uBezelGlow, isShipping ? 0 : S.bezelGlow);
+    gl.uniform1f(U.uAmbient, isShipping ? 0 : S.ambient);
+    gl.uniform2f(U.uLightDir, lightState.dirX, -0.8);
+    gl.uniform1f(U.uGlint, isShipping ? 0 : lightState.glint * S.glintAmt);
+    gl.uniform1f(U.uGlintPos, lightState.glintPos);
+
+    const m = glass.hh * 1.4 + 8;
+    const x0 = Math.max(0, Math.floor((glass.cx - glass.hw - m) * view.dpr));
+    const x1 = Math.min(glassCanvas.width, Math.ceil((glass.cx + glass.hw + m) * view.dpr));
+    const y0 = Math.max(0, Math.floor((glass.cy - glass.hh - m) * view.dpr));
+    const y1 = Math.min(glassCanvas.height, Math.ceil((glass.cy + glass.hh + m) * view.dpr));
+    if (x1 <= x0 || y1 <= y0) return;
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(x0, glassCanvas.height - y1, x1 - x0, y1 - y0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // ---------- Dragging caption ----------
+  const drag = { dx: 0, dy: 0, from: null };
+  cap.addEventListener('pointerdown', (e) => {
+    drag.from = { x: e.clientX - drag.dx, y: e.clientY - drag.dy };
+    cap.setPointerCapture(e.pointerId);
+    cap.classList.add('dragging');
+  });
+  cap.addEventListener('pointermove', (e) => {
+    if (!drag.from) return;
+    drag.dx = e.clientX - drag.from.x;
+    drag.dy = e.clientY - drag.from.y;
+    cap.style.setProperty('--dx', `${drag.dx}px`);
+    cap.style.setProperty('--dy', `${drag.dy}px`);
+  });
+  const endDrag = () => { drag.from = null; cap.classList.remove('dragging'); };
+  cap.addEventListener('pointerup', endDrag);
+  cap.addEventListener('pointercancel', endDrag);
+  cap.addEventListener('dblclick', () => {
+    drag.dx = drag.dy = 0;
+    cap.style.removeProperty('--dx');
+    cap.style.removeProperty('--dy');
+  });
+
+  // ---------- Controls ----------
+  const inputs = {};
+  function makeSliders(list, container, getter, setter) {
+    for (const p of list) {
+      const row = document.createElement('label');
+      row.className = 'slider';
+      row.innerHTML = '<span></span><output></output><input type="range">';
+      row.querySelector('span').textContent = p.label;
+      const input = row.querySelector('input');
+      Object.assign(input, { min: p.min, max: p.max, step: p.step, value: getter(p.key) });
+      const out = row.querySelector('output');
+      const sync = () => {
+        const v = Number(input.value);
+        out.textContent = p.step >= 1 ? String(Math.round(v)) : v.toFixed(p.step < 0.01 ? 3 : 2);
+      };
+      input.addEventListener('input', () => {
+        setter(p.key, Number(input.value));
+        sync();
+        markPresets();
+        save();
+      });
+      inputs[p.key] = { input, sync, get: () => getter(p.key) };
+      sync();
+      container.append(row);
+    }
+  }
+  makeSliders(LIGHT_PARAMS, $('g-light'), (k) => S[k], (k, v) => { S[k] = v; });
+  makeSliders(LENS_PARAMS, $('g-lens'), (k) => S.lens[k], (k, v) => { S.lens[k] = v; });
+
+  for (const name of Object.keys(EFFECT_PRESETS)) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.addEventListener('click', () => {
+      Object.assign(S, EFFECT_PRESETS[name]);
+      if (S.breakMode === 'shipping') { S.breakMode = 'dialogue'; $('break-mode').value = 'dialogue'; }
+      syncUI();
+      replayGlint();
+      save();
+    });
+    $('effect-presets').append(b);
+  }
+
+  for (const name of Object.keys(PALETTES)) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.addEventListener('click', () => {
+      S.colors = [...PALETTES[name]];
+      syncUI();
+      renderScrubTicks();
+      save();
+    });
+    $('palette-presets').append(b);
+  }
+
+  for (let i = 0; i < 3; i++) {
+    $(`col-${i}`).addEventListener('input', (e) => {
+      S.colors[i] = e.target.value;
+      syncSwatches();
+      markPresets();
+      renderScrubTicks();
+      save();
+    });
+  }
+
+  function syncSwatches() {
+    for (let i = 0; i < 3; i++) {
+      $(`col-${i}`).value = S.colors[i];
+      $(`sw-${i}`).style.background = S.colors[i];
+    }
+  }
+
+  function markPresets() {
+    const effectNames = Object.keys(EFFECT_PRESETS);
+    [...$('effect-presets').children].forEach((b, i) => {
+      const p = EFFECT_PRESETS[effectNames[i]];
+      b.classList.toggle('on', S.breakMode !== 'shipping' && Object.entries(p).every(([k, v]) => Math.abs(S[k] - v) < 1e-6));
+    });
+    const palNames = Object.keys(PALETTES);
+    [...$('palette-presets').children].forEach((b, i) => {
+      const c = PALETTES[palNames[i]];
+      b.classList.toggle('on', c.every((hex, j) => S.colors[j].toLowerCase() === hex.toLowerCase()));
+    });
+    $('ab-btn').classList.toggle('on', S.breakMode === 'shipping');
+    document.querySelectorAll('[data-force-spk]').forEach((b) => {
+      b.classList.toggle('on', lightState.forcedSlot === Number(b.dataset.forceSpk));
+    });
+  }
+
+  function syncUI() {
+    $('break-mode').value = S.breakMode;
+    $('reflect-layout').value = S.reflectLayout;
+    $('corner-mode').value = S.cornerMode;
+    $('light-cycle').value = String(S.lightCycle);
+    for (const { input, sync, get } of Object.values(inputs)) {
+      input.value = get();
+      sync();
+    }
+    syncSwatches();
+    markPresets();
+    updateModeChip();
+  }
+
+  function updateModeChip() {
+    const isShipping = S.breakMode === 'shipping';
+    const slot = lightState.forcedSlot ?? lightState.currentSlot;
+    const col = isShipping ? '#ffffff' : S.colors[slot];
+    $('chip-dot').style.background = col;
+    $('chip-dot').style.boxShadow = `0 0 8px ${col}`;
+    const names = {
+      dialogue: 'Lens · <br> + reflected light',
+      inline: 'Lens · inline <br> + light',
+      chunk: 'Lens · new chunk + light',
+      shipping: 'Shipping · >> white lens',
+    };
+    const forced = lightState.forcedSlot != null ? ` (locked Light ${'ABC'[slot]})` : '';
+    $('chip-text').textContent = names[S.breakMode] + forced;
+  }
+
+  let nonShippingMode = DEFAULTS.breakMode;
+  function toggleAB() {
+    if (S.breakMode === 'shipping') {
+      S.breakMode = nonShippingMode;
+    } else {
+      nonShippingMode = S.breakMode;
+      S.breakMode = 'shipping';
+    }
+    syncUI();
+    save();
+  }
+
+  $('break-mode').addEventListener('change', (e) => {
+    if (S.breakMode !== 'shipping') nonShippingMode = S.breakMode;
+    S.breakMode = e.target.value;
+    if (S.breakMode !== 'shipping') nonShippingMode = S.breakMode;
+    syncUI();
+    save();
+  });
+  $('reflect-layout').addEventListener('change', (e) => { S.reflectLayout = e.target.value; save(); });
+  $('corner-mode').addEventListener('change', (e) => { S.cornerMode = e.target.value; save(); });
+  $('light-cycle').addEventListener('change', (e) => {
+    S.lightCycle = Number(e.target.value);
+    renderScrubTicks();
+    shownChunk = null;
+    renderCaption(clock.t, { allowGlint: false });
+    updateModeChip();
+    save();
+  });
+  $('ab-btn').addEventListener('click', toggleAB);
+  $('glint-btn').addEventListener('click', replayGlint);
+
+  document.querySelectorAll('[data-force-spk]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const slot = Number(b.dataset.forceSpk);
+      lightState.forcedSlot = lightState.forcedSlot === slot ? null : slot;
+      if (lightState.forcedSlot != null) {
+        replayGlint();
+      } else {
+        shownChunk = null;
+        renderCaption(clock.t, { allowGlint: false });
+      }
+      markPresets();
+      updateModeChip();
+    });
+  });
+
+  $('copy').addEventListener('click', async () => {
+    const text = JSON.stringify(S, null, 2);
+    try { await navigator.clipboard.writeText(text); $('copy').textContent = 'Copied'; }
+    catch { console.log(text); $('copy').textContent = 'Logged'; }
+    setTimeout(() => { $('copy').textContent = 'Copy settings as JSON'; }, 1200);
+  });
+
+  $('reset').addEventListener('click', () => {
+    Object.assign(S, structuredClone(DEFAULTS));
+    nonShippingMode = DEFAULTS.breakMode;
+    lightState.forcedSlot = null;
+    syncUI();
+    renderScrubTicks();
+    shownChunk = null;
+    renderCaption(clock.t, { allowGlint: false });
+    save();
+  });
+
+  for (const key of Settings.SIZES) {
+    const o = document.createElement('option');
+    o.value = key;
+    o.textContent = `${Settings.SIZE_LABELS[key]} (${Settings.SIZE_VALUES[key]})`;
+    $('size').append(o);
+  }
+
+  // ---------- Persistence ----------
+  const STORE = 'ytsc-lens-speaker-switch-playground';
+  function save() {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({
+        S,
+        nonShippingMode,
+        sample: $('sample').value,
+        scene: $('scene').value === 'video' ? 'studio' : $('scene').value,
+        size: $('size').value,
+      }));
+    } catch { /* private mode */ }
+  }
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(STORE) || '{}'); } catch { /* ignore */ }
+  if (saved.S) {
+    Object.assign(S, saved.S);
+    if (saved.S.lens) S.lens = { ...SHIPPED_LENS, ...saved.S.lens };
+    if (Array.isArray(saved.S.colors) && saved.S.colors.length === 3) S.colors = [...saved.S.colors];
+  }
+  if (saved.nonShippingMode && saved.nonShippingMode !== 'shipping') nonShippingMode = saved.nonShippingMode;
+  else if (S.breakMode !== 'shipping') nonShippingMode = S.breakMode;
+  $('sample').value = saved.sample && SAMPLES[saved.sample] ? saved.sample : 'interview';
+  $('scene').value = saved.scene && SCENES[saved.scene] ? saved.scene : 'studio';
+  $('size').value = saved.size && Settings.SIZE_VALUES[saved.size] ? saved.size : 'large';
+
+  function applySize() {
+    cap.style.setProperty('--size', Settings.SIZE_VALUES[$('size').value]);
+    save();
+  }
+  $('size').addEventListener('change', applySize);
+  applySize();
+
+  // ---------- Clock & Transport ----------
+  const clock = { t: 0, playing: true, rate: 1, scene: 0 };
+  const fmt = (ms) => {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+
+  function setPlaying(on) {
+    clock.playing = on;
+    $('play').textContent = on ? 'Pause' : 'Play';
+    syncVideoPlayback();
+  }
+
+  function jumpSwitch(dir) {
+    if (!switchTimes.length) return;
+    const t = clock.t;
+    let target = null;
+    if (dir > 0) {
+      target = switchTimes.find((sw) => sw.t > t + 120) || switchTimes[0];
+    } else {
+      for (let i = switchTimes.length - 1; i >= 0; i--) {
+        if (switchTimes[i].t < t - 300) { target = switchTimes[i]; break; }
+      }
+      target ||= switchTimes[switchTimes.length - 1];
+    }
+    clock.t = target.t + 60;
+    shownChunk = null;
+    renderCaption(clock.t);
+    replayGlint();
+  }
+
+  $('play').addEventListener('click', () => setPlaying(!clock.playing));
+  $('restart').addEventListener('click', () => { clock.t = 0; shownChunk = null; setPlaying(true); });
+  $('prev-switch').addEventListener('click', () => jumpSwitch(-1));
+  $('next-switch').addEventListener('click', () => jumpSwitch(1));
+  $('seek').addEventListener('input', (e) => {
+    clock.t = (Number(e.target.value) / 1000) * trackData.duration;
+    shownChunk = null;
+    renderCaption(clock.t);
+  });
+  $('rate').addEventListener('change', (e) => { clock.rate = Number(e.target.value); });
+  $('sample').addEventListener('change', (e) => {
+    buildTrack(e.target.value);
+    clock.t = 0;
+    shownChunk = null;
+    save();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target.closest('select, input')) return;
+    if (e.code === 'Space') { e.preventDefault(); setPlaying(!clock.playing); }
+    if (e.code === 'KeyB') toggleAB();
+    if (e.code === 'KeyS') replayGlint();
+    if (e.key === '[') jumpSwitch(-1);
+    if (e.key === ']') jumpSwitch(1);
+    if (e.code === 'ArrowLeft') { clock.t = Math.max(0, clock.t - 2500); shownChunk = null; }
+    if (e.code === 'ArrowRight') { clock.t = Math.min(trackData.duration - 1, clock.t + 2500); shownChunk = null; }
+  });
+
+  function updateTransport() {
+    if (!trackData) return;
+    $('seek').value = Math.round((clock.t / trackData.duration) * 1000);
+    $('time').textContent = `${fmt(clock.t)} / ${fmt(trackData.duration)}`;
+    let spk = null;
+    for (const w of trackData.rawWords) {
+      if (w.t > clock.t) break;
+      if (!w.marker) spk = w.spk;
+    }
+    const slot = lightState.forcedSlot ?? lightState.currentSlot;
+    const col = S.breakMode === 'shipping' ? '#ffffff' : S.colors[slot];
+    $('speaker-name').textContent = spk == null ? '—' : trackData.sample.speakers[spk];
+    $('speaker-dot').style.background = col;
+    $('speaker-dot').style.color = col;
+    updateModeChip();
+  }
+
+  // URL query overrides for quick inspection (?sample=interview&mode=dialogue&t=5200&scene=studio&paused=1)
+  const params = new URLSearchParams(location.search);
+  if (SAMPLES[params.get('sample')]) $('sample').value = params.get('sample');
+  if (SCENES[params.get('scene')]) $('scene').value = params.get('scene');
+  if (['dialogue', 'inline', 'chunk', 'shipping'].includes(params.get('mode'))) {
+    S.breakMode = params.get('mode');
+    if (S.breakMode !== 'shipping') nonShippingMode = S.breakMode;
+  }
+  if (['whole', 'split'].includes(params.get('layout'))) S.reflectLayout = params.get('layout');
+  if (EFFECT_PRESETS[params.get('preset')]) Object.assign(S, EFFECT_PRESETS[params.get('preset')]);
+  if (PALETTES[params.get('palette')]) S.colors = [...PALETTES[params.get('palette')]];
+
+  buildTrack($('sample').value);
+  syncUI();
+  if (params.has('t')) clock.t = Math.max(0, Math.min(trackData.duration - 1, Number(params.get('t')) || 0));
+  if (params.get('paused') === '1') setPlaying(false);
+
+  window.__playground = {
+    S,
+    lightState,
+    jumpSwitch,
+    replayGlint,
+    setTime(ms) { clock.t = ms; shownChunk = null; renderCaption(ms); },
+    setPlaying,
+    get switches() { return switchTimes; },
+    get track() { return trackData; },
+  };
+
+  // ---------- Main loop ----------
+  let last = performance.now();
+  let fpsAcc = 0;
+  let fpsFrames = 0;
+  let workAcc = 0;
+  function frame(now) {
+    const dt = Math.max(0, Math.min((now - last) / 1000, 1 / 20));
+    last = now;
+    if (clock.playing) {
+      clock.t = (clock.t + dt * 1000 * clock.rate) % trackData.duration;
+      clock.scene += dt;
+    }
+    const t0 = performance.now();
+    SCENES[$('scene').value](sc, sceneCanvas.width, sceneCanvas.height, clock.scene);
+    renderCaption(clock.t);
+    drawGlass(dt);
+    updateTransport();
+    workAcc += performance.now() - t0;
+    fpsAcc += dt;
+    fpsFrames++;
+    if (fpsAcc >= 0.5) {
+      $('badge').textContent = `${Math.round(fpsFrames / fpsAcc)} fps · ${(workAcc / fpsFrames).toFixed(1)} ms CPU/frame · ${gl ? 'WebGL2' : 'no WebGL2'}`;
+      fpsAcc = fpsFrames = workAcc = 0;
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

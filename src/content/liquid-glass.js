@@ -38,6 +38,21 @@
     bezel: 0.3, bend: 0.3, zoom: 1.05, split: 0.18, sat: 1.2, tint: 0.12,
     rim: 0.9, shine: 0.9, inner: 0.45, shadow: 0.3, wobble: 0.5,
   };
+  // Subtle reflected light shift on speaker turns (tuned in playground/lens-speaker-switch.html).
+  // Kept strictly in the optical light layers so the refracted interior stays clear.
+  const SPEAKER_LIGHT = {
+    colors: [
+      [180 / 255, 220 / 255, 255 / 255], // #b4dcff cool daylight
+      [255 / 255, 201 / 255, 135 / 255], // #ffc987 warm tungsten
+    ],
+    colorStrength: 0.45,
+    bezelGlow: 0.1,
+    sheen: 0.05,
+    ambient: 0.02,
+    glintAmt: 0.25,
+    fadeMs: 360,
+  };
+  const NEUTRAL_LIGHT = [1, 1, 1];
   const LEVEL = 'lens'; // the Frosted window level that is drawn as glass
   const BUCKET = 32; // the canvas grows and shrinks in steps of this many CSS px
   const MAX_SCALE = 2; // device px per CSS px, at most
@@ -70,6 +85,18 @@
   }
 
   /**
+   * Soft-capped pill: 1-line captions stay full pills (radius = hh); 2-line wrapped
+   * captions keep the 1-line corner curve and bezel thickness instead of bulging.
+   */
+  function cappedLens(hh, font) {
+    const oneLineHH = font > 0 ? (font * 1.3 + font * 0.84) / 2 : hh;
+    return {
+      radius: Math.min(hh, oneLineHH * 1.08),
+      opticH: Math.min(2 * hh, oneLineHH * 2.35),
+    };
+  }
+
+  /**
    * What wakes the glass next: nothing while there is no glass; display frames while
    * something moves (a spring, a kick's settle time); otherwise each new video frame while
    * the video plays; otherwise nothing.
@@ -95,6 +122,8 @@ uniform float uScale;
 uniform vec4 uPic;
 uniform vec2 uCenter, uHalf;
 uniform float uRadius, uBezel, uBend, uZoom, uSplit, uSat, uTint, uRim, uShine, uInner, uShadow;
+uniform vec3 uLightCol, uLightFx;
+uniform float uColorStrength, uGlint, uGlintPos;
 out vec4 o;
 
 float box(vec2 p, vec2 b, float r) {
@@ -135,9 +164,13 @@ void main() {
     ? vec3(back(base + spread).r, back(base).g, back(base - spread).b)
     : back(base);
 
+  vec3 lightCol = mix(vec3(1.0), uLightCol, uColorStrength);
+  vec3 specCol = mix(vec3(1.0), uLightCol, uColorStrength * 0.52);
+
   float luma = dot(g, vec3(0.2126, 0.7152, 0.0722));
   g = max(mix(vec3(luma), g, uSat), 0.0);
-  g = mix(g, vec3(0.06, 0.06, 0.08), uTint);
+  vec3 glassTint = mix(vec3(0.06, 0.06, 0.08), uLightCol * 0.28, uLightFx.z * uColorStrength);
+  g = mix(g, glassTint, uTint);
 
   // Light from the upper left, its echo on the lower right.
   vec2 light = normalize(vec2(-0.6, -0.8));
@@ -147,22 +180,44 @@ void main() {
 
   float innerBand = smoothstep(-uBezel * 0.35, -uBezel * 0.02, d);
   g *= 1.0 - innerBand * uInner * (0.35 + 0.65 * away) * 0.6;
-  g += vec3(1.0) * (1.0 - smoothstep(-1.0, 0.1, l.y / uHalf.y)) * 0.05 * uRim;
+
+  vec2 normPos = l / max(uHalf, vec2(1.0));
+  float topSheen = 1.0 - smoothstep(-1.0, 0.1, normPos.y);
+  float sideBias = 0.52 + 0.48 * clamp(dot(normPos, light), -1.0, 1.0);
+  g += lightCol * topSheen * 0.05 * uRim;
+  g += uLightCol * topSheen * sideBias * uLightFx.y * uColorStrength;
+
+  // Coloured light refracted along the curved glass bevel.
+  float bevelCurve = pow(1.0 - x, 2.3);
+  float causticDir = 0.22 + 0.78 * (facing * 0.85 + away * 0.45);
+  g += uLightCol * bevelCurve * causticDir * uLightFx.x * uColorStrength;
 
   float rimLine = 1.0 - smoothstep(0.0, 1.76, abs(d + 1.76));
   float fresnel = pow(1.0 - x, 5.0);
-  g += vec3(1.0) * (rimLine * (facing * 0.85 + away * 0.45) + fresnel * (facing * 0.35 + away * 0.15)) * uRim;
+  float pulseBoost = 1.0 + uGlint * 0.38;
+  g += lightCol * (rimLine * (facing * 0.85 + away * 0.45) + fresnel * (facing * 0.35 + away * 0.15)) * uRim * pulseBoost;
+
+  // Brief catchlight glint sweeping across the rim on a speaker change.
+  if (uGlint > 0.001) {
+    float sweep = exp(-pow((normPos.x - uGlintPos) * 2.4, 2.0));
+    float sweepMask = rimLine * 0.62 + fresnel * 0.5 + topSheen * 0.16;
+    g += specCol * sweep * sweepMask * uGlint * 0.65;
+  }
 
   // Bezel shine: a hairline brightest at the very edge, on the sides facing the light.
   float toLight = abs(way.x + way.y) / 1.41421356;
   float along = max(-d, 0.0) / (1.22 * sqrt(max(1.0, toLight * 1.4)));
-  if (along < 1.0) g = mix(g, vec3(1.0), uShine * pow(min(1.0, toLight * 1.4), 1.5) * (1.0 - pow(along, 1.5)));
+  if (along < 1.0) {
+    float shineMask = uShine * pow(min(1.0, toLight * 1.4), 1.5) * (1.0 - pow(along, 1.5));
+    g = mix(g, specCol, clamp(shineMask * (1.0 + uGlint * 0.2), 0.0, 1.0));
+  }
 
   o = vec4(clamp(g, 0.0, 1.0), 1.0) * mask + outside * (1.0 - mask);
 }`;
 
   const UNIFORMS = ['uTex', 'uSize', 'uScale', 'uPic', 'uCenter', 'uHalf', 'uRadius', 'uBezel', 'uBend', 'uZoom',
-    'uSplit', 'uSat', 'uTint', 'uRim', 'uShine', 'uInner', 'uShadow'];
+    'uSplit', 'uSat', 'uTint', 'uRim', 'uShine', 'uInner', 'uShadow',
+    'uLightCol', 'uLightFx', 'uColorStrength', 'uGlint', 'uGlintPos'];
 
   const media = (query) => globalThis.matchMedia?.(query) || { matches: false };
 
@@ -198,6 +253,10 @@ void main() {
       this.reduceMotion = media('(prefers-reduced-motion: reduce)');
       this.hdrDisplay = media('(dynamic-range: high)');
       this.hdr = null; // whether the video plays as HDR, read again on each kick
+      this.speakerSlot = null; // 0 | 1 while speaker turns are active; null = neutral white
+      this.hadCaption = false;
+      this.lastFont = 0;
+      this.light = { rgb: [...NEUTRAL_LIGHT], strength: 0, glint: 0, glintPos: -1.15 };
     }
 
     /**
@@ -243,6 +302,40 @@ void main() {
       this._wake('display');
     }
 
+    /** Updates the reflected light colour for the current caption's speaker turn. */
+    setSpeaker(turn, isSwitch = false) {
+      const prevSlot = this.speakerSlot;
+      const hadCaption = this.hadCaption;
+      this.hadCaption = true;
+      let nextSlot = null;
+      if (typeof turn === 'number' && Number.isFinite(turn)) {
+        const n = SPEAKER_LIGHT.colors.length;
+        nextSlot = ((turn % n) + n) % n;
+      } else if (isSwitch) {
+        nextSlot = prevSlot == null ? (hadCaption ? 1 : 0) : (prevSlot + 1) % SPEAKER_LIGHT.colors.length;
+      }
+      this.speakerSlot = nextSlot;
+      const targetRgb = nextSlot != null ? SPEAKER_LIGHT.colors[nextSlot] : NEUTRAL_LIGHT;
+      const targetStrength = nextSlot != null ? SPEAKER_LIGHT.colorStrength : 0;
+      if (!this.on || !hadCaption || this.reduceMotion.matches) {
+        this.light.rgb = [...targetRgb];
+        this.light.strength = targetStrength;
+        this.light.glint = 0;
+        return;
+      }
+      if (nextSlot != null && nextSlot !== prevSlot) {
+        this.light.glint = 1;
+        this.light.glintPos = -1.15;
+      }
+    }
+
+    /** Clears remembered speaker turn state when loading a new video or caption track. */
+    resetSpeaker() {
+      this.speakerSlot = null;
+      this.hadCaption = false;
+      this.light = { rgb: [...NEUTRAL_LIGHT], strength: 0, glint: 0, glintPos: -1.15 };
+    }
+
     destroy() {
       this._watch(null);
       this._sleep();
@@ -256,6 +349,8 @@ void main() {
       this.canvas = this.gl = null;
       gl?.getExtension('WEBGL_lose_context')?.loseContext();
       this.player = this.overlayEl = null;
+      this.lastFont = 0;
+      this.resetSpeaker();
     }
 
     _init() {
@@ -440,11 +535,15 @@ void main() {
         this._setOn(false);
         return off;
       }
-      if (this.springs) this.springs.moving = springs.moving;
+      const lightMoving = this._stepLight(dt);
+      const moving = springs.moving || lightMoving;
+      if (this.springs) this.springs.moving = moving;
       const playing = !video.paused && !video.ended;
-      const { hw, hh, cx, cy, moving } = springs;
+      const { hw, hh, cx, cy } = springs;
       const { pr } = this.geom;
-      const key = `${cx}|${cy}|${hw.toFixed(2)}|${hh.toFixed(2)}|${pr.w}|${pr.h}|${video.currentTime}`;
+      const ls = this.light;
+      const lightKey = `${ls.rgb[0].toFixed(3)},${ls.rgb[1].toFixed(3)},${ls.rgb[2].toFixed(3)},${ls.strength.toFixed(3)},${ls.glint.toFixed(3)},${ls.glintPos.toFixed(2)}`;
+      const key = `${cx}|${cy}|${hw.toFixed(2)}|${hh.toFixed(2)}|${pr.w}|${pr.h}|${video.currentTime}|${lightKey}`;
       if (!playing && key === this.drawn) return { moving, playing, glass: true };
       this.drawn = key;
       this._draw(video, playing, { cx, cy, hw, hh }, LENS);
@@ -452,15 +551,60 @@ void main() {
       return { moving, playing, glass: true };
     }
 
+    /** Smoothly crossfades the reflected light colour and decays the switch catchlight glint. */
+    _stepLight(dt) {
+      const active = this.speakerSlot != null;
+      const targetRgb = active ? SPEAKER_LIGHT.colors[this.speakerSlot] : NEUTRAL_LIGHT;
+      const targetStrength = active ? SPEAKER_LIGHT.colorStrength : 0;
+      const ls = this.light;
+      if (this.reduceMotion.matches) {
+        ls.rgb = [...targetRgb];
+        ls.strength = targetStrength;
+        ls.glint = 0;
+        return false;
+      }
+      const alpha = 1 - Math.exp(-dt / (SPEAKER_LIGHT.fadeMs / 1000 / 3));
+      let moving = false;
+      for (let i = 0; i < 3; i++) {
+        const diff = targetRgb[i] - ls.rgb[i];
+        if (Math.abs(diff) > 0.002) {
+          ls.rgb[i] += diff * alpha;
+          moving = true;
+        } else {
+          ls.rgb[i] = targetRgb[i];
+        }
+      }
+      const sDiff = targetStrength - ls.strength;
+      if (Math.abs(sDiff) > 0.002) {
+        ls.strength += sDiff * alpha;
+        moving = true;
+      } else {
+        ls.strength = targetStrength;
+      }
+      if (ls.glint > 0.001) {
+        ls.glint = Math.max(0, ls.glint - dt * 1.9);
+        ls.glintPos += dt * 3.8;
+        if (ls.glint > 0.001) moving = true;
+        else ls.glint = 0;
+      }
+      return moving;
+    }
+
     /** The player, caption and picture boxes, in the player's CSS px. */
     _measure(video, visible) {
       const p = this.player.getBoundingClientRect();
       const box = (r) => ({ x: r.left - p.left, y: r.top - p.top, w: r.width, h: r.height });
       const v = box(video.getBoundingClientRect());
+      // Keep the caption's font size while shrinking away so 2-line capped optics don't pop.
+      const measuredFont = (typeof getComputedStyle === 'function'
+        ? parseFloat(getComputedStyle(this.overlayEl)?.fontSize)
+        : 0) || 0;
+      if (measuredFont > 0) this.lastFont = measuredFont;
       return {
         pr: { w: p.width, h: p.height },
         caption: visible ? box(this.overlayEl.getBoundingClientRect()) : null,
         picture: containRect(v, video.videoWidth, video.videoHeight),
+        font: measuredFont || this.lastFont,
       };
     }
 
@@ -516,8 +660,9 @@ void main() {
       }
 
       const u = this.u;
-      const { picture } = this.geom;
-      const height = 2 * glass.hh;
+      const { picture, font } = this.geom;
+      const { radius, opticH } = cappedLens(glass.hh, font);
+      const ls = this.light;
       gl.viewport(0, 0, pw, ph);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform2f(u.uSize, region.w, region.h);
@@ -525,9 +670,9 @@ void main() {
       gl.uniform4f(u.uPic, picture.x - region.x, picture.y - region.y, picture.w, picture.h);
       gl.uniform2f(u.uCenter, glass.cx - region.x, glass.cy - region.y);
       gl.uniform2f(u.uHalf, glass.hw, glass.hh);
-      gl.uniform1f(u.uRadius, glass.hh); // a pill, like the overlay's border-radius
-      gl.uniform1f(u.uBezel, Math.max(lk.bezel * height, 1));
-      gl.uniform1f(u.uBend, lk.bend * height);
+      gl.uniform1f(u.uRadius, radius);
+      gl.uniform1f(u.uBezel, Math.max(lk.bezel * opticH, 1));
+      gl.uniform1f(u.uBend, lk.bend * opticH);
       gl.uniform1f(u.uZoom, lk.zoom);
       gl.uniform1f(u.uSplit, lk.split);
       gl.uniform1f(u.uSat, lk.sat);
@@ -536,11 +681,16 @@ void main() {
       gl.uniform1f(u.uShine, lk.shine);
       gl.uniform1f(u.uInner, lk.inner);
       gl.uniform1f(u.uShadow, lk.shadow);
+      gl.uniform3f(u.uLightCol, ls.rgb[0], ls.rgb[1], ls.rgb[2]);
+      gl.uniform3f(u.uLightFx, SPEAKER_LIGHT.bezelGlow, SPEAKER_LIGHT.sheen, SPEAKER_LIGHT.ambient);
+      gl.uniform1f(u.uColorStrength, ls.strength);
+      gl.uniform1f(u.uGlint, ls.glint * SPEAKER_LIGHT.glintAmt);
+      gl.uniform1f(u.uGlintPos, ls.glintPos);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
   }
 
-  LiquidGlass.helpers = { stepSpring, containRect, regionAround, nextWake, LENS, LEVEL };
+  LiquidGlass.helpers = { stepSpring, containRect, regionAround, cappedLens, nextWake, LENS, SPEAKER_LIGHT, LEVEL };
 
   globalThis.YTSC = Object.assign(globalThis.YTSC || {}, { LiquidGlass });
   if (typeof module !== 'undefined' && module.exports) module.exports = { LiquidGlass };

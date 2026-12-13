@@ -133,6 +133,10 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay.ytsc-liq
   backdrop-filter: none;
   box-shadow: none;
 }
+/* Glass lens signals speaker turns with a subtle reflected-light shift instead of ">>". */
+#ytsc-overlay.ytsc-liquid .ytsc-speaker {
+  display: none;
+}
 /* The festive hoarfrost would hide the rim's bend; the pixel snow still drifts over the glass. */
 html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay.ytsc-liquid::before {
   display: none;

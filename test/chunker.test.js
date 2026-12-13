@@ -7,7 +7,7 @@ require('../src/core/cue-lookup.js');
 require('../src/core/chunker.js');
 require('../src/core/disfluency.js');
 
-const { Json3Parser, CaptionChunker, Disfluency, cueAtTime } = globalThis.YTSC;
+const { Json3Parser, CaptionChunker, LiveChunker, Disfluency, cueAtTime } = globalThis.YTSC;
 
 const w = (text, startMs, endMs = startMs + 300) => ({ text, startMs, endMs });
 
@@ -498,4 +498,26 @@ test('unpunctuated tracks split full chunks before likely sentence-start capital
     new CaptionChunker().build(pauseBeatsCap, { language: 'vi' })[0].text,
     'trải nghiệm Thế còn'
   );
+});
+
+test('chunks carry deterministic speakerTurn only when speaker markers are present', () => {
+  const solo = new CaptionChunker().build([
+    { text: 'Hello.', startMs: 0, endMs: 400 },
+    { text: 'World.', startMs: 500, endMs: 900 },
+  ]);
+  assert.ok(solo.every((c) => c.speakerTurn === undefined), 'solo tracks leave speakerTurn unset');
+
+  const dialogue = new CaptionChunker().build([
+    { text: 'Welcome.', startMs: 0, endMs: 400, speakerStart: true },
+    { text: 'Today.', startMs: 500, endMs: 800 },
+    { text: 'Thanks.', startMs: 1000, endMs: 1400, speakerStart: true },
+    { text: 'Sure.', startMs: 1600, endMs: 1900, speakerStart: true },
+  ]);
+  assert.deepEqual(dialogue.map((c) => c.speakerTurn), [0, 0, 1, 2]);
+
+  const live = new LiveChunker();
+  assert.equal(live.push(['Hello.'], 0)[0].speakerTurn, undefined, 'solo live chunks stay unmarked');
+  assert.equal(live.push(['>>', 'Hi.'], 100)[0].speakerTurn, 1, 'first switch after prior speech starts turn 1');
+  assert.equal(live.push(['Still', 'here.'], 200)[0].speakerTurn, 1);
+  assert.equal(live.push(['>>', 'Bye.'], 300)[0].speakerTurn, 2);
 });

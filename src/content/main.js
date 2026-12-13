@@ -820,6 +820,7 @@
       this.live?.stop();
       this.live = null;
       this.mode = 'idle';
+      this.overlay.resetSpeaker?.();
       this.overlay.clear();
     }
 
