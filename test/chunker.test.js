@@ -521,3 +521,20 @@ test('chunks carry deterministic speakerTurn only when speaker markers are prese
   assert.equal(live.push(['Still', 'here.'], 200)[0].speakerTurn, 1);
   assert.equal(live.push(['>>', 'Bye.'], 300)[0].speakerTurn, 2);
 });
+
+test('full-width CJK characters count as two columns so Japanese chunks stay balanced', () => {
+  const ja = [
+    w('雨が', 0),
+    w('止むまで', 300),
+    w('ここで', 600),
+    w('静かに', 900),
+    w('月を', 1200),
+    w('待っていよう', 1500),
+  ];
+  const chunks = new CaptionChunker({ strandWords: 0 }).build(ja);
+  assert.ok(chunks.length >= 2, '20 full-width chars exceed the 30-column budget and split cleanly');
+  for (const chunk of chunks) {
+    const cjkCount = [...chunk.text.replace(/\s+/g, '')].length;
+    assert.ok(cjkCount <= 15, `expected <= 15 CJK chars, got ${cjkCount} (${chunk.text})`);
+  }
+});

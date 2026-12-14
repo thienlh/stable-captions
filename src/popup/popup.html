@@ -54,6 +54,11 @@
         <span class="sc-name"><b>Boring</b><small>accessible</small></span>
         <i class="sticker" aria-hidden="true">picked!</i>
       </button>
+      <button class="style-card" data-style="shodo" aria-pressed="false">
+        <div class="pv" data-preview="shodo"></div>
+        <span class="sc-name"><b>Shodō</b><small>brush</small></span>
+        <i class="sticker" aria-hidden="true">picked!</i>
+      </button>
     </section>
 
     <section class="group" data-needs-on>
@@ -70,7 +75,14 @@
       </div>
 
       <div class="row stack">
-        <div class="name"><span id="window-title"></span> <kbd>W</kbd></div>
+        <div class="row-head">
+          <div class="name"><span id="window-title"></span> <kbd>W</kbd></div>
+          <!-- Shodō writing direction: horizontal or vertical right-margin for CJK captions. -->
+          <div class="dir-toggle" id="shodo-direction" role="radiogroup" aria-label="Writing direction" hidden>
+            <button data-shodo-direction="horizontal" role="radio" aria-checked="false" title="Horizontal (横書き)">横</button>
+            <button data-shodo-direction="vertical" role="radio" aria-checked="true" title="Vertical on CJK captions (縦書き)">縦</button>
+          </div>
+        </div>
         <div class="seg" id="window-list" role="group" aria-labelledby="window-title"></div>
       </div>
 
@@ -85,6 +97,11 @@
           <div class="swatches" id="tiktok-color" role="radiogroup" aria-label="Highlight colour" hidden>
             <button class="swatch" data-tiktok-color="pink" role="radio" aria-checked="true"></button>
             <button class="swatch" data-tiktok-color="yellow" role="radio" aria-checked="false"></button>
+          </div>
+          <!-- Shodō's highlight emphasis: ink bloom or traditional bouten sesame dots. -->
+          <div class="swatches" id="shodo-highlight" role="radiogroup" aria-label="Highlight emphasis" hidden>
+            <button class="swatch" data-shodo-highlight="ink" role="radio" aria-checked="true"></button>
+            <button class="swatch" data-shodo-highlight="bouten" role="radio" aria-checked="false"></button>
           </div>
           <button class="switch" id="highlight" role="switch" aria-checked="true" aria-labelledby="highlight-label"></button>
         </div>

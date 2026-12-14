@@ -1,0 +1,1281 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="conductor-embed-aspect" content="1:1">
+<title>Shodō &amp; Eiga — Traditional Japanese Calligraphy Captions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Kaisei+Tokumin:wght@500;700&family=Shippori+Mincho:wght@500;700&family=Yuji+Boku&family=Yuji+Mai&family=Yuji+Syuku&family=Zen+Antique&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: var(--background, light-dark(#f2efe8, #101113));
+    --surface: var(--card, light-dark(#faf8f3, #17181c));
+    --ink: var(--foreground, light-dark(#1a1917, #eceae4));
+    --muted: var(--muted-foreground, light-dark(#6c6860, #949088));
+    --line: var(--border, light-dark(#dfdbd0, #28292f));
+    --accent: var(--primary, light-dark(#9e2f26, #d45b4f));
+    --accent-fg: var(--primary-foreground, #ffffff);
+    --chip: var(--secondary, light-dark(#eae6dc, #222329));
+    --r: var(--radius, 8px);
+    --font-ui: var(--font-sans, "SF Pro Text", system-ui, -apple-system, sans-serif);
+    --font-code: var(--font-mono, ui-monospace, "SF Mono", monospace);
+    color-scheme: light dark;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 13px/1.45 var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .svg-defs {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  /* ---------- Sticky toolbar ---------- */
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: color-mix(in oklab, var(--surface) 92%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+    padding: 10px 14px;
+    display: grid;
+    gap: 8px;
+  }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 11px;
+  }
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-right: auto;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  .brand .jp-sub {
+    font-family: "Yuji Syuku", "Shippori Mincho", serif;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  label.ctrl {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  label.check {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--ink);
+    font-size: 12px;
+    padding: 3px 7px;
+    border-radius: 6px;
+    background: var(--chip);
+    border: 1px solid var(--line);
+    cursor: pointer;
+    user-select: none;
+  }
+  label.check input { margin: 0; accent-color: var(--accent); cursor: pointer; }
+
+  select, button {
+    font: inherit;
+    font-size: 12px;
+    color: var(--ink);
+    background: var(--chip);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 4px 8px;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+  select:hover, button:hover {
+    border-color: color-mix(in oklab, var(--ink) 28%, var(--line));
+  }
+  button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
+    min-width: 64px;
+  }
+  button.primary:hover { filter: brightness(1.06); }
+  button.icon-btn { padding: 4px 7px; }
+  button.active-toggle {
+    background: color-mix(in oklab, var(--accent) 16%, var(--chip));
+    border-color: color-mix(in oklab, var(--accent) 55%, var(--line));
+  }
+
+  .transport {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  input[type="range"] {
+    flex: 1;
+    min-width: 120px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .time {
+    font-family: var(--font-code);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    color: var(--muted);
+    min-width: 78px;
+    text-align: right;
+  }
+
+  .custom-box {
+    display: none;
+    gap: 8px;
+    align-items: center;
+    padding-top: 2px;
+  }
+  .custom-box.open { display: flex; }
+  .custom-box input[type="text"] {
+    flex: 1;
+    font: 13px/1.4 "Yuji Syuku", "Shippori Mincho", var(--font-ui);
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 5px 9px;
+  }
+
+  /* ---------- Grid & Cards ---------- */
+  main {
+    padding: 14px;
+    display: grid;
+    gap: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition: border-color 140ms ease;
+  }
+  .card.focus {
+    grid-column: 1 / -1;
+    border-color: color-mix(in oklab, var(--accent) 55%, var(--line));
+  }
+  .card-top {
+    padding: 9px 11px 4px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .card-title {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    margin-right: auto;
+  }
+  .card-title b { font-size: 13.5px; font-weight: 650; }
+  .card-title .jp {
+    font-family: "Yuji Syuku", "Shippori Mincho", serif;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .card-title .tag {
+    font-family: var(--font-code);
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--chip);
+    color: var(--muted);
+    border: 1px solid var(--line);
+  }
+
+  .pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+  .pill {
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    line-height: 1.3;
+  }
+  .pill:hover { background: var(--chip); color: var(--ink); }
+  .pill.on {
+    background: var(--chip);
+    border-color: var(--line);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .pill-sep {
+    width: 1px;
+    height: 12px;
+    background: var(--line);
+    margin: 0 2px;
+  }
+
+  .card-desc {
+    margin: 0;
+    padding: 2px 11px 9px;
+    color: var(--muted);
+    font-size: 11.8px;
+    line-height: 1.4;
+  }
+  .card .player { margin-top: auto; }
+
+  /* ---------- Atmospheric Cinematic Video Frames ---------- */
+  .player {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    cursor: zoom-in;
+    container-type: size;
+    user-select: none;
+  }
+  .card.focus .player { cursor: zoom-out; }
+  .player-hint {
+    position: absolute;
+    top: 8px;
+    left: 10px;
+    font-family: var(--font-code);
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.72);
+    background: rgba(0, 0, 0, 0.36);
+    padding: 2px 6px;
+    border-radius: 4px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 160ms ease;
+    z-index: 6;
+  }
+  .player:hover .player-hint { opacity: 1; }
+
+  /* Film letterbox vignette subtle polish */
+  .player::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 85% 80% at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.32) 100%);
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  /* Scene 1: Bamboo Mist (竹林の霧 — Kurosawa / Sumi-e moonlit forest) */
+  .scene-bamboo .player {
+    background:
+      radial-gradient(circle at 28% 26%, rgba(235, 240, 234, 0.22) 0%, transparent 32%),
+      radial-gradient(ellipse at 65% 78%, rgba(164, 184, 178, 0.16) 0%, transparent 50%),
+      linear-gradient(175deg, #1b2426 0%, #243030 42%, #13191a 78%, #0a0d0e 100%);
+  }
+  .scene-bamboo .player::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(96deg, transparent 8%, rgba(8, 12, 12, 0.55) 8.4%, rgba(8, 12, 12, 0.55) 9.8%, transparent 10.3%),
+      linear-gradient(92deg, transparent 17%, rgba(8, 12, 12, 0.42) 17.3%, rgba(8, 12, 12, 0.42) 18.2%, transparent 18.6%),
+      linear-gradient(88deg, transparent 41%, rgba(10, 15, 15, 0.22) 41.2%, rgba(10, 15, 15, 0.22) 41.9%, transparent 42.3%),
+      linear-gradient(94deg, transparent 74%, rgba(8, 12, 12, 0.36) 74.2%, rgba(8, 12, 12, 0.36) 75.3%, transparent 75.7%),
+      linear-gradient(89deg, transparent 84%, rgba(8, 12, 12, 0.48) 84.3%, rgba(8, 12, 12, 0.48) 85.6%, transparent 86%),
+      linear-gradient(to top, rgba(6, 9, 10, 0.55), transparent 40%);
+    pointer-events: none;
+  }
+
+  /* Scene 2: Kyoto Winter Snow (雪の京都 — bright overcast legibility test) */
+  .scene-snow .player {
+    background:
+      radial-gradient(ellipse at 36% 24%, rgba(255, 255, 255, 0.92) 0%, transparent 52%),
+      radial-gradient(circle at 72% 48%, rgba(182, 62, 48, 0.24) 0%, transparent 24%),
+      linear-gradient(180deg, #d7dfe6 0%, #eaedf0 48%, #f4f3ef 58%, #cfd4d8 100%);
+  }
+  .scene-snow .player::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(168deg, rgba(28, 30, 34, 0.85) 0 11%, transparent 11.4%),
+      linear-gradient(to top, rgba(40, 44, 50, 0.16), transparent 30%);
+    pointer-events: none;
+  }
+
+  /* Scene 3: Rainy Lantern Alley (雨の路地 — warm chochin dusk) */
+  .scene-lantern .player {
+    background:
+      radial-gradient(circle at 24% 34%, rgba(236, 114, 58, 0.52) 0%, rgba(210, 74, 38, 0.15) 22%, transparent 40%),
+      radial-gradient(circle at 66% 28%, rgba(255, 198, 118, 0.38) 0%, transparent 26%),
+      radial-gradient(ellipse at 24% 88%, rgba(236, 126, 66, 0.26) 0%, transparent 34%),
+      linear-gradient(165deg, #16141a 0%, #241b1c 48%, #100e12 100%);
+  }
+  .scene-lantern .player::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(103deg, transparent 0 42px, rgba(255, 232, 210, 0.04) 42px 43px);
+    pointer-events: none;
+  }
+
+  /* Scene 4: Dusk Sea (夕暮れの海 — golden-hour high contrast) */
+  .scene-dusk .player {
+    background:
+      radial-gradient(circle at 52% 54%, rgba(255, 214, 132, 0.85) 0%, rgba(232, 116, 62, 0.55) 22%, transparent 52%),
+      linear-gradient(180deg, #27324a 0%, #6d4650 32%, #cf6f4a 54%, #26222c 56%, #13141c 100%);
+  }
+
+  /* ---------- Shared Calligraphy Container ---------- */
+  .cap {
+    --base: 6.2cqh;
+    position: absolute;
+    left: 50%;
+    bottom: 8.5%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: 86%;
+    font-size: calc(var(--base) * var(--scale, 1));
+    text-align: center;
+    line-break: strict;
+    word-break: normal;
+    pointer-events: none;
+    display: none;
+    z-index: 3;
+  }
+  .cap.visible { display: block; }
+  .cap .text {
+    position: relative;
+    z-index: 2;
+    display: inline;
+  }
+  .cap .w {
+    transition: opacity 150ms ease, color 150ms ease, filter 180ms ease, text-shadow 150ms ease;
+  }
+  .cap .tcy { text-combine-upright: all; }
+
+  /* Vertical mode (縦書き): right-margin cinema/scroll layout */
+  .card[data-dir="v"] .cap {
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    left: auto;
+    bottom: auto;
+    right: 5%;
+    top: 50%;
+    transform: translateY(-50%);
+    max-width: none;
+    max-height: 82%;
+    text-align: start;
+  }
+
+  /* Carved vermilion Rakkan (落款) seal stamp */
+  .rakkan {
+    display: inline-block;
+    width: 1.05em;
+    height: 1.05em;
+    flex: none;
+    vertical-align: middle;
+    margin-inline-start: 0.42em;
+    opacity: 0.9;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+    transition: opacity 200ms ease, transform 200ms ease;
+  }
+  .card[data-dir="v"] .rakkan {
+    margin-inline-start: 0.48em;
+    margin-block-start: 0;
+  }
+  body.seal-off .rakkan { display: none; }
+
+  /* =========================================================================
+     1. SUMI-EIGA (墨映 · Floating Brush Cinema) — Yuji Syuku, zero box
+     ========================================================================= */
+  .st-sumieiga .cap {
+    font-family: "Yuji Syuku", "Shippori Mincho", "Hiragino Mincho ProN", serif;
+    font-weight: 400;
+    line-height: 1.52;
+    letter-spacing: 0.08em;
+    color: #f8f4ea;
+    padding: 0.35em 0.7em;
+    text-shadow:
+      0 0 0.07em rgba(6, 6, 8, 0.96),
+      0 0.04em 0.14em rgba(0, 0, 0, 0.92),
+      0 0 0.42em rgba(0, 0, 0, 0.72);
+  }
+  .st-sumieiga[data-dir="v"] .cap {
+    padding: 0.65em 0.38em;
+    letter-spacing: 0.1em;
+  }
+  /* Soft organic feathered sumi mist behind the ink (no hard rectangle!) */
+  .st-sumieiga .cap .mist {
+    position: absolute;
+    inset: -0.45em -0.85em;
+    z-index: 0;
+    pointer-events: none;
+    border-radius: 50%;
+    background: radial-gradient(ellipse 68% 64% at 50% 50%, rgba(8, 10, 12, 0.54) 0%, rgba(8, 10, 12, 0.24) 55%, transparent 82%);
+    opacity: 0;
+    transition: opacity 200ms ease;
+  }
+  .st-sumieiga[data-dir="v"] .cap .mist { inset: -0.75em -0.55em; }
+  .st-sumieiga[data-bg="mist"] .cap .mist { opacity: 1; }
+  .st-sumieiga[data-bg="ink"] .cap {
+    color: #161412;
+    text-shadow:
+      0 0 0.12em rgba(248, 244, 234, 0.92),
+      0 0 0.38em rgba(248, 244, 234, 0.78);
+  }
+  .st-sumieiga[data-bg="ink"] .cap .mist {
+    opacity: 1;
+    background: radial-gradient(ellipse 68% 64% at 50% 50%, rgba(248, 244, 234, 0.78) 0%, rgba(248, 244, 234, 0.36) 58%, transparent 85%);
+  }
+
+  .st-sumieiga .cap .spk { opacity: 0.72; }
+  body.hl-ink .st-sumieiga .cap .w { opacity: 0.56; }
+  body.hl-ink .st-sumieiga .cap .w.spoken { opacity: 0.88; }
+  body.hl-ink .st-sumieiga .cap .w.active {
+    opacity: 1;
+    text-shadow:
+      0 0 0.08em rgba(6, 6, 8, 0.98),
+      0 0 0.28em rgba(255, 246, 224, 0.42),
+      0 0.04em 0.16em rgba(0, 0, 0, 0.92);
+  }
+  body.hl-bouten .st-sumieiga .cap .w { opacity: 0.72; }
+  body.hl-bouten .st-sumieiga .cap .w.spoken { opacity: 0.9; }
+  body.hl-bouten .st-sumieiga .cap .w.active {
+    opacity: 1;
+    -webkit-text-emphasis: filled sesame #d94c3d;
+    text-emphasis: filled sesame #d94c3d;
+    -webkit-text-emphasis-position: over right;
+    text-emphasis-position: over right;
+  }
+
+  /* =========================================================================
+     2. BOKU (墨道 · Bold Shodō + Wet Brush Slash) — Yuji Boku + SVG Fude Stroke
+     ========================================================================= */
+  .st-boku .cap {
+    font-family: "Yuji Boku", "Yuji Syuku", serif;
+    font-weight: 400;
+    font-size: calc(var(--base) * var(--scale, 1) * 1.05);
+    line-height: 1.45;
+    letter-spacing: 0.07em;
+    color: #fbf7ee;
+    padding: 0.48em 1.2em;
+    text-shadow:
+      0 0.03em 0.09em rgba(0, 0, 0, 0.88),
+      0 0 0.28em rgba(0, 0, 0, 0.55);
+  }
+  .st-boku[data-dir="v"] .cap {
+    padding: 1.1em 0.52em;
+  }
+  .st-boku .brush-bg {
+    position: absolute;
+    inset: -0.18em -0.45em;
+    width: calc(100% + 0.9em);
+    height: calc(100% + 0.36em);
+    z-index: 0;
+    pointer-events: none;
+    color: rgba(12, 11, 13, 0.84);
+    filter: drop-shadow(0 0.14em 0.45em rgba(0, 0, 0, 0.42));
+  }
+  .st-boku[data-dir="v"] .brush-bg {
+    inset: -0.45em -0.22em;
+    width: calc(100% + 0.44em);
+    height: calc(100% + 0.9em);
+  }
+  .st-boku[data-bg="washi"] .cap {
+    color: #161412;
+    text-shadow: 0 0 0.14em rgba(244, 238, 224, 0.45);
+  }
+  .st-boku[data-bg="washi"] .brush-bg {
+    color: rgba(244, 238, 224, 0.88);
+    filter: drop-shadow(0 0.14em 0.5em rgba(0, 0, 0, 0.32));
+  }
+  .st-boku[data-bg="bare"] .brush-bg { display: none; }
+
+  body.hl-ink .st-boku .cap .w { opacity: 0.62; }
+  body.hl-ink .st-boku .cap .w.spoken { opacity: 0.92; }
+  body.hl-ink .st-boku .cap .w.active {
+    opacity: 1;
+    color: #efd084;
+    text-shadow: 0 0 0.38em rgba(239, 208, 132, 0.35), 0 0.03em 0.1em rgba(0, 0, 0, 0.92);
+  }
+  body.hl-ink .st-boku[data-bg="washi"] .cap .w.active {
+    color: #a82b22;
+    text-shadow: none;
+  }
+  body.hl-bouten .st-boku .cap .w { opacity: 0.72; }
+  body.hl-bouten .st-boku .cap .w.active {
+    opacity: 1;
+    -webkit-text-emphasis: filled sesame #d94c3d;
+    text-emphasis: filled sesame #d94c3d;
+    -webkit-text-emphasis-position: over right;
+    text-emphasis-position: over right;
+  }
+
+  /* =========================================================================
+     3. MAI (舞書 · Flowing Gyōsho Poetry) — Yuji Mai + Wet Ink Bloom (滲み)
+     ========================================================================= */
+  .st-mai .cap {
+    font-family: "Yuji Mai", "Yuji Syuku", serif;
+    font-weight: 400;
+    font-size: calc(var(--base) * var(--scale, 1) * 1.06);
+    line-height: 1.56;
+    letter-spacing: 0.09em;
+    color: #faf6ed;
+    padding: 0.35em 0.75em;
+    text-shadow:
+      0 0 0.08em rgba(6, 6, 8, 0.96),
+      0 0.05em 0.18em rgba(0, 0, 0, 0.9),
+      0 0 0.45em rgba(0, 0, 0, 0.65);
+  }
+  .st-mai[data-dir="v"] .cap {
+    padding: 0.7em 0.4em;
+    letter-spacing: 0.11em;
+  }
+  .st-mai .cap .mist {
+    position: absolute;
+    inset: -0.5em -0.9em;
+    z-index: 0;
+    pointer-events: none;
+    border-radius: 50%;
+    background: radial-gradient(ellipse 68% 64% at 50% 50%, rgba(10, 12, 16, 0.5) 0%, transparent 80%);
+    opacity: 0;
+  }
+  .st-mai[data-bg="mist"] .cap .mist { opacity: 1; }
+  .st-mai[data-bg="sumi"] .cap {
+    color: #181614;
+    text-shadow: 0 0 0.14em rgba(248, 244, 234, 0.92), 0 0 0.4em rgba(248, 244, 234, 0.75);
+  }
+  .st-mai[data-bg="sumi"] .cap .mist {
+    opacity: 1;
+    background: radial-gradient(ellipse 70% 66% at 50% 50%, rgba(248, 244, 234, 0.82) 0%, rgba(248, 244, 234, 0.42) 55%, transparent 84%);
+  }
+  /* Nijimi (滲み): upcoming ink is faint & softly diffused; active phrase blooms crisp */
+  body.hl-ink .st-mai .cap .w {
+    opacity: 0.44;
+    filter: blur(0.45px);
+  }
+  body.hl-ink .st-mai .cap .w.spoken {
+    opacity: 0.86;
+    filter: blur(0);
+  }
+  body.hl-ink .st-mai .cap .w.active {
+    opacity: 1;
+    filter: blur(0);
+    text-shadow:
+      0 0 0.08em rgba(6, 6, 8, 0.96),
+      0 0 0.34em rgba(255, 242, 214, 0.48),
+      0 0.04em 0.18em rgba(0, 0, 0, 0.92);
+  }
+  body.hl-ink .st-mai[data-bg="sumi"] .cap .w.active {
+    color: #0b0a09;
+    text-shadow: 0 0 0.25em rgba(180, 48, 36, 0.26), 0 0 0.14em rgba(248, 244, 234, 0.95);
+  }
+  body.hl-bouten .st-mai .cap .w { opacity: 0.68; }
+  body.hl-bouten .st-mai .cap .w.active {
+    opacity: 1;
+    -webkit-text-emphasis: filled sesame #d94c3d;
+    text-emphasis: filled sesame #d94c3d;
+    -webkit-text-emphasis-position: over right;
+    text-emphasis-position: over right;
+  }
+
+  /* =========================================================================
+     4. TANZAKU (短冊 · Hand-Torn Washi Poetry Slip) — Deckle SVG edge + Gold dust
+     ========================================================================= */
+  .st-tanzaku .cap {
+    --tz-ink: #1b1814;
+    --tz-paper: rgba(242, 234, 216, 0.92);
+    --tz-edge: rgba(154, 134, 102, 0.42);
+    font-family: "Yuji Syuku", "Shippori Mincho", serif;
+    font-weight: 400;
+    line-height: 1.5;
+    letter-spacing: 0.08em;
+    color: var(--tz-ink);
+    padding: 0.48em 0.92em;
+  }
+  .st-tanzaku[data-font="mai"] .cap {
+    font-family: "Yuji Mai", "Yuji Syuku", serif;
+  }
+  .st-tanzaku[data-dir="v"] .cap {
+    padding: 0.85em 0.56em;
+  }
+  /* Torn handmade washi backdrop layer — displaced by SVG filter without blurring text */
+  .st-tanzaku .cap .paper {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-color: var(--tz-paper);
+    /* Subtle sunago (antique gold-leaf dust) sprinkled along top & bottom */
+    background-image:
+      radial-gradient(circle at 18% 14%, rgba(196, 158, 76, 0.48) 0 1.4px, transparent 1.8px),
+      radial-gradient(circle at 82% 20%, rgba(196, 158, 76, 0.36) 0 1.1px, transparent 1.5px),
+      radial-gradient(circle at 68% 82%, rgba(196, 158, 76, 0.42) 0 1.3px, transparent 1.7px),
+      radial-gradient(circle at 26% 86%, rgba(196, 158, 76, 0.3) 0 1px, transparent 1.4px),
+      linear-gradient(180deg, rgba(196, 158, 76, 0.13) 0%, transparent 22%, transparent 78%, rgba(196, 158, 76, 0.11) 100%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)' opacity='0.14'/%3E%3C/svg%3E");
+    border: 1px solid var(--tz-edge);
+    filter: url(#tanzaku-edge) drop-shadow(0 0.18em 0.55em rgba(0, 0, 0, 0.36));
+  }
+  .st-tanzaku[data-paper="sumi"] .cap {
+    --tz-ink: #f4efe2;
+    --tz-paper: rgba(20, 20, 23, 0.88);
+    --tz-edge: rgba(212, 180, 114, 0.32);
+  }
+  body.hl-ink .st-tanzaku .cap .w { opacity: 0.48; }
+  body.hl-ink .st-tanzaku .cap .w.spoken { opacity: 0.84; }
+  body.hl-ink .st-tanzaku .cap .w.active { opacity: 1; }
+  body.hl-bouten .st-tanzaku .cap .w { opacity: 0.66; }
+  body.hl-bouten .st-tanzaku .cap .w.active {
+    opacity: 1;
+    -webkit-text-emphasis: filled sesame #b83227;
+    text-emphasis: filled sesame #b83227;
+    -webkit-text-emphasis-position: over right;
+    text-emphasis-position: over right;
+  }
+  body.hl-bouten .st-tanzaku[data-paper="sumi"] .cap .w.active {
+    -webkit-text-emphasis-color: #e66052;
+    text-emphasis-color: #e66052;
+  }
+
+  /* =========================================================================
+     5. KAISEI-EIGA (海星映画 · Brush-Tipped Cinema Mincho) — Best legibility + brush soul
+     ========================================================================= */
+  .st-kaisei .cap {
+    font-family: "Kaisei Tokumin", "Shippori Mincho", "Hiragino Mincho ProN", serif;
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: 0.06em;
+    color: #f8f5ec;
+    padding: 0.28em 0.65em;
+    text-shadow:
+      0 0 0.08em rgba(6, 6, 8, 0.96),
+      0 0.04em 0.14em rgba(0, 0, 0, 0.92),
+      0 0 0.36em rgba(0, 0, 0, 0.68);
+  }
+  .st-kaisei[data-weight="bold"] .cap { font-weight: 700; }
+  .st-kaisei[data-dir="v"] .cap { padding: 0.6em 0.32em; letter-spacing: 0.08em; }
+  .st-kaisei .cap .mist {
+    position: absolute;
+    inset: -0.4em -0.8em;
+    z-index: 0;
+    pointer-events: none;
+    border-radius: 50%;
+    background: radial-gradient(ellipse 68% 64% at 50% 50%, rgba(8, 10, 14, 0.52) 0%, transparent 80%);
+    opacity: 0;
+  }
+  .st-kaisei[data-bg="mist"] .cap .mist { opacity: 1; }
+  body.hl-ink .st-kaisei .cap .w { opacity: 0.62; }
+  body.hl-ink .st-kaisei .cap .w.spoken { opacity: 0.9; }
+  body.hl-ink .st-kaisei .cap .w.active {
+    opacity: 1;
+    color: #fffef9;
+    text-shadow:
+      0 0 0.08em rgba(6, 6, 8, 0.96),
+      0 0 0.32em rgba(246, 214, 140, 0.45),
+      0 0.04em 0.16em rgba(0, 0, 0, 0.92);
+  }
+  body.hl-bouten .st-kaisei .cap .w { opacity: 0.72; }
+  body.hl-bouten .st-kaisei .cap .w.active {
+    opacity: 1;
+    -webkit-text-emphasis: filled sesame #e65a4c;
+    text-emphasis: filled sesame #e65a4c;
+    -webkit-text-emphasis-position: over right;
+    text-emphasis-position: over right;
+  }
+
+  /* =========================================================================
+     6. KOHAN (古版 · Edo Woodblock Print) — Zen Antique + Kyōkaku Hairline
+     ========================================================================= */
+  .st-kohan .cap {
+    font-family: "Zen Antique", "Shippori Mincho", "Hiragino Mincho ProN", serif;
+    font-weight: 400;
+    line-height: 1.52;
+    letter-spacing: 0.07em;
+    color: #f6f1e4;
+    padding: 0.42em 0.82em;
+    text-shadow:
+      0 0 0.07em rgba(8, 8, 10, 0.94),
+      0 0.04em 0.14em rgba(0, 0, 0, 0.9);
+  }
+  .st-kohan[data-dir="v"] .cap { padding: 0.8em 0.46em; }
+  /* Traditional Edo kyōkaku (double woodblock border: outer thick + inner hairline) */
+  .st-kohan[data-frame="kyokaku"] .cap {
+    background: rgba(14, 13, 12, 0.74);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    box-shadow:
+      inset 0 0 0 1px rgba(246, 241, 228, 0.24),
+      0 0 0 2px rgba(14, 13, 12, 0.74),
+      0 0 0 3.5px rgba(246, 241, 228, 0.58),
+      0 0.25em 0.9em rgba(0, 0, 0, 0.45);
+  }
+  .st-kohan[data-frame="print"] .cap {
+    color: #1c1915;
+    text-shadow: none;
+    background: rgba(244, 236, 220, 0.92);
+    box-shadow:
+      inset 0 0 0 1px rgba(28, 25, 21, 0.34),
+      0 0 0 2px rgba(244, 236, 220, 0.92),
+      0 0 0 3.5px rgba(28, 25, 21, 0.82),
+      0 0.25em 0.9em rgba(0, 0, 0, 0.35);
+  }
+  body.hl-ink .st-kohan .cap .w { opacity: 0.56; }
+  body.hl-ink .st-kohan .cap .w.spoken { opacity: 0.88; }
+  body.hl-ink .st-kohan .cap .w.active { opacity: 1; }
+  body.hl-bouten .st-kohan .cap .w { opacity: 0.7; }
+  body.hl-bouten .st-kohan .cap .w.active {
+    opacity: 1;
+    -webkit-text-emphasis: filled sesame #c94134;
+    text-emphasis: filled sesame #c94134;
+    -webkit-text-emphasis-position: over right;
+    text-emphasis-position: over right;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .cap .w { transition: none; }
+  }
+</style>
+</head>
+<body class="scene-bamboo hl-ink">
+
+<!-- Shared SVG filters for hand-torn washi deckle edges -->
+<svg class="svg-defs" aria-hidden="true">
+  <defs>
+    <filter id="tanzaku-edge" x="-6%" y="-6%" width="112%" height="112%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="3" seed="7" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="4.2" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+</svg>
+
+<header>
+  <div class="bar">
+    <div class="brand">
+      <h1>Shodō &amp; Eiga</h1>
+      <span class="jp-sub">書道・映画字幕の試作</span>
+    </div>
+    <label class="ctrl">Sample
+      <select id="sample">
+        <option value="samurai">侍・雨夜 · Period Cinema (2 speakers)</option>
+        <option value="zen">京都・茶室 · Zen &amp; Silence</option>
+        <option value="modern">現代・日常 · Everyday YouTube</option>
+      </select>
+    </label>
+    <label class="ctrl">Scene
+      <select id="scene">
+        <option value="bamboo">Bamboo Mist (竹林)</option>
+        <option value="snow">Kyoto Snow (Bright test)</option>
+        <option value="lantern">Lantern Rain (雨夜)</option>
+        <option value="dusk">Dusk Sea (夕暮れ)</option>
+      </select>
+    </label>
+    <label class="ctrl">Size
+      <select id="size">
+        <option value="0.78">Small</option>
+        <option value="0.92" selected>Medium</option>
+        <option value="1.08">Large</option>
+        <option value="1.24">XL</option>
+      </select>
+    </label>
+    <label class="ctrl">Emphasis
+      <select id="hl">
+        <option value="ink" selected>Ink bloom (墨の滲み)</option>
+        <option value="bouten">Bouten dots (傍点 ﹅)</option>
+        <option value="off">Pure / Off</option>
+      </select>
+    </label>
+    <label class="check" title="Show carved vermilion rakkan (落款) calligraphy seal stamp">
+      <input type="checkbox" id="sealToggle" checked> Rakkan seal (落款)
+    </label>
+    <button id="toggleCustom" type="button">Edit text</button>
+  </div>
+
+  <div class="custom-box" id="customBox">
+    <input type="text" id="customInput" placeholder="Enter Japanese text (use / to break phrases)" value="雨が止むまで、 / この縁側で / 静かに月を待とう。">
+    <button id="applyCustom" class="primary" type="button">Preview</button>
+    <button id="clearCustom" type="button">Reset</button>
+  </div>
+
+  <div class="transport">
+    <button id="play" class="primary" type="button">Pause</button>
+    <button id="restart" class="icon-btn" type="button" title="Restart">⟲</button>
+    <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek timeline">
+    <span class="time" id="time">0:00 / 0:00</span>
+    <label class="ctrl">Speed
+      <select id="rate">
+        <option value="0.75">0.75×</option>
+        <option value="1" selected>1×</option>
+        <option value="1.25">1.25×</option>
+      </select>
+    </label>
+  </div>
+</header>
+
+<main id="grid"></main>
+
+<script>
+(() => {
+  'use strict';
+
+  // Carved vermilion Rakkan (落款) SVG seals: solid shubun (Speaker 0) vs hollow hakubun (Speaker 1)
+  const SEAL_SHUBUN = `<svg class="rakkan" viewBox="0 0 28 28" aria-hidden="true">
+    <rect x="2" y="2" width="24" height="24" rx="2.5" fill="#b93227"/>
+    <path d="M8 7h12M14 7v14M9 12h10M8.5 17.5h11M7.5 21.5h13" stroke="#f7f1e3" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+  </svg>`;
+  const SEAL_HAKUBUN = `<svg class="rakkan" viewBox="0 0 28 28" aria-hidden="true">
+    <rect x="2.5" y="2.5" width="23" height="23" rx="2.5" fill="rgba(247,241,227,0.14)" stroke="#c83c30" stroke-width="2.1"/>
+    <path d="M8 8.5h12M14 8.5v11.5M9.5 14h9M9 20h10" stroke="#c83c30" stroke-width="1.7" stroke-linecap="round" fill="none"/>
+  </svg>`;
+
+  // Calligraphic wet-ink fude (筆) brush strokes for Boku (horizontal & vertical with dry-brush kasure tails)
+  const BRUSH_H = `<svg class="brush-bg" viewBox="0 0 420 96" preserveAspectRatio="none" aria-hidden="true">
+    <path fill="currentColor" d="M18,22 C58,10 148,13 245,11 C315,10 370,13 402,21 C414,24 416,32 406,36 C394,40 412,48 408,58 C404,69 384,78 355,81 C295,88 180,85 95,86 C52,86 24,82 10,70 C2,62 4,48 11,42 C4,35 8,25 18,22 Z"/>
+    <path fill="currentColor" opacity="0.65" d="M396,29 C408,28 416,30 419,33 C414,35 404,35 395,34 Z M388,69 C402,67 413,70 418,74 C409,77 396,76 385,74 Z M2,48 C9,44 18,45 24,49 C15,52 7,52 2,48 Z"/>
+  </svg>`;
+  const BRUSH_V = `<svg class="brush-bg" viewBox="0 0 96 420" preserveAspectRatio="none" aria-hidden="true">
+    <path fill="currentColor" d="M22,18 C10,58 13,148 11,245 C10,315 13,370 21,402 C24,414 32,416 36,406 C40,394 48,412 58,408 C69,404 78,384 81,355 C88,295 85,180 86,95 C86,52 82,24 70,10 C62,2 48,4 42,11 C35,4 25,8 22,18 Z"/>
+    <path fill="currentColor" opacity="0.65" d="M29,396 C28,408 30,416 33,419 C35,414 35,404 34,395 Z M69,388 C67,402 70,413 74,418 C77,409 76,396 74,385 Z M48,2 C44,9 45,18 49,24 C52,15 52,7 48,2 Z"/>
+  </svg>`;
+
+  const STYLES = [
+    {
+      id: 'sumieiga',
+      name: 'Sumi-Eiga',
+      jp: '墨映',
+      tag: 'Yuji Syuku · Floating',
+      desc: 'Eiga’s pure cinema discipline brushed in Yuji Syuku. Zero box—just warm floating ink, feathered sumi mist, and a carved rakkan seal.',
+      controls: [
+        { attr: 'dir', options: [{ v: 'v', label: '縦 Vert' }, { v: 'h', label: '横 Horiz' }], default: 'v' },
+        { attr: 'bg', options: [{ v: 'bare', label: 'Bare' }, { v: 'mist', label: 'Sumi mist' }, { v: 'ink', label: 'Black ink' }], default: 'mist' },
+      ],
+    },
+    {
+      id: 'boku',
+      name: 'Boku',
+      jp: '墨道',
+      tag: 'Yuji Boku · Brush Slash',
+      desc: 'Muscular, expressive Yuji Boku strokes carried on a single wet-ink fude brush slash with dry-brush kasure bristles at the ends.',
+      controls: [
+        { attr: 'dir', options: [{ v: 'h', label: '横 Horiz' }, { v: 'v', label: '縦 Vert' }], default: 'h' },
+        { attr: 'bg', options: [{ v: 'sumi', label: 'Sumi slash' }, { v: 'washi', label: 'Washi slash' }, { v: 'bare', label: 'Bare' }], default: 'sumi' },
+      ],
+    },
+    {
+      id: 'mai',
+      name: 'Mai',
+      jp: '舞書',
+      tag: 'Yuji Mai · Flowing Gyōsho',
+      desc: 'Sweeping, lyrical gyōsho brush strokes (Yuji Mai) with wet-ink bloom (滲み)—upcoming ink rests faintly diffused and sharpens as spoken.',
+      controls: [
+        { attr: 'dir', options: [{ v: 'v', label: '縦 Vert' }, { v: 'h', label: '横 Horiz' }], default: 'v' },
+        { attr: 'bg', options: [{ v: 'bare', label: 'Moon ink' }, { v: 'mist', label: 'Mist' }, { v: 'sumi', label: 'Sumi ink' }], default: 'bare' },
+      ],
+    },
+    {
+      id: 'tanzaku',
+      name: 'Tanzaku',
+      jp: '短冊',
+      tag: 'Deckle Washi Scroll',
+      desc: 'Traditional hanging poetry slip with SVG hand-torn deckle edges, subtle gold-leaf sunago dust, and a rakkan chop seal.',
+      controls: [
+        { attr: 'dir', options: [{ v: 'v', label: '縦 Vert' }, { v: 'h', label: '横 Horiz' }], default: 'v' },
+        { attr: 'paper', options: [{ v: 'washi', label: 'Washi' }, { v: 'sumi', label: 'Sumi paper' }], default: 'washi' },
+        { attr: 'font', options: [{ v: 'syuku', label: 'Syuku' }, { v: 'mai', label: 'Mai' }], default: 'syuku' },
+      ],
+    },
+    {
+      id: 'kaisei',
+      name: 'Kaisei-Eiga',
+      jp: '海星映画',
+      tag: 'Brush-Mincho Hybrid',
+      desc: 'The daily-driver sweet spot: Kaisei Tokumin keeps authentic brush-tipped terminals and warmth while staying crisp on fast YouTube speech.',
+      controls: [
+        { attr: 'dir', options: [{ v: 'v', label: '縦 Vert' }, { v: 'h', label: '横 Horiz' }], default: 'v' },
+        { attr: 'weight', options: [{ v: 'med', label: 'Medium' }, { v: 'bold', label: 'Bold' }], default: 'med' },
+        { attr: 'bg', options: [{ v: 'bare', label: 'Bare' }, { v: 'mist', label: 'Mist' }], default: 'mist' },
+      ],
+    },
+    {
+      id: 'kohan',
+      name: 'Kohan',
+      jp: '古版',
+      tag: 'Zen Antique · Woodblock',
+      desc: 'Edo woodblock press aesthetic (Zen Antique) with uneven ink weight and an optional double-ruled kyōkaku woodblock border.',
+      controls: [
+        { attr: 'dir', options: [{ v: 'v', label: '縦 Vert' }, { v: 'h', label: '横 Horiz' }], default: 'h' },
+        { attr: 'frame', options: [{ v: 'kyokaku', label: 'Dark block' }, { v: 'print', label: 'Woodblock' }, { v: 'bare', label: 'Bare' }], default: 'kyokaku' },
+      ],
+    },
+  ];
+
+  // ---------- Atmospheric Japanese samples ----------
+  const SAMPLES = {
+    samurai: [
+      { speaker: 0, speakerStart: true, words: ['雨が', '止むまで、', 'ここで', '待とう。'] },
+      { speaker: 1, speakerStart: true, words: ['もう', '23時', 'だ。', '月も', '雲に', '隠れた。'] },
+      { speaker: 0, speakerStart: true, words: ['焦ることは', 'ない。', '風が', '変わるのを', '待てばいい。'] },
+      { speaker: 1, speakerStart: true, words: ['…静かな', '夜だな。', '遠くで', '鐘の音が', '聞こえる。'] },
+      { speaker: 0, speakerStart: true, words: ['夜の', '終わりに、', '道は', 'きっと', '開ける。'] },
+    ],
+    zen: [
+      { speaker: 0, speakerStart: false, words: ['湯気が', 'ゆっくりと', '障子の', '光へ', '溶けてゆく。'] },
+      { speaker: 0, speakerStart: false, words: ['苔の', '庭に', '落ちた', '一葉の', 'もみじ。'] },
+      { speaker: 0, speakerStart: false, words: ['言葉と', '言葉の', 'あいだにある、', '静かな', '「間」。'] },
+      { speaker: 0, speakerStart: false, words: ['ただ', '一杯の', '茶を', '味わう', '朝。'] },
+    ],
+    modern: [
+      { speaker: 0, speakerStart: true, words: ['次の', '電車まで', 'あと', '15分', 'あるから、', 'コーヒー', '買おうか。'] },
+      { speaker: 1, speakerStart: true, words: ['いいね！', 'さっきの', 'カメラの', '設定も', '見直したいし。'] },
+      { speaker: 0, speakerStart: true, words: ['普通の', 'YouTubeでも、', '筆文字の', '字幕って', '意外と', '読みやすいね。'] },
+      { speaker: 1, speakerStart: true, words: ['うん、', '縦書きにすると', '画面の', '邪魔に', 'ならないのが', '最高。'] },
+    ],
+  };
+
+  function buildTimeline(rawChunks) {
+    const chunks = [];
+    let t = 350;
+    for (const item of rawChunks) {
+      const words = [];
+      const startMs = t;
+      for (const text of item.words) {
+        const dur = 280 + [...text].length * 105 + (/[。！？]$/.test(text) ? 320 : /[、，]$/.test(text) ? 160 : 0);
+        words.push({ text, startMs: t, endMs: t + dur });
+        t += dur;
+      }
+      chunks.push({
+        startMs,
+        endMs: t + 580,
+        speaker: item.speaker ?? 0,
+        speakerStart: Boolean(item.speakerStart),
+        words,
+      });
+      t += 620;
+    }
+    return { chunks, duration: t + 500 };
+  }
+
+  function parseCustomText(str) {
+    const clean = str.trim();
+    if (!clean) return null;
+    const parts = clean.split(/[/／\n]+/).map((s) => s.trim()).filter(Boolean);
+    const words = parts.length > 1
+      ? parts
+      : (typeof Intl !== 'undefined' && Intl.Segmenter
+        ? [...new Intl.Segmenter('ja', { granularity: 'word' }).segment(clean)].map((s) => s.segment).filter((s) => s.trim())
+        : clean.split(/\s+/));
+    return buildTimeline([{ speaker: 0, speakerStart: true, words }]);
+  }
+
+  const CJK_RE = /[\u3000-\u30FF\u3400-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/;
+  const TCY_RE = /(\d{2})/g;
+
+  function needsSpaceBetween(prevText, nextText) {
+    const last = [...prevText].pop() || '';
+    const first = [...nextText][0] || '';
+    return !CJK_RE.test(last) && !CJK_RE.test(first);
+  }
+
+  function appendWithTcy(parent, text) {
+    let lastIndex = 0;
+    TCY_RE.lastIndex = 0;
+    let m;
+    while ((m = TCY_RE.exec(text)) !== null) {
+      if (m.index > lastIndex) parent.append(text.slice(lastIndex, m.index));
+      const tcy = document.createElement('span');
+      tcy.className = 'tcy';
+      tcy.textContent = m[1];
+      parent.append(tcy);
+      lastIndex = m.index + m[0].length;
+    }
+    if (lastIndex < text.length) parent.append(text.slice(lastIndex));
+  }
+
+  // ---------- Card Renderer ----------
+  class StyleCard {
+    constructor(style, grid) {
+      this.style = style;
+      this.current = null;
+      this.active = -2;
+      this.spans = [];
+
+      const el = document.createElement('section');
+      el.className = `card st-${style.id}`;
+      el.innerHTML = `
+        <div class="card-top">
+          <div class="card-title">
+            <b></b><span class="jp"></span><span class="tag"></span>
+          </div>
+          <div class="pills"></div>
+        </div>
+        <p class="card-desc"></p>
+        <div class="player">
+          <span class="player-hint">Click to enlarge</span>
+          <div class="cap"></div>
+        </div>
+      `;
+      el.querySelector('b').textContent = style.name;
+      el.querySelector('.jp').textContent = style.jp;
+      el.querySelector('.tag').textContent = style.tag;
+      el.querySelector('.card-desc').textContent = style.desc;
+
+      const pillsEl = el.querySelector('.pills');
+      style.controls.forEach((group, gi) => {
+        if (gi > 0) {
+          const sep = document.createElement('span');
+          sep.className = 'pill-sep';
+          pillsEl.append(sep);
+        }
+        el.dataset[group.attr] = group.default;
+        const buttons = [];
+        group.options.forEach((opt) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `pill${opt.v === group.default ? ' on' : ''}`;
+          btn.textContent = opt.label;
+          btn.addEventListener('click', () => {
+            el.dataset[group.attr] = opt.v;
+            buttons.forEach((b) => b.classList.toggle('on', b === btn));
+            if (group.attr === 'dir' && style.id === 'boku') this._syncBrush();
+          });
+          buttons.push(btn);
+          pillsEl.append(btn);
+        });
+      });
+
+      el.querySelector('.player').addEventListener('click', () => {
+        el.classList.toggle('focus');
+        el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+
+      this.el = el;
+      this.cap = el.querySelector('.cap');
+      grid.append(el);
+    }
+
+    _syncBrush() {
+      const old = this.cap.querySelector('.brush-bg');
+      if (old) old.remove();
+      const wrap = document.createElement('div');
+      wrap.innerHTML = this.el.dataset.dir === 'v' ? BRUSH_V : BRUSH_H;
+      this.cap.prepend(wrap.firstElementChild);
+    }
+
+    reset() {
+      this.current = null;
+      this.active = -2;
+      this.spans = [];
+      this.cap.innerHTML = '';
+      this.cap.classList.remove('visible');
+    }
+
+    render(chunks, t) {
+      const chunk = chunks.find((c) => t >= c.startMs && t < c.endMs) || null;
+      if (chunk !== this.current) this._paint(chunk);
+      if (!chunk) return;
+      let active = -1;
+      for (let i = 0; i < chunk.words.length; i++) {
+        if (chunk.words[i].startMs <= t) active = i;
+        else break;
+      }
+      if (active === this.active) return;
+      this.active = active;
+      this.spans.forEach((span, i) => {
+        span.classList.toggle('active', i === active);
+        span.classList.toggle('spoken', i < active);
+      });
+    }
+
+    _paint(chunk) {
+      this.current = chunk;
+      this.active = -2;
+      this.cap.innerHTML = '';
+      if (!chunk) {
+        this.cap.classList.remove('visible');
+        return;
+      }
+
+      // Style-specific organic backdrop layers
+      if (this.style.id === 'sumieiga' || this.style.id === 'mai' || this.style.id === 'kaisei') {
+        const mist = document.createElement('span');
+        mist.className = 'mist';
+        this.cap.append(mist);
+      } else if (this.style.id === 'boku') {
+        this._syncBrush();
+      } else if (this.style.id === 'tanzaku') {
+        const paper = document.createElement('span');
+        paper.className = 'paper';
+        this.cap.append(paper);
+      }
+
+      const textEl = document.createElement('span');
+      textEl.className = 'text';
+
+      const useBrackets = chunk.speakerStart && (this.style.id === 'sumieiga' || this.style.id === 'kaisei' || this.style.id === 'kohan');
+      if (useBrackets) {
+        const open = document.createElement('span');
+        open.className = 'spk';
+        open.textContent = '「';
+        textEl.append(open);
+      }
+
+      this.spans = chunk.words.map((w, i) => {
+        if (i > 0 && needsSpaceBetween(chunk.words[i - 1].text, w.text)) {
+          textEl.append(' ');
+        }
+        const span = document.createElement('span');
+        span.className = 'w';
+        appendWithTcy(span, w.text);
+        textEl.append(span);
+        return span;
+      });
+
+      if (useBrackets) {
+        const close = document.createElement('span');
+        close.className = 'spk';
+        close.textContent = '」';
+        textEl.append(close);
+      }
+
+      // Carved vermilion rakkan seal at the foot of the last line/column (switches per speaker)
+      const sealWrap = document.createElement('span');
+      sealWrap.innerHTML = chunk.speaker === 1 ? SEAL_HAKUBUN : SEAL_SHUBUN;
+      textEl.append(sealWrap.firstElementChild);
+
+      this.cap.append(textEl);
+
+      this.cap.classList.add('visible');
+    }
+  }
+
+  // ---------- Controller ----------
+  const $ = (id) => document.getElementById(id);
+  const grid = $('grid');
+  const cards = STYLES.map((s) => new StyleCard(s, grid));
+  const state = {
+    t: 550,
+    playing: true,
+    last: performance.now(),
+    rate: 1,
+    duration: 1,
+    chunks: [],
+    custom: null,
+  };
+
+  function loadSample() {
+    const built = state.custom || buildTimeline(SAMPLES[$('sample').value]);
+    state.chunks = built.chunks;
+    state.duration = built.duration;
+    state.t = Math.min(state.t, state.duration);
+    cards.forEach((c) => c.reset());
+    draw();
+  }
+
+  function applyGlobalClasses() {
+    const scene = $('scene').value;
+    const hl = $('hl').value;
+    const seal = $('sealToggle').checked;
+    document.body.className = `scene-${scene} hl-${hl} ${seal ? 'seal-on' : 'seal-off'}`;
+    document.documentElement.style.setProperty('--scale', $('size').value);
+    draw();
+  }
+
+  const fmt = (ms) => {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+
+  function draw() {
+    cards.forEach((c) => c.render(state.chunks, state.t));
+    $('seek').value = Math.round((state.t / state.duration) * 1000);
+    $('time').textContent = `${fmt(state.t)} / ${fmt(state.duration)}`;
+  }
+
+  function setPlaying(on) {
+    state.playing = on;
+    state.last = performance.now();
+    $('play').textContent = on ? 'Pause' : 'Play';
+  }
+
+  function tick(now) {
+    if (state.playing) {
+      state.t += (now - state.last) * state.rate;
+      if (state.t >= state.duration) state.t = 0;
+      draw();
+    }
+    state.last = now;
+    requestAnimationFrame(tick);
+  }
+
+  $('sample').addEventListener('change', () => { state.custom = null; state.t = 400; loadSample(); });
+  $('scene').addEventListener('change', applyGlobalClasses);
+  $('size').addEventListener('change', applyGlobalClasses);
+  $('hl').addEventListener('change', applyGlobalClasses);
+  $('sealToggle').addEventListener('change', applyGlobalClasses);
+  $('rate').addEventListener('change', () => { state.rate = Number($('rate').value); });
+
+  $('play').addEventListener('click', () => setPlaying(!state.playing));
+  $('restart').addEventListener('click', () => { state.t = 350; setPlaying(true); draw(); });
+  $('seek').addEventListener('input', (e) => {
+    state.t = (Number(e.target.value) / 1000) * state.duration;
+    draw();
+  });
+
+  $('toggleCustom').addEventListener('click', () => {
+    const open = $('customBox').classList.toggle('open');
+    $('toggleCustom').classList.toggle('active-toggle', open);
+    if (open) $('customInput').focus();
+  });
+  $('applyCustom').addEventListener('click', () => {
+    const parsed = parseCustomText($('customInput').value);
+    if (!parsed) return;
+    state.custom = parsed;
+    state.t = 350;
+    loadSample();
+    setPlaying(true);
+  });
+  $('clearCustom').addEventListener('click', () => { state.custom = null; state.t = 400; loadSample(); });
+  $('customInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('applyCustom').click(); });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target.closest('input, select, textarea')) return;
+    if (e.code === 'Space') { e.preventDefault(); setPlaying(!state.playing); }
+    if (e.code === 'ArrowLeft') { state.t = Math.max(0, state.t - 2000); draw(); }
+    if (e.code === 'ArrowRight') { state.t = Math.min(state.duration - 1, state.t + 2000); draw(); }
+  });
+
+  applyGlobalClasses();
+  loadSample();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

@@ -27,6 +27,9 @@ test('every window level has a styles.css rule (defaults are the base values)', 
   for (const level of Settings.WINDOWS.boring.levels.filter((l) => l !== '75')) {
     assert.match(css, new RegExp(`data-ytsc-boring-window="${level}"\\]`), `boring ${level}`);
   }
+  for (const level of Settings.WINDOWS.shodo.levels.filter((l) => l !== 'bare')) {
+    assert.match(css, new RegExp(`data-ytsc-shodo-window="${level}"\\]`), `shodo ${level}`);
+  }
 });
 
 test('defaults are valid values, with clean verbatim on', () => {
@@ -36,6 +39,11 @@ test('defaults are valid values, with clean verbatim on', () => {
   assert.ok(Settings.WINDOWS.frosted.levels.includes(d.frostedWindow));
   assert.ok(Settings.WINDOWS.tiktok.levels.includes(d.tiktokWindow));
   assert.ok(Settings.WINDOWS.boring.levels.includes(d.boringWindow));
+  assert.ok(Settings.WINDOWS.shodo.levels.includes(d.shodoWindow));
+  assert.ok(Settings.SHODO_HIGHLIGHTS.includes(d.shodoHighlight));
+  assert.ok(Settings.SHODO_DIRECTIONS.includes(d.shodoDirection));
+  assert.equal(Settings.STYLE_LABELS.shodo, 'Shodō');
+  assert.equal(Settings.highlightSetting('shodo'), 'highlight');
   assert.equal(d.clean, true);
   assert.equal(d.cleanStrict, false, 'strict cleaning is opt-in');
   assert.equal(d.highlight, true);
@@ -81,6 +89,15 @@ test('word highlight off has a styles.css rule that beats both styles', () => {
   assert.match(css, /html\[data-ytsc-highlight="false"\] #ytsc-overlay \.ytsc-word\.ytsc-active/);
   const off = css.indexOf('data-ytsc-highlight="false"');
   assert.ok(off > css.lastIndexOf('html[data-ytsc-style="tiktok"] #ytsc-overlay .ytsc-word.ytsc-active'), 'comes after the Short rule');
+  assert.ok(off > css.lastIndexOf('html[data-ytsc-style="shodo"] #ytsc-overlay .ytsc-word.ytsc-active'), 'comes after the Shodō rule');
+  assert.match(css, /html\[data-ytsc-highlight="false"\] #ytsc-overlay \.ytsc-word\.ytsc-spoken/, 'clears Shodō spoken dimming too');
+});
+
+test('Shodō bouten uses variables and vertical mode stays scoped to CJK captions', () => {
+  assert.match(css, /html\[data-ytsc-shodo-highlight="bouten"\] #ytsc-overlay \{[^}]*--ytsc-shodo-emphasis: filled sesame/);
+  assert.doesNotMatch(css, /data-ytsc-shodo-highlight="bouten"\][^{]*\.ytsc-word/, 'bouten must not outrank highlight off');
+  assert.match(css, /html\[data-ytsc-style="shodo"\]\[data-ytsc-shodo-direction="vertical"\] #ytsc-overlay\[data-ytsc-cjk="true"\] \{[^}]*writing-mode: vertical-rl/);
+  assert.deepEqual(Settings.windowLevels('shodo', true), Settings.WINDOWS.shodo.levels);
 });
 
 test('every style has a label, a tag and window levels', () => {

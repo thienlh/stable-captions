@@ -10,7 +10,8 @@
   const { Settings } = globalThis.YTSC;
   const {
     DEFAULTS, STYLES, SIZES, SIZE_LABELS, WINDOWS, windowLabel, sizeMigration, highlightSetting,
-    TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isFestiveSeason, festiveActive, hasLens, windowLevels, windowShortLabel,
+    TIKTOK_COLORS, TIKTOK_COLOR_LABELS, SHODO_HIGHLIGHTS, SHODO_HIGHLIGHT_LABELS,
+    SHODO_DIRECTIONS, SHODO_DIRECTION_LABELS, isFestiveSeason, festiveActive, hasLens, windowLevels, windowShortLabel,
   } = Settings;
   const api = globalThis.browser ?? globalThis.chrome;
   const lens = hasLens(api.runtime.getManifest?.()); // the Glass lens panel (Safari's build)
@@ -28,6 +29,7 @@
   // A still caption per style: the look, without words changing under the eye.
   // The second word is marked, as the word being spoken.
   const SAMPLE = ['learn', 'something', 'useful'];
+  const SHODO_SAMPLE = ['静かな', '夜', 'に'];
 
   class Preview {
     constructor(el) {
@@ -35,13 +37,26 @@
       this.style = el.dataset.preview;
       const cap = document.createElement('div');
       cap.className = `cap ${this.style}`;
-      SAMPLE.forEach((text, i) => {
-        if (i) cap.append(' ');
-        const span = document.createElement('span');
-        span.className = i === 1 ? 'w cur' : 'w';
-        span.textContent = text;
-        cap.append(span);
-      });
+      if (this.style === 'shodo') {
+        SHODO_SAMPLE.forEach((text, i) => {
+          const span = document.createElement('span');
+          span.className = i === 1 ? 'w cur' : i === 0 ? 'w spoken' : 'w';
+          span.textContent = text;
+          cap.append(span);
+        });
+        const seal = document.createElement('span');
+        seal.className = 'seal';
+        seal.setAttribute('aria-hidden', 'true');
+        cap.append(seal);
+      } else {
+        SAMPLE.forEach((text, i) => {
+          if (i) cap.append(' ');
+          const span = document.createElement('span');
+          span.className = i === 1 ? 'w cur' : 'w';
+          span.textContent = text;
+          cap.append(span);
+        });
+      }
       el.appendChild(cap);
     }
 
@@ -64,6 +79,15 @@
   for (const b of swatches) {
     b.title = TIKTOK_COLOR_LABELS[b.dataset.tiktokColor];
     b.setAttribute('aria-label', b.title);
+  }
+  const shodoHighlights = [...$('shodo-highlight').querySelectorAll('.swatch')];
+  for (const b of shodoHighlights) {
+    b.title = SHODO_HIGHLIGHT_LABELS[b.dataset.shodoHighlight];
+    b.setAttribute('aria-label', b.title);
+  }
+  const shodoDirections = [...$('shodo-direction').querySelectorAll('[data-shodo-direction]')];
+  for (const b of shodoDirections) {
+    b.setAttribute('aria-label', SHODO_DIRECTION_LABELS[b.dataset.shodoDirection]);
   }
   const levels = [...$('clean-level').querySelectorAll('.level')];
   const stickers = [...document.querySelectorAll('.sticker')];
@@ -157,6 +181,26 @@
       b.tabIndex = picked ? 0 : -1; // a radio group is one Tab stop: the picked dot
     }
 
+    // Shodō's paper surface, highlight emphasis (ink bloom vs bouten) and writing direction.
+    const shodoWindow = WINDOWS.shodo.levels.includes(state.shodoWindow) ? state.shodoWindow : DEFAULTS.shodoWindow;
+    const shodoHighlight = SHODO_HIGHLIGHTS.includes(state.shodoHighlight) ? state.shodoHighlight : DEFAULTS.shodoHighlight;
+    const shodoDirection = SHODO_DIRECTIONS.includes(state.shodoDirection) ? state.shodoDirection : DEFAULTS.shodoDirection;
+    document.body.dataset.shodoWindow = shodoWindow;
+    document.body.dataset.shodoHighlight = shodoHighlight;
+    document.body.dataset.shodoDirection = shodoDirection;
+    $('shodo-highlight').hidden = !(state.style === 'shodo' && highlight);
+    for (const b of shodoHighlights) {
+      const picked = b.dataset.shodoHighlight === shodoHighlight;
+      b.setAttribute('aria-checked', String(picked));
+      b.tabIndex = picked ? 0 : -1;
+    }
+    $('shodo-direction').hidden = state.style !== 'shodo';
+    for (const b of shodoDirections) {
+      const picked = b.dataset.shodoDirection === shodoDirection;
+      b.setAttribute('aria-checked', String(picked));
+      b.tabIndex = picked ? 0 : -1;
+    }
+
     previews.forEach((p) => p.apply());
   }
 
@@ -189,6 +233,8 @@
     else if (t.dataset.sizeStep) stepSize(Number(t.dataset.sizeStep));
     else if (t.dataset.window) update({ [WINDOWS[state.style].key]: t.dataset.window });
     else if (t.dataset.tiktokColor) update({ tiktokColor: t.dataset.tiktokColor });
+    else if (t.dataset.shodoHighlight) update({ shodoHighlight: t.dataset.shodoHighlight });
+    else if (t.dataset.shodoDirection) update({ shodoDirection: t.dataset.shodoDirection });
     else if (t.dataset.cleanLevel) update({ cleanStrict: t.dataset.cleanLevel === 'strict' });
     else if (t.id === 'highlight') toggleHighlight();
     else if (t.id === 'clean') update({ clean: !state.clean });
@@ -211,6 +257,8 @@
     next.focus();
   });
   radioKeys($('tiktok-color'), swatches, (b) => ({ tiktokColor: b.dataset.tiktokColor }));
+  radioKeys($('shodo-highlight'), shodoHighlights, (b) => ({ shodoHighlight: b.dataset.shodoHighlight }));
+  radioKeys($('shodo-direction'), shodoDirections, (b) => ({ shodoDirection: b.dataset.shodoDirection }));
   radioKeys($('clean-level'), levels, (b) => ({ cleanStrict: b.dataset.cleanLevel === 'strict' }));
 
   $('status').addEventListener('animationend', (e) => {
