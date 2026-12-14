@@ -288,7 +288,7 @@ body[data-tiktok-color="yellow"] { --tiktok-highlight-color: var(--ytsc-highligh
 }
 .cap.frosted .w { opacity: 0.68; transition: opacity 90ms; }
 .cap.frosted .w.cur { opacity: 1; text-shadow: var(--pv-frosted-glow, 0 0 0.4em rgba(255, 255, 255, 0.45)); }
-/* Glass lens (Safari's build): a CSS likeness of the WebGL glass on the video, a clear
+/* Glass lens: a CSS likeness of the WebGL glass on the video, a clear
    pill with a bright rim lit from the upper left. */
 .pv.lens .cap.frosted,
 body[data-festive="true"] .pv.lens .cap.frosted {

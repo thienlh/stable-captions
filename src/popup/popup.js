@@ -13,7 +13,7 @@
     TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isFestiveSeason, festiveActive, hasLens, windowLevels, windowShortLabel,
   } = Settings;
   const api = globalThis.browser ?? globalThis.chrome;
-  const lens = hasLens(api.runtime.getManifest?.()); // the Glass lens panel (Safari's build)
+  const lens = hasLens(api.runtime.getManifest?.()); // the Glass lens panel
   const store = api.storage.sync ?? api.storage.local; // Safari may lack sync
 
   const state = { ...DEFAULTS };

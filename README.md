@@ -151,7 +151,7 @@ Same keys as YouTube's own captions:
 | `c` | Captions on/off — YouTube's own toggle; the overlay follows the player's CC state |
 | `=` / `+` | Larger caption text (while stable captions are showing) |
 | `-` | Smaller caption text |
-| `w` | Cycle background: frosted panel Clear → Light → Medium → Dark → Solid (Safari: Glass lens first); Short box Off → 25–100% |
+| `w` | Cycle background: frosted panel Glass lens → Clear → Light → Medium → Dark → Solid; Short box Off → 25–100% |
 | `h` | Word highlight on/off — off shows each caption plainly, without marking the spoken word |
 | `Alt+C` / `⌥C` | Switch style: Frosted ↔ Short |
 | `Shift+C` | Clean verbatim on/off — hide fillers and false starts |
@@ -224,21 +224,20 @@ folder. `safari:xcode` stops while `safari/Stable Captions` exists
 signing team is a new extension to Safari (its permissions and settings start over).
 Move `safari/` aside first and pass `DEVELOPMENT_TEAM`.
 
-The Safari build differs in two ways. Its toolbar icon is a monochrome glyph
+The Safari build differs in its toolbar icon: a monochrome glyph
 (`icons/toolbar-*.png`, source in `design/icons/toolbar.svg`) that Safari renders as a
 template image — grey normally, accent-tinted when the extension can run on the tab.
 Chrome and Firefox keep the colour icon. Switched off in the popup (click the TV), the toolbar shows
 `*-off.png` instead: the glyph with a slash on Safari (`design/icons/toolbar-off.svg`),
 a greyed colour icon elsewhere.
 
-And its Frosted panel has one more level, below Clear: **Glass lens**
-(`src/content/liquid-glass.js`, tuned in `playground/liquid-glass.html`), a WebGL2 pill
-whose rim refracts the video under it. It costs a GPU pass per video frame, so only the
-Safari build lists the script, and the popup and `w` offer the level only when the
-manifest does. Without WebGL2, with Reduce Transparency on, when a video frame can't be
-read, or on an HDR video on an HDR display (WebGL can't show HDR brightness, so the glass
-would look like a dim patch), it looks like Clear; `document.documentElement.dataset.ytscGlass`
-says why.
+The Frosted panel's **Glass lens** level (`src/content/liquid-glass.js`, tuned in
+`playground/liquid-glass.html`) draws a refracting pill over the video (WebGL2 on SDR,
+upgrading to a WebGPU `rgba16float` extended-tone-mapping canvas on HDR displays so the
+refracted video stays legible SDR while the glass rim, shine and glint render in true HDR:
+`on (hdr-webgpu)`, with a WebGL2 fallback `on (hdr)`). Without WebGL2, with Reduce
+Transparency or Forced Colors on, or when a video frame can't be read, it looks like Clear;
+`document.documentElement.dataset.ytscGlass` says why.
 
 The zip is for App Store Connect's packager.
 
@@ -272,7 +271,7 @@ Open directly in Chromium (no build step); both run the real `src/core` code:
 - `playground/speaker-marks.html` — ways to handle YouTube's `>>` speaker-change marks
 - `playground/popup-ui.html` — popup designs; A2 is what shipped
 - `playground/disfluency.html` — verbatim vs dimmed vs cleaned fillers/repeats, both styles
-- `playground/liquid-glass.html` — liquid glass caption panel (WebGL2 refraction), A/B against the CSS panel; Lens shipped as Safari's Glass lens panel
+- `playground/liquid-glass.html` — liquid glass caption panel (WebGL2 refraction), A/B against the CSS panel; Lens shipped as the Glass lens panel
 
 Inter is bundled from https://rsms.me/inter (SIL OFL 1.1, see `fonts/Inter-LICENSE.txt`); the popup title uses
 Instrument Serif, latin subset (SIL OFL 1.1, see `fonts/InstrumentSerif-LICENSE.txt`), and the popup's interface

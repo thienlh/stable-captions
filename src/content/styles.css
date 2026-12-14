@@ -94,7 +94,7 @@ html[data-ytsc-size="xxlarge"] #ytsc-overlay { --ytsc-size: 0.048; }
 
 /* Window setting. Set on <html> as variables so every overlay rule (incl. the
    controls-visible one) picks them up without specificity fights. */
-/* Glass lens (Safari's build) is drawn by liquid-glass.js; until it draws, or where it
+/* Glass lens is drawn by liquid-glass.js; until it draws, or where it
    can't, it looks like Clear. */
 html[data-ytsc-frosted-window="lens"] { --ytsc-panel-alpha: 0.12; --ytsc-panel-blur: 10px; }
 html[data-ytsc-frosted-window="clear"] { --ytsc-panel-alpha: 0.12; --ytsc-panel-blur: 10px; }
@@ -110,7 +110,7 @@ html[data-ytsc-boring-window="25"] { --ytsc-boring-alpha: 0.25; }
 html[data-ytsc-boring-window="50"] { --ytsc-boring-alpha: 0.5; }
 html[data-ytsc-boring-window="100"] { --ytsc-boring-alpha: 1; }
 
-/* Glass lens (Frosted panel level, Safari's build, src/content/liquid-glass.js): WebGL
+/* Glass lens (Frosted panel level, src/content/liquid-glass.js): WebGL
    draws the panel as a refracting pill in #ytsc-glass, just under the text. The overlay
    only wears .ytsc-liquid while the glass draws; otherwise the CSS panel above stays. */
 #ytsc-glass {
@@ -295,6 +295,14 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay.ytsc-liq
   /* Filtering individual Short words clips the outline at the word bounds in WebKit. */
   :where(html:not([data-ytsc-style="tiktok"])) .html5-video-player:has(.ytp-hdr-quality-badge) #ytsc-overlay .ytsc-word {
     /* WebKit clips the boost at SDR white when it paints the filter inline. */
+    will-change: filter;
+    filter: brightness(1.3);
+  }
+
+  /* Match the HDR caption lift on the WebGL glass panel: liquid-glass.js toggles
+     .ytsc-glass-hdr in lockstep with dividing the refracted backdrop by 1.3 so
+     the video behind the glass stays SDR while the rim, shine and glint lift. */
+  #ytsc-glass.ytsc-glass-hdr {
     will-change: filter;
     filter: brightness(1.3);
   }

@@ -98,7 +98,7 @@
     DEFAULTS, SIZES, SIZE_LABELS, WINDOWS, STYLES, STYLE_LABELS, windowLabel, sizeMigration, highlightSetting,
     festiveActive, hasLens, windowLevels,
   } = globalThis.YTSC.Settings;
-  const lens = hasLens(api.runtime.getManifest?.()); // the Glass lens panel (Safari's build)
+  const lens = hasLens(api.runtime.getManifest?.()); // the Glass lens panel
   const ATTRS = {
     enabled: 'ytscEnabled',
     style: 'ytscStyle',
