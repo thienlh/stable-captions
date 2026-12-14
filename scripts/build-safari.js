@@ -4,8 +4,6 @@
 // - The toolbar uses the monochrome glyph, which Safari renders as a template image
 //   (grey, or the accent colour when the extension can run on the tab).
 //   background.js swaps it for toolbar-*-off.png (the glyph with a slash) when switched off.
-// - Liquid glass: the Frosted panel is drawn in WebGL (src/content/liquid-glass.js),
-//   which costs a GPU pass per video frame, so it ships on Apple devices only.
 const { stageExtension } = require('./stage-extension.js');
 
 const LIQUID_GLASS = 'src/content/liquid-glass.js';
@@ -23,7 +21,7 @@ function transformManifest(manifest) {
   // MV3 background pages to be non-persistent.
   delete manifest.background.service_worker;
   manifest.background.persistent = false;
-  // Before overlay.js, in the same page world, so the overlay finds YTSC.LiquidGlass.
+  // Ensure liquid-glass.js stays loaded before overlay.js in the same page world.
   const page = manifest.content_scripts.find((script) => script.js.includes('src/content/overlay.js'));
   if (!page.js.includes(LIQUID_GLASS)) page.js.splice(page.js.indexOf('src/content/overlay.js'), 0, LIQUID_GLASS);
 }

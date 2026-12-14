@@ -93,6 +93,7 @@
         "src/content/tap-cache.js",
         "src/content/language-switcher.js",
         "src/content/live-source.js",
+        "src/content/liquid-glass.js",
         "src/content/overlay.js",
         "src/content/main.js"
       ],

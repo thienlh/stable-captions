@@ -5,14 +5,19 @@ const path = require('node:path');
 
 const root = path.join(__dirname, '..');
 const { LiquidGlass } = require('../src/content/liquid-glass.js');
-const { stepSpring, containRect, regionAround, cappedLens, nextWake, LENS, SPEAKER_LIGHT, LEVEL } = LiquidGlass.helpers;
+const { stepSpring, containRect, regionAround, cappedLens, nextWake, LENS, SPEAKER_LIGHT, LEVEL, HDR_BOOST } = LiquidGlass.helpers;
 const { transformManifest, LIQUID_GLASS } = require('../scripts/build-safari.js');
 
 const manifest = () => JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
 const pageScripts = (m) => m.content_scripts.find((s) => s.js.includes('src/content/overlay.js')).js;
 
-test('only the Safari build loads liquid glass, just before the overlay', () => {
-  assert.ok(!pageScripts(manifest()).includes(LIQUID_GLASS), 'Chrome and Firefox (manifest.json) never load it');
+test('manifest.json and the Safari build load liquid glass just before the overlay', () => {
+  const base = manifest();
+  const baseJs = pageScripts(base);
+  assert.equal(baseJs.indexOf(LIQUID_GLASS), baseJs.indexOf('src/content/overlay.js') - 1);
+  assert.equal(base.content_scripts.find((s) => s.js.includes(LIQUID_GLASS)).world, 'MAIN');
+  assert.equal(baseJs.filter((f) => f === LIQUID_GLASS).length, 1, 'listed once');
+
   const safari = manifest();
   transformManifest(safari);
   const js = pageScripts(safari);
@@ -27,17 +32,19 @@ test('the popup and `w` offer Glass lens exactly where the build loads the glass
   require('../src/core/settings.js');
   const { Settings } = globalThis.YTSC;
   assert.equal(Settings.LENS_SCRIPT, LIQUID_GLASS);
-  assert.equal(Settings.hasLens(manifest()), false, 'Chrome and Firefox');
+  assert.equal(Settings.hasLens(manifest()), true, 'Chrome and Firefox');
   const safari = manifest();
   transformManifest(safari);
   assert.equal(Settings.hasLens(safari), true, 'Safari');
+  assert.equal(Settings.hasLens({ content_scripts: [{ js: ['src/content/overlay.js'] }] }), false, 'manifest without glass');
   assert.equal(Settings.hasLens(undefined), false, 'no manifest (tests, old browsers)');
 });
 
-test('the Chrome and Firefox packages leave the liquid glass script out', () => {
-  assert.match(fs.readFileSync(path.join(root, 'scripts/build-chrome.js'), 'utf8'), /exclude: \[LIQUID_GLASS\]/);
+test('the Chrome and Firefox packages include the liquid glass script', () => {
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'scripts/build-chrome.js'), 'utf8'), /LIQUID_GLASS/);
   const { scripts } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.match(scripts['firefox:build'], /--ignore-files .*src\/content\/liquid-glass\.js/);
+  assert.doesNotMatch(scripts['firefox:build'], /liquid-glass\.js/);
+  assert.doesNotMatch(scripts['firefox:lint'], /liquid-glass\.js/);
 });
 
 test('without WebGL2 (or a page) there is no glass, so the CSS panel stays', () => {
@@ -136,6 +143,18 @@ function fakeEnv({ level = 'lens', readyState = 4, hdrDisplay = false, reduceMot
     getExtension: (name) => (name === 'WEBGL_lose_context' ? { loseContext: () => lost.push(canvasRef.canvas) } : null),
   }, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' && /^[A-Z_0-9]+$/.test(k) ? k : () => {}) });
   const canvasRef = {};
+  const gpuRef = { configs: [], draws: 0, imports: [], written: null, destroyed: 0 };
+  const makeWebGPUContext = ({ extended = true } = {}) => {
+    let currentConfig = null;
+    return {
+      configure(cfg) {
+        currentConfig = extended ? cfg : { ...cfg, toneMapping: { mode: 'standard' } };
+        gpuRef.configs.push(cfg);
+      },
+      getConfiguration: () => currentConfig,
+      getCurrentTexture: () => ({ createView: () => ({}) }),
+    };
+  };
   const html = { dataset: { ytscStyle: 'frosted', ytscFrostedWindow: level, ytscEnabled: 'true' } };
   const player = {
     isConnected: true, classList: classList(), getBoundingClientRect: rect(0, 0, 1280, 720),
@@ -150,13 +169,18 @@ function fakeEnv({ level = 'lens', readyState = 4, hdrDisplay = false, reduceMot
     requestVideoFrameCallback: () => 1,
   });
   const frames = [];
+  const hdrMedia = listeners({ matches: hdrDisplay });
+  const forcedColorsMedia = listeners({ matches: false });
+  const reduceTransparencyMedia = listeners({ matches: false });
+  const motionMedia = listeners({ matches: reduceMotion });
+  let webgpuExtended = true;
   Object.assign(globalThis, {
     document: {
       documentElement: html,
       createElement: () => {
         contexts += 1;
         const canvas = listeners({ setAttribute() {}, classList: classList(), style: {}, remove() { canvas.parentNode = null; } });
-        canvas.getContext = () => gl;
+        canvas.getContext = (type) => (type === 'webgpu' ? makeWebGPUContext({ extended: webgpuExtended }) : gl);
         canvasRef.canvas = canvas;
         return canvas;
       },
@@ -165,11 +189,45 @@ function fakeEnv({ level = 'lens', readyState = 4, hdrDisplay = false, reduceMot
     MutationObserver: class { observe() {} disconnect() {} },
     requestAnimationFrame: (fn) => frames.push(fn),
     cancelAnimationFrame: () => {},
-    matchMedia: (q) => ({
-      matches: (hdrDisplay && q === '(dynamic-range: high)') || (reduceMotion && q === '(prefers-reduced-motion: reduce)'),
-    }),
+    matchMedia: (q) => {
+      if (q === '(dynamic-range: high)') return hdrMedia;
+      if (q === '(forced-colors: active)') return forcedColorsMedia;
+      if (q === '(prefers-reduced-transparency: reduce)') return reduceTransparencyMedia;
+      if (q === '(prefers-reduced-motion: reduce)') return motionMedia;
+      return { matches: false };
+    },
     devicePixelRatio: 2,
   });
+  const installWebGPU = ({ extended = true } = {}) => {
+    webgpuExtended = extended;
+    const device = {
+      createShaderModule: () => ({}),
+      createRenderPipeline: () => ({ getBindGroupLayout: () => ({}) }),
+      createSampler: () => ({}),
+      createBuffer: () => ({ destroy: () => { gpuRef.destroyed += 1; } }),
+      createBindGroup: () => ({}),
+      importExternalTexture: (desc) => { gpuRef.imports.push(desc.source); return {}; },
+      createCommandEncoder: () => ({
+        beginRenderPass: () => ({ setPipeline() {}, setBindGroup() {}, draw: () => { gpuRef.draws += 1; }, end() {} }),
+        finish: () => ({}),
+      }),
+      queue: {
+        writeBuffer: (buf, off, data) => { gpuRef.written = new Float32Array(data); },
+        submit() {},
+      },
+      destroy: () => { gpuRef.destroyed += 1; },
+      lost: new Promise(() => {}),
+    };
+    const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { gpu: { requestAdapter: async () => ({ requestDevice: async () => device }) } },
+    });
+    return () => {
+      if (prevDesc) Object.defineProperty(globalThis, 'navigator', prevDesc);
+      else delete globalThis.navigator;
+    };
+  };
   let now = 1000;
   const run = (n = 1) => {
     for (let i = 0; i < n && frames.length; i++) {
@@ -177,7 +235,10 @@ function fakeEnv({ level = 'lens', readyState = 4, hdrDisplay = false, reduceMot
       frames.shift()(now);
     }
   };
-  return { html, player, overlayEl, video, uploads, lost, uniforms, frames, run, canvasRef, contexts: () => contexts };
+  return {
+    html, player, overlayEl, video, uploads, lost, uniforms, frames, run, canvasRef, gpuRef, installWebGPU,
+    hdrMedia, forcedColorsMedia, reduceTransparencyMedia, contexts: () => contexts,
+  };
 }
 
 test('no WebGL context until Glass lens has a caption to draw, and no display frames for nothing', () => {
@@ -243,32 +304,144 @@ test('the glass first comes on with a decoded frame', () => {
   glass.destroy();
 });
 
-test('an HDR video on an HDR display keeps the CSS panel; SDR brings the glass back', () => {
+test('an HDR video on an HDR display draws the glass with HDR panel boost and SDR backdrop compensation', () => {
   const env = fakeEnv({ hdrDisplay: true });
   env.player.hdrBadge = {};
   const glass = new LiquidGlass();
   glass.attach(env.player, env.overlayEl);
-  env.run(30);
-  assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), false);
-  assert.equal(env.contexts(), 0, 'no WebGL context for nothing');
-  assert.match(env.html.dataset.ytscGlass, /^off: HDR video/);
+  env.run(1);
+  assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), true);
+  assert.equal(env.canvasRef.canvas.classList.contains('ytsc-glass-hdr'), true);
+  assert.equal(env.uniforms.uHdrBoost, HDR_BOOST);
+  assert.equal(env.html.dataset.ytscGlass, 'on (hdr)');
 
-  env.player.hdrBadge = null; // an SDR rendition or video
+  // Switching to an SDR rendition drops the HDR lift and redraws even while paused.
+  env.player.hdrBadge = null;
   env.video.fire('resize');
   env.run(1);
   assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), true);
+  assert.equal(env.canvasRef.canvas.classList.contains('ytsc-glass-hdr'), false);
+  assert.equal(env.uniforms.uHdrBoost, 1);
+  assert.equal(env.html.dataset.ytscGlass, 'on');
+
+  // Back on HDR, moving the window to an SDR display drops the lift via matchMedia change.
+  env.player.hdrBadge = {};
+  env.video.fire('resize');
+  env.run(1);
+  assert.equal(env.uniforms.uHdrBoost, HDR_BOOST);
+  env.hdrMedia.matches = false;
+  env.hdrMedia.fire('change');
+  env.run(1);
+  assert.equal(env.canvasRef.canvas.classList.contains('ytsc-glass-hdr'), false);
+  assert.equal(env.uniforms.uHdrBoost, 1);
   assert.equal(env.html.dataset.ytscGlass, 'on');
   glass.destroy();
 });
 
-test('an HDR video on an SDR display still gets the glass', () => {
+test('enabling forced colors while an HDR lens is active falls back to the CSS panel until turned off', () => {
+  const env = fakeEnv({ hdrDisplay: true });
+  env.player.hdrBadge = {};
+  const glass = new LiquidGlass();
+  glass.attach(env.player, env.overlayEl);
+  env.run(1);
+  assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), true);
+  assert.equal(env.canvasRef.canvas.classList.contains('ytsc-glass-hdr'), true);
+  assert.equal(env.uniforms.uHdrBoost, HDR_BOOST);
+
+  env.forcedColorsMedia.matches = true;
+  env.forcedColorsMedia.fire('change');
+  env.run(1);
+  assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), false);
+  assert.equal(env.canvasRef.canvas.classList.contains('ytsc-glass-on'), false);
+  assert.equal(env.canvasRef.canvas.classList.contains('ytsc-glass-hdr'), false);
+  assert.equal(env.html.dataset.ytscGlass, 'off: forced colors');
+
+  env.forcedColorsMedia.matches = false;
+  env.forcedColorsMedia.fire('change');
+  env.run(1);
+  assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), true);
+  assert.equal(env.canvasRef.canvas.classList.contains('ytsc-glass-hdr'), true);
+  assert.equal(env.uniforms.uHdrBoost, HDR_BOOST);
+  assert.equal(env.html.dataset.ytscGlass, 'on (hdr)');
+  glass.destroy();
+});
+
+test('on HDR video, WebGPU upgrades the glass to an rgba16float extended-range canvas and drops CSS brightness clamping', async () => {
+  const env = fakeEnv({ hdrDisplay: true });
+  const restore = env.installWebGPU({ extended: true });
+  try {
+    env.player.hdrBadge = {};
+    const glass = new LiquidGlass();
+    glass.attach(env.player, env.overlayEl);
+    env.run(1); // draws immediately on WebGL2 while WebGPU initializes
+    await new Promise((r) => setTimeout(r, 0));
+    env.run(1); // draws on the upgraded WebGPU HDR canvas
+
+    assert.equal(env.gpuRef.configs[0].format, 'rgba16float');
+    assert.deepEqual(env.gpuRef.configs[0].toneMapping, { mode: 'extended' });
+    assert.equal(env.gpuRef.draws, 1);
+    assert.equal(env.gpuRef.imports[0], env.video);
+    assert.equal(env.gpuRef.written[3], 1, 'HDR specular boost enabled in WGSL');
+    assert.equal(env.canvasRef.canvas.classList.contains('ytsc-glass-hdr'), false, 'no CSS brightness filter on WebGPU HDR canvas');
+    assert.equal(env.html.dataset.ytscGlass, 'on (hdr-webgpu)');
+
+    // Switching to an SDR rendition reconfigures WebGPU to standard tone mapping.
+    env.player.hdrBadge = null;
+    env.video.fire('resize');
+    env.run(1);
+    assert.deepEqual(env.gpuRef.configs.at(-1).toneMapping, { mode: 'standard' });
+    assert.equal(env.gpuRef.written[3], 0, 'SDR mode disables HDR specular boost');
+    assert.equal(env.html.dataset.ytscGlass, 'on');
+
+    glass.destroy();
+    assert.ok(env.gpuRef.destroyed >= 2, 'uniform buffer and device released on destroy');
+  } finally {
+    restore();
+  }
+});
+
+test('when WebGPU lacks extended tone mapping, HDR glass falls back to WebGL2 cleanly', async () => {
+  const env = fakeEnv({ hdrDisplay: true });
+  const restore = env.installWebGPU({ extended: false });
+  try {
+    env.player.hdrBadge = {};
+    const glass = new LiquidGlass();
+    glass.attach(env.player, env.overlayEl);
+    env.run(1);
+    await new Promise((r) => setTimeout(r, 0));
+    env.run(1);
+
+    assert.equal(env.gpuRef.draws, 0);
+    assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), true);
+    assert.equal(glass.canvas.classList.contains('ytsc-glass-hdr'), true);
+    assert.equal(env.html.dataset.ytscGlass, 'on (hdr)');
+    glass.destroy();
+  } finally {
+    restore();
+  }
+});
+
+test('an HDR video on an SDR display gets the glass without HDR boost', () => {
   const env = fakeEnv();
   env.player.hdrBadge = {};
   const glass = new LiquidGlass();
   glass.attach(env.player, env.overlayEl);
   env.run(1);
   assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), true);
+  assert.equal(env.canvasRef.canvas.classList.contains('ytsc-glass-hdr'), false);
+  assert.equal(env.uniforms.uHdrBoost, 1);
+  assert.equal(env.html.dataset.ytscGlass, 'on');
   glass.destroy();
+});
+
+test('styles.css lifts #ytsc-glass.ytsc-glass-hdr by the same brightness factor as HDR_BOOST and HDR captions', () => {
+  const css = fs.readFileSync(path.join(root, 'src/content/styles.css'), 'utf8');
+  const glassMatch = css.match(/#ytsc-glass\.ytsc-glass-hdr\s*\{[^}]*will-change:\s*filter;[^}]*filter:\s*brightness\(([^)]+)\)/);
+  assert.ok(glassMatch, '#ytsc-glass.ytsc-glass-hdr sets will-change: filter and filter: brightness(...)');
+  assert.equal(Number(glassMatch[1]), HDR_BOOST, 'CSS brightness matches shader uHdrBoost compensation');
+  const wordMatch = css.match(/#ytsc-overlay \.ytsc-word\s*\{[^}]*will-change:\s*filter;[^}]*filter:\s*brightness\(([^)]+)\)/);
+  assert.ok(wordMatch);
+  assert.equal(Number(glassMatch[1]), Number(wordMatch[1]), 'glass panel lift matches HDR caption text lift');
 });
 
 test('two-line captions keep the one-line pill corner curve and bezel thickness (cappedLens)', () => {

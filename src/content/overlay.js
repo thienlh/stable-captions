@@ -89,7 +89,7 @@
       this.toastTimer = 0;
       this.lift = 0; // steps up (+) or down (-) from the style's own position
       this.introPending = true; // Short's entrance glow plays once per entry/first show
-      this.glass = null; // liquid glass under the Frosted panel (Safari only, liquid-glass.js)
+      this.glass = null; // liquid glass under the Frosted panel (liquid-glass.js)
     }
 
     mount() {
@@ -272,8 +272,8 @@
     }
 
     /**
-     * Liquid glass is only bundled in the Safari build. Elsewhere, or when it cannot
-     * draw (no WebGL2, reduced transparency), the Frosted panel stays CSS.
+     * Liquid glass draws the Glass lens Frosted panel when WebGL2 is available.
+     * When it cannot draw (no WebGL2, reduced transparency), the Frosted panel stays CSS.
      */
     _attachGlass(player) {
       const LiquidGlass = globalThis.YTSC?.LiquidGlass;

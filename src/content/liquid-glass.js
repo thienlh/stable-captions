@@ -3,19 +3,23 @@
 
   /**
    * The Glass lens Frosted panel (html[data-ytsc-frosted-window="lens"]), drawn as liquid
-   * glass. Safari only: scripts/build-safari.js adds this file to the page scripts, and the
-   * popup and `w` offer the level only in a build that loads it. The overlay asks for it
-   * when YTSC.LiquidGlass exists; whenever it cannot draw, the panel stays CSS (like Clear).
+   * glass. Loaded from manifest.json before overlay.js; the popup and `w` offer the level
+   * whenever the manifest loads it. The overlay asks for it when YTSC.LiquidGlass exists;
+   * whenever it cannot draw, the panel stays CSS (like Clear).
    *
    * For each new video frame, the <video> is uploaded as a WebGL2 texture and a fragment
    * shader draws the glass under the caption text: a pill whose rim bends what lies behind
    * it, splits its colours slightly, catches the light and casts a soft shadow. The text
    * stays DOM.
    *
-   * Colour: WebGL2 in Safari receives SDR video frames as sRGB values whatever the canvas's
-   * colour space (measured), so the canvas stays sRGB to match the picture around it. It
-   * cannot show HDR brightness, so on an HDR video on an HDR display the panel stays CSS:
-   * the glass would sit over the video as a dimmer, flatter patch.
+   * Colour: WebGL2 in Safari/Chrome receives video frames as sRGB values whatever the
+   * canvas's colour space (measured), so the WebGL2 canvas stays sRGB to match the picture
+   * around it. On an HDR video on an HDR display, the glass upgrades to a WebGPU
+   * `rgba16float` canvas with `toneMapping: { mode: 'extended' }` (zero-copy video via
+   * `importExternalTexture`) so the refracted backdrop stays calm SDR while the glass rim,
+   * bevel shine, caustic glow and glint render in true unclamped EDR/HDR above SDR white.
+   * When WebGPU extended tone mapping is unavailable, WebGL2 falls back to the composited
+   * CSS `brightness(1.3)` lift on `#ytsc-glass.ytsc-glass-hdr`.
    *
    * Cost, measured in Safari 27 on an M1 (1080p video, caption strip at 2x): uploading the
    * <video> itself takes ~0.7 ms of main thread a frame (~2 ms with the GPU's part), while
@@ -54,6 +58,7 @@
   };
   const NEUTRAL_LIGHT = [1, 1, 1];
   const LEVEL = 'lens'; // the Frosted window level that is drawn as glass
+  const HDR_BOOST = 1.3; // matches #ytsc-glass.ytsc-glass-hdr and HDR .ytsc-word in styles.css
   const BUCKET = 32; // the canvas grows and shrinks in steps of this many CSS px
   const MAX_SCALE = 2; // device px per CSS px, at most
   const SPRING_OMEGA = 16;
@@ -123,7 +128,7 @@ uniform vec4 uPic;
 uniform vec2 uCenter, uHalf;
 uniform float uRadius, uBezel, uBend, uZoom, uSplit, uSat, uTint, uRim, uShine, uInner, uShadow;
 uniform vec3 uLightCol, uLightFx;
-uniform float uColorStrength, uGlint, uGlintPos;
+uniform float uColorStrength, uGlint, uGlintPos, uHdrBoost;
 out vec4 o;
 
 float box(vec2 p, vec2 b, float r) {
@@ -181,6 +186,11 @@ void main() {
   float innerBand = smoothstep(-uBezel * 0.35, -uBezel * 0.02, d);
   g *= 1.0 - innerBand * uInner * (0.35 + 0.65 * away) * 0.6;
 
+  // On HDR video, CSS lifts #ytsc-glass by brightness(uHdrBoost) into EDR so the glass
+  // panel's highlights match the lifted captions. Scale the refracted backdrop down first
+  // so it stays SDR and dark/midtone scenes match the video around it.
+  g /= uHdrBoost;
+
   vec2 normPos = l / max(uHalf, vec2(1.0));
   float topSheen = 1.0 - smoothstep(-1.0, 0.1, normPos.y);
   float sideBias = 0.52 + 0.48 * clamp(dot(normPos, light), -1.0, 1.0);
@@ -199,7 +209,8 @@ void main() {
 
   // Brief catchlight glint sweeping across the rim on a speaker change.
   if (uGlint > 0.001) {
-    float sweep = exp(-pow((normPos.x - uGlintPos) * 2.4, 2.0));
+    float gx = (normPos.x - uGlintPos) * 2.4;
+    float sweep = exp(-gx * gx);
     float sweepMask = rimLine * 0.62 + fresnel * 0.5 + topSheen * 0.16;
     g += specCol * sweep * sweepMask * uGlint * 0.65;
   }
@@ -212,19 +223,199 @@ void main() {
     g = mix(g, specCol, clamp(shineMask * (1.0 + uGlint * 0.2), 0.0, 1.0));
   }
 
+  // Dither 0.5 LSB when scaling down for HDR headroom to avoid 8-bit banding.
+  if (uHdrBoost > 1.0) {
+    float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+    g += dither / 255.0;
+  }
+
   o = vec4(clamp(g, 0.0, 1.0), 1.0) * mask + outside * (1.0 - mask);
 }`;
 
   const UNIFORMS = ['uTex', 'uSize', 'uScale', 'uPic', 'uCenter', 'uHalf', 'uRadius', 'uBezel', 'uBend', 'uZoom',
     'uSplit', 'uSat', 'uTint', 'uRim', 'uShine', 'uInner', 'uShadow',
-    'uLightCol', 'uLightFx', 'uColorStrength', 'uGlint', 'uGlintPos'];
+    'uLightCol', 'uLightFx', 'uColorStrength', 'uGlint', 'uGlintPos', 'uHdrBoost'];
+
+  // WebGPU HDR shader: renders to an rgba16float extended-tone-mapping canvas so the
+  // refracted video backdrop stays legible SDR (<= 1.0) while the glass rim, sheen,
+  // hairline specular edge and speaker glint push above SDR white into real EDR/HDR.
+  const WGSL = `
+struct Uniforms {
+  sizeScale: vec4f,     // (size.x, size.y, scale, hdr)
+  pic: vec4f,           // (pic.x, pic.y, pic.w, pic.h)
+  centerHalf: vec4f,    // (center.x, center.y, half.x, half.y)
+  lensA: vec4f,         // (radius, bezel, bend, zoom)
+  lensB: vec4f,         // (split, sat, tint, rim)
+  lensC: vec4f,         // (shine, inner, shadow, colorStrength)
+  lightColGlint: vec4f, // (lightCol.r, lightCol.g, lightCol.b, glint)
+  lightFxPos: vec4f,    // (bezelGlow, sheen, ambient, glintPos)
+};
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var uSamp: sampler;
+@group(0) @binding(2) var uTex: texture_external;
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  var pos = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  return vec4f(pos[i], 0.0, 1.0);
+}
+
+fn sdfBox(p: vec2f, b: vec2f, rIn: f32) -> f32 {
+  let r = min(rIn, min(b.x, b.y));
+  let q = abs(p) - b + r;
+  return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+fn back(p: vec2f) -> vec3f {
+  let uv = (p - u.pic.xy) / u.pic.zw;
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec3f(0.0); }
+  let raw = max(textureSampleBaseClampToEdge(uTex, uSamp, uv).rgb, vec3f(0.0));
+  // Softly compress any > 1.0 HDR highlights so the backdrop behind captions stays legible.
+  let over = max(raw - vec3f(1.0), vec3f(0.0));
+  return min(raw, vec3f(1.0)) + over / (1.0 + over * 2.5) * 0.15;
+}
+
+// Convert sRGB-encoded values to linear extended sRGB for the rgba16float swapchain.
+fn srgbToLinear(c: vec3f) -> vec3f {
+  let lo = c / 12.92;
+  let hi = pow(max((c + 0.055) / 1.055, vec3f(0.0)), vec3f(2.4));
+  return select(lo, hi, c > vec3f(0.04045));
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let scale = u.sizeScale.z;
+  let hdr = u.sizeScale.w;
+  let uCenter = u.centerHalf.xy;
+  let uHalf = u.centerHalf.zw;
+  let uRadius = u.lensA.x;
+  let uBezel = u.lensA.y;
+  let uBend = u.lensA.z;
+  let uZoom = u.lensA.w;
+  let uSplit = u.lensB.x;
+  let uSat = u.lensB.y;
+  let uTint = u.lensB.z;
+  let uRim = u.lensB.w;
+  let uShine = u.lensC.x;
+  let uInner = u.lensC.y;
+  let uShadow = u.lensC.z;
+  let uColorStrength = u.lensC.w;
+  let uLightCol = u.lightColGlint.xyz;
+  let uGlint = u.lightColGlint.w;
+  let uLightFx = u.lightFxPos.xyz;
+  let uGlintPos = u.lightFxPos.w;
+
+  let p = pos.xy / scale;
+  let l = p - uCenter;
+  let d = sdfBox(l, uHalf, uRadius);
+
+  let sd = sdfBox(l - vec2f(0.0, uHalf.y * 0.18), uHalf, uRadius);
+  let outside = vec4f(0.0, 0.0, 0.0, uShadow * (1.0 - smoothstep(-uHalf.y * 0.4, uHalf.y * 0.9, sd)));
+  let aa = max(fwidth(d), 1e-4);
+  let mask = 1.0 - smoothstep(-aa, aa, d);
+  if (mask <= 0.0) { return outside; }
+
+  let fr = max(uRadius, min(uBezel, min(uHalf.x, uHalf.y)));
+  let fd = sdfBox(l, uHalf, fr);
+  let way = normalize(vec2f(
+    sdfBox(l + vec2f(0.5, 0.0), uHalf, fr) - fd,
+    sdfBox(l + vec2f(0.0, 0.5), uHalf, fr) - fd
+  ) + 1e-6);
+
+  let x = clamp(-d / uBezel, 0.0, 1.0);
+  let pull = uBend * (1.0 - sqrt(max((2.0 - x) * x, 0.0)));
+  let base = uCenter + l / uZoom - way * pull;
+  let spread = way * pull * uSplit;
+  var g: vec3f;
+  if (dot(spread, spread) * scale * scale > 0.04) {
+    g = vec3f(back(base + spread).r, back(base).g, back(base - spread).b);
+  } else {
+    g = back(base);
+  }
+
+  let lightCol = mix(vec3f(1.0), uLightCol, uColorStrength);
+  let specCol = mix(vec3f(1.0), uLightCol, uColorStrength * 0.52);
+
+  let luma = dot(g, vec3f(0.2126, 0.7152, 0.0722));
+  g = max(mix(vec3f(luma), g, uSat), vec3f(0.0));
+  let glassTint = mix(vec3f(0.06, 0.06, 0.08), uLightCol * 0.28, uLightFx.z * uColorStrength);
+  // Ease the dark tint and inner edge shadow on HDR so the glass stays clear instead of smoky.
+  let effTint = mix(uTint, uTint * 0.5, hdr);
+  let effInner = mix(uInner, uInner * 0.55, hdr);
+  g = mix(g, glassTint, effTint);
+
+  let light = normalize(vec2f(-0.6, -0.8));
+  let lc = dot(way, light);
+  let facing = max(lc, 0.0);
+  let away = max(-lc, 0.0);
+
+  let innerBand = smoothstep(-uBezel * 0.35, -uBezel * 0.02, d);
+  g *= 1.0 - innerBand * effInner * (0.35 + 0.65 * away) * 0.6;
+
+  let normPos = l / max(uHalf, vec2f(1.0));
+  let topSheen = 1.0 - smoothstep(-1.0, 0.1, normPos.y);
+  let sideBias = 0.52 + 0.48 * clamp(dot(normPos, light), -1.0, 1.0);
+  g += lightCol * topSheen * 0.05 * uRim;
+  g += uLightCol * topSheen * sideBias * uLightFx.y * uColorStrength;
+
+  let bevelCurve = pow(max(1.0 - x, 0.0), 2.3);
+  let causticDir = 0.22 + 0.78 * (facing * 0.85 + away * 0.45);
+  g += uLightCol * bevelCurve * causticDir * uLightFx.x * uColorStrength;
+
+  let rimLine = 1.0 - smoothstep(0.0, 1.76, abs(d + 1.76));
+  let fresnel = pow(max(1.0 - x, 0.0), 5.0);
+  let pulseBoost = 1.0 + uGlint * 0.38;
+  g += lightCol * (rimLine * (facing * 0.85 + away * 0.45) + fresnel * (facing * 0.35 + away * 0.15)) * uRim * pulseBoost;
+
+  var sweep = 0.0;
+  var sweepMask = 0.0;
+  if (uGlint > 0.001) {
+    let gx = (normPos.x - uGlintPos) * 2.4;
+    sweep = exp(-gx * gx);
+    sweepMask = rimLine * 0.62 + fresnel * 0.5 + topSheen * 0.16;
+    g += specCol * sweep * sweepMask * uGlint * 0.65;
+  }
+
+  let toLight = abs(way.x + way.y) / 1.41421356;
+  let along = max(-d, 0.0) / (1.22 * sqrt(max(1.0, toLight * 1.4)));
+  var shineMask = 0.0;
+  if (along < 1.0) {
+    shineMask = uShine * pow(min(1.0, toLight * 1.4), 1.5) * (1.0 - pow(max(along, 0.0), 1.5));
+    g = mix(g, specCol, clamp(shineMask * (1.0 + uGlint * 0.2), 0.0, 1.0));
+  }
+
+  // Convert the base glass optics to linear light (sRGB and Display P3 share the same
+  // transfer curve), gently lift the HDR interior to match the surrounding HDR video,
+  // and push only the sharp specular catchlights further into HDR.
+  var lin = srgbToLinear(max(g, vec3f(0.0)));
+  if (hdr > 0.5) {
+    lin *= 1.25;
+    // Soft shoulder on the interior above 1.15 linear so bright scenes stay legible behind text.
+    let over = max(lin - vec3f(1.15), vec3f(0.0));
+    lin = min(lin, vec3f(1.15)) + over / (1.0 + over * 2.0) * 0.25;
+    let lightLin = srgbToLinear(lightCol);
+    let specLin = srgbToLinear(specCol);
+    lin += lightLin * (rimLine * rimLine) * (facing * facing) * uRim * 0.65;
+    lin += specLin * (shineMask * shineMask) * 1.1;
+    if (uGlint > 0.001) {
+      lin += specLin * sweep * sweepMask * uGlint * 1.6;
+    }
+    lin = min(lin, vec3f(2.6));
+  } else {
+    lin = min(lin, vec3f(1.0));
+  }
+  return vec4f(lin, 1.0) * mask + outside * (1.0 - mask);
+}
+`;
 
   const media = (query) => globalThis.matchMedia?.(query) || { matches: false };
 
   class LiquidGlass {
-    /** WebGL2 is there, and the viewer has not asked for less transparency. */
+    /** WebGL2 (or WebGPU) is there, and the viewer has not asked for less transparency. */
     static supported() {
-      if (typeof document === 'undefined' || typeof WebGL2RenderingContext === 'undefined') return false;
+      if (typeof document === 'undefined') return false;
+      if (typeof WebGL2RenderingContext === 'undefined' && !globalThis.navigator?.gpu) return false;
       return !media('(prefers-reduced-transparency: reduce)').matches && !media('(forced-colors: active)').matches;
     }
 
@@ -233,6 +424,10 @@ void main() {
       this.overlayEl = null;
       this.canvas = null;
       this.gl = null;
+      this.gpu = null; // WebGPU HDR backend when available on HDR video
+      this.gpuPending = false;
+      this.gpuFailed = false;
+      this.gpuToken = 0;
       this.failed = false;
       this.on = false; // the overlay wears .ytsc-liquid and the canvas shows
       this.raf = 0;
@@ -251,7 +446,10 @@ void main() {
         this.kick();
       };
       this.reduceMotion = media('(prefers-reduced-motion: reduce)');
+      this.reduceTransparency = media('(prefers-reduced-transparency: reduce)');
+      this.forcedColors = media('(forced-colors: active)');
       this.hdrDisplay = media('(dynamic-range: high)');
+      this.p3Display = media('(color-gamut: p3)');
       this.hdr = null; // whether the video plays as HDR, read again on each kick
       this.speakerSlot = null; // 0 | 1 while speaker turns are active; null = neutral white
       this.hadCaption = false;
@@ -277,6 +475,11 @@ void main() {
         this.observer.observe(document.documentElement, {
           attributes: true, attributeFilter: ['data-ytsc-style', 'data-ytsc-frosted-window', 'data-ytsc-enabled'],
         });
+        // Moving between HDR/SDR or P3/sRGB displays or toggling accessibility preferences updates the glass.
+        for (const mq of [this.hdrDisplay, this.p3Display, this.forcedColors, this.reduceTransparency]) {
+          mq.removeEventListener?.('change', this.onVideo);
+          mq.addEventListener?.('change', this.onVideo);
+        }
       }
       this._place();
       this.kick();
@@ -338,10 +541,16 @@ void main() {
 
     destroy() {
       this._watch(null);
+      for (const mq of [this.hdrDisplay, this.p3Display, this.forcedColors, this.reduceTransparency]) {
+        mq.removeEventListener?.('change', this.onVideo);
+      }
       this._sleep();
       this.observer?.disconnect();
       this.observer = null;
       this._setOn(false);
+      this.gpuToken += 1;
+      this.gpuPending = false;
+      this._dropWebGPU(false);
       this.canvas?.remove();
       // Let the GPU memory go now. Its webglcontextlost comes after this.canvas is cleared,
       // so it is not taken for a failure.
@@ -351,6 +560,94 @@ void main() {
       this.player = this.overlayEl = null;
       this.lastFont = 0;
       this.resetSpeaker();
+    }
+
+    _dropWebGPU(markFailed) {
+      if (markFailed) this.gpuFailed = true;
+      const gpu = this.gpu;
+      if (!gpu) return;
+      this.gpu = null;
+      if (this.canvas === gpu.canvas) {
+        this.canvas.remove();
+        this.canvas = null;
+      }
+      gpu.uniformBuf?.destroy?.();
+      gpu.device?.destroy?.();
+      this.drawn = null;
+    }
+
+    async _initWebGPU() {
+      const gpuApi = globalThis.navigator?.gpu;
+      if (!gpuApi || this.gpu || this.gpuPending || this.gpuFailed) return;
+      this.gpuPending = true;
+      const token = ++this.gpuToken;
+      let device = null;
+      let uniformBuf = null;
+      try {
+        const adapter = await gpuApi.requestAdapter({ powerPreference: 'low-power' });
+        if (!adapter || this.failed || token !== this.gpuToken || !this.player) return;
+        device = await adapter.requestDevice();
+        if (!device || this.failed || token !== this.gpuToken || !this.player) {
+          device?.destroy?.();
+          return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.id = 'ytsc-glass';
+        canvas.setAttribute('aria-hidden', 'true');
+        const context = canvas.getContext('webgpu');
+        if (!context) throw new Error('no WebGPU context');
+        const colorSpace = this.p3Display.matches ? 'display-p3' : 'srgb';
+        context.configure({
+          device,
+          format: 'rgba16float',
+          alphaMode: 'premultiplied',
+          colorSpace,
+          toneMapping: { mode: 'extended' },
+        });
+        if (context.getConfiguration && context.getConfiguration()?.toneMapping?.mode !== 'extended') {
+          throw new Error('extended tone mapping unavailable');
+        }
+        const module = device.createShaderModule({ code: WGSL });
+        const pipeline = device.createRenderPipeline({
+          layout: 'auto',
+          vertex: { module, entryPoint: 'vs' },
+          fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba16float' }] },
+          primitive: { topology: 'triangle-list' },
+        });
+        const sampler = device.createSampler({
+          magFilter: 'linear', minFilter: 'linear',
+          addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
+        });
+        const usage = (globalThis.GPUBufferUsage?.UNIFORM ?? 0x40) | (globalThis.GPUBufferUsage?.COPY_DST ?? 0x08);
+        uniformBuf = device.createBuffer({ size: 128, usage });
+        const gpu = {
+          canvas, device, context, pipeline, sampler, uniformBuf,
+          uniformData: new Float32Array(32), tone: 'extended', colorSpace,
+        };
+        device.lost?.then?.(() => {
+          if (this.gpu === gpu) {
+            this._dropWebGPU(true);
+            this.kick();
+          }
+        });
+        const oldCanvas = this.canvas;
+        const oldGl = this.gl;
+        this.canvas = canvas;
+        this.gl = null;
+        this.gpu = gpu;
+        if (this.on) canvas.classList.add('ytsc-glass-on');
+        this._place();
+        oldCanvas?.remove();
+        oldGl?.getExtension('WEBGL_lose_context')?.loseContext();
+        this.drawn = null;
+        this.kick();
+      } catch {
+        this.gpuFailed = true;
+        uniformBuf?.destroy?.();
+        device?.destroy?.();
+      } finally {
+        if (token === this.gpuToken) this.gpuPending = false;
+      }
     }
 
     _init() {
@@ -419,6 +716,7 @@ void main() {
       this.overlayEl?.classList.toggle('ytsc-liquid', on);
       this.canvas?.classList.toggle('ytsc-glass-on', on);
       if (!on) {
+        this.canvas?.classList.remove('ytsc-glass-hdr');
         this.springs = null;
         this.drawn = null;
         this.uploaded = null;
@@ -501,25 +799,30 @@ void main() {
       const off = { moving: false, playing: false, glass: false };
       // Glass first comes on with a decoded frame to show (HAVE_CURRENT_DATA); once on, it
       // keeps its last frame through a seek rather than flashing back to the CSS panel.
+      const lensSelected = html.dataset.ytscStyle === 'frosted'
+        && html.dataset.ytscFrostedWindow === LEVEL
+        && html.dataset.ytscEnabled !== 'false';
+      if (lensSelected && (this.forcedColors.matches || this.reduceTransparency.matches)) {
+        html.dataset.ytscGlass = this.forcedColors.matches ? 'off: forced colors' : 'off: reduced transparency';
+        this._setOn(false);
+        return off;
+      }
       const wanted = Boolean(el?.isConnected && this.player?.isConnected && video?.videoWidth)
         && (this.on || video.readyState >= 2)
-        && html.dataset.ytscStyle === 'frosted' && html.dataset.ytscFrostedWindow === LEVEL
-        && html.dataset.ytscEnabled !== 'false';
+        && lensSelected;
       if (!wanted) {
         this._setOn(false);
         return off;
       }
       // YouTube shows this badge (the same one styles.css lifts captions on) for an HDR rendition.
       this.hdr ??= Boolean(this.hdrDisplay.matches && this.player.querySelector('.ytp-hdr-quality-badge'));
-      if (this.hdr) {
-        html.dataset.ytscGlass = 'off: HDR video (the glass cannot show HDR brightness)';
-        this._setOn(false);
-        return off;
-      }
       const visible = el.classList.contains('ytsc-visible');
       if (!visible && !this.springs) {
         this._setOn(false);
         return off;
+      }
+      if (this.hdr && !this.gpu && !this.gpuPending && !this.gpuFailed && globalThis.navigator?.gpu) {
+        this._initWebGPU();
       }
       if (!this.canvas) {
         if (!this._init()) return off;
@@ -543,11 +846,12 @@ void main() {
       const { pr } = this.geom;
       const ls = this.light;
       const lightKey = `${ls.rgb[0].toFixed(3)},${ls.rgb[1].toFixed(3)},${ls.rgb[2].toFixed(3)},${ls.strength.toFixed(3)},${ls.glint.toFixed(3)},${ls.glintPos.toFixed(2)}`;
-      const key = `${cx}|${cy}|${hw.toFixed(2)}|${hh.toFixed(2)}|${pr.w}|${pr.h}|${video.currentTime}|${lightKey}`;
+      const key = `${cx}|${cy}|${hw.toFixed(2)}|${hh.toFixed(2)}|${pr.w}|${pr.h}|${video.currentTime}|${lightKey}|${this.hdr ? 1 : 0}|${this.gpu ? 1 : 0}`;
       if (!playing && key === this.drawn) return { moving, playing, glass: true };
       this.drawn = key;
       this._draw(video, playing, { cx, cy, hw, hh }, LENS);
-      if (html.dataset.ytscGlass !== 'on') html.dataset.ytscGlass = 'on';
+      const status = this.hdr ? (this.gpu ? 'on (hdr-webgpu)' : 'on (hdr)') : 'on';
+      if (html.dataset.ytscGlass !== status) html.dataset.ytscGlass = status;
       return { moving, playing, glass: true };
     }
 
@@ -636,11 +940,11 @@ void main() {
     }
 
     _draw(video, playing, glass, lk) {
-      const gl = this.gl;
       const scale = Math.min(globalThis.devicePixelRatio || 1, MAX_SCALE);
       const region = regionAround(glass.cx, glass.cy, glass.hw, glass.hh);
       const pw = Math.round(region.w * scale);
       const ph = Math.round(region.h * scale);
+      if (!pw || !ph) return;
       if (this.canvas.width !== pw || this.canvas.height !== ph) {
         this.canvas.width = pw;
         this.canvas.height = ph;
@@ -648,6 +952,15 @@ void main() {
         this.canvas.style.height = `${region.h}px`;
       }
       this.canvas.style.transform = `translate(${region.x}px, ${region.y}px)`;
+
+      if (this.gpu) {
+        this.canvas.classList.remove('ytsc-glass-hdr');
+        this._drawWebGPU(video, region, scale, glass, lk);
+        return;
+      }
+
+      const gl = this.gl;
+      this.canvas.classList.toggle('ytsc-glass-hdr', Boolean(this.hdr));
 
       // The whole frame, straight from the <video> (Safari's fast path), once per frame.
       // Mid-seek (no frame decoded yet) the texture keeps the last frame, and nothing is
@@ -686,11 +999,78 @@ void main() {
       gl.uniform1f(u.uColorStrength, ls.strength);
       gl.uniform1f(u.uGlint, ls.glint * SPEAKER_LIGHT.glintAmt);
       gl.uniform1f(u.uGlintPos, ls.glintPos);
+      gl.uniform1f(u.uHdrBoost, this.hdr ? HDR_BOOST : 1);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    _drawWebGPU(video, region, scale, glass, lk) {
+      // Mid-seek: keep the previously presented frame until a decoded frame is ready.
+      if (video.readyState < 2) {
+        this.drawn = null;
+        return;
+      }
+      const gpu = this.gpu;
+      const { device, context, pipeline, sampler, uniformBuf, uniformData: d } = gpu;
+      const tone = this.hdr ? 'extended' : 'standard';
+      const colorSpace = this.p3Display.matches ? 'display-p3' : 'srgb';
+      try {
+        if (gpu.tone !== tone || gpu.colorSpace !== colorSpace) {
+          context.configure({
+            device,
+            format: 'rgba16float',
+            alphaMode: 'premultiplied',
+            colorSpace,
+            toneMapping: { mode: tone },
+          });
+          gpu.tone = tone;
+          gpu.colorSpace = colorSpace;
+        }
+        const { picture, font } = this.geom;
+        const { radius, opticH } = cappedLens(glass.hh, font);
+        const ls = this.light;
+        d[0] = region.w; d[1] = region.h; d[2] = scale; d[3] = this.hdr ? 1 : 0;
+        d[4] = picture.x - region.x; d[5] = picture.y - region.y; d[6] = picture.w; d[7] = picture.h;
+        d[8] = glass.cx - region.x; d[9] = glass.cy - region.y; d[10] = glass.hw; d[11] = glass.hh;
+        d[12] = radius; d[13] = Math.max(lk.bezel * opticH, 1); d[14] = lk.bend * opticH; d[15] = lk.zoom;
+        d[16] = lk.split; d[17] = lk.sat; d[18] = lk.tint; d[19] = lk.rim;
+        d[20] = lk.shine; d[21] = lk.inner; d[22] = lk.shadow; d[23] = ls.strength;
+        d[24] = ls.rgb[0]; d[25] = ls.rgb[1]; d[26] = ls.rgb[2]; d[27] = ls.glint * SPEAKER_LIGHT.glintAmt;
+        d[28] = SPEAKER_LIGHT.bezelGlow; d[29] = SPEAKER_LIGHT.sheen; d[30] = SPEAKER_LIGHT.ambient; d[31] = ls.glintPos;
+        device.queue.writeBuffer(uniformBuf, 0, d);
+
+        const extTex = device.importExternalTexture({ source: video, colorSpace: gpu.colorSpace });
+        const bindGroup = device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf } },
+            { binding: 1, resource: sampler },
+            { binding: 2, resource: extTex },
+          ],
+        });
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginRenderPass({
+          colorAttachments: [{
+            view: context.getCurrentTexture().createView(),
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp: 'clear',
+            storeOp: 'store',
+          }],
+        });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bindGroup);
+        pass.draw(3);
+        pass.end();
+        device.queue.submit([encoder.finish()]);
+      } catch (err) {
+        if (err?.name === 'SecurityError') throw err;
+        // Fall back to WebGL2 if WebGPU hits a runtime/device error.
+        this._dropWebGPU(true);
+        this.kick();
+      }
     }
   }
 
-  LiquidGlass.helpers = { stepSpring, containRect, regionAround, cappedLens, nextWake, LENS, SPEAKER_LIGHT, LEVEL };
+  LiquidGlass.helpers = { stepSpring, containRect, regionAround, cappedLens, nextWake, LENS, SPEAKER_LIGHT, LEVEL, HDR_BOOST };
 
   globalThis.YTSC = Object.assign(globalThis.YTSC || {}, { LiquidGlass });
   if (typeof module !== 'undefined' && module.exports) module.exports = { LiquidGlass };

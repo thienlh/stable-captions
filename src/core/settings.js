@@ -52,9 +52,9 @@
   // The popup's level picker has one narrow slot per level.
   const windowShortLabel = (level) => (level === 'lens' ? 'Lens' : windowLabel(level));
 
-  // Glass lens: a Frosted panel below Clear, drawn as refracting liquid glass. Only a build
-  // whose manifest loads the glass script (Safari's, see scripts/build-safari.js) offers it;
-  // elsewhere a saved 'lens' shows as Clear (styles.css).
+  // Glass lens: a Frosted panel below Clear, drawn as refracting liquid glass. A build
+  // offers it whenever its manifest loads the glass script; otherwise a saved 'lens'
+  // shows as Clear (styles.css).
   const LENS_SCRIPT = 'src/content/liquid-glass.js';
   const hasLens = (manifest) => Boolean(manifest?.content_scripts?.some((script) => script.js?.includes(LENS_SCRIPT)));
   /** The window levels to offer for a style, the glass lens first when this build has it. */
