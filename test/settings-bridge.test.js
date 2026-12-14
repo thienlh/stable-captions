@@ -301,3 +301,31 @@ test('`w` cycles through Glass lens, below Clear, only in a build that has the g
   pressW(chrome.keydownHandler);
   assert.equal(chrome.documentElement.dataset.ytscFrostedWindow, 'clear', 'no lens to cycle through');
 });
+
+test('Shodō font loads lazily only when selected, and `w` cycles its paper presets', async () => {
+  const okFetch = () => Promise.resolve({ ok: true, text: () => Promise.resolve('') });
+  const env = load({ root: 'chrome-extension://id/', fetch: okFetch });
+  await flush();
+  await flush();
+  assert.equal(env.nodes.some((n) => n.id === 'ytsc-shodo-font'), false, 'no CJK font loaded for Frosted');
+  assert.equal(env.documentElement.dataset.ytscShodoWindow, 'bare');
+  assert.equal(env.documentElement.dataset.ytscShodoHighlight, 'ink');
+  assert.equal(env.documentElement.dataset.ytscShodoDirection, 'vertical');
+
+  env.onStorageChanged({ style: { newValue: 'shodo' } }, 'sync');
+  const fontNodes = () => env.nodes.filter((n) => n.id === 'ytsc-shodo-font');
+  assert.equal(fontNodes().length, 1, 'Shodō font injected when style activates');
+  assert.match(fontNodes()[0].textContent, /fonts\/YujiSyuku-jp\.woff2/);
+
+  // Switching away and back must not duplicate the @font-face style tag.
+  env.onStorageChanged({ style: { newValue: 'frosted' } }, 'sync');
+  env.onStorageChanged({ style: { newValue: 'shodo' } }, 'sync');
+  assert.equal(fontNodes().length, 1);
+
+  env.keydownHandler({
+    key: 'w', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, repeat: false, target: null,
+    preventDefault() {}, stopImmediatePropagation() {},
+  });
+  assert.equal(env.documentElement.dataset.ytscShodoWindow, 'slash');
+  assert.equal(JSON.parse(env.dispatched.at(-1).detail).text, 'Paper: Slash');
+});

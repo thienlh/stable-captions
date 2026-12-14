@@ -165,3 +165,18 @@ test("popup shows Short's pink/yellow swatches and defaults to pink in every bro
   assert.match(popup, /const tiktokColor = TIKTOK_COLORS\.includes\(state\.tiktokColor\) \? state\.tiktokColor : DEFAULTS\.tiktokColor;/);
   assert.match(popup, /\$\('tiktok-color'\)\.hidden = !\(state\.style === 'tiktok' && highlight && !festive\);/);
 });
+
+test('popup includes Shodō card, highlight swatches, direction toggle, and subsetted preview font', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../src/popup/popup.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../src/popup/popup.css'), 'utf8');
+  assert.match(html, /data-style="shodo"/);
+  assert.match(html, /<b>Shodō<\/b>/);
+  assert.match(html, /id="shodo-highlight"/);
+  assert.match(html, /id="shodo-direction"/);
+  assert.match(css, /YujiSyuku-preview\.woff2/);
+  assert.doesNotMatch(css, /YujiSyuku-jp\.woff2/, 'popup uses the tiny preview subset, not the full CJK font');
+  // Shodō preview variants must use CSS variables on .cap.shodo so .pv.plain always wins on .w/.w.cur.
+  assert.doesNotMatch(css, /body\[data-shodo-[^\]]+\][^{]*\.w\b/, 'no body[data-shodo-*] selector overrides .pv.plain specificity');
+  const plainIndex = css.indexOf('.pv.plain .cap .w');
+  assert.ok(plainIndex > css.indexOf('.cap.shodo .w.cur'), '.pv.plain follows Shodō word rules');
+});

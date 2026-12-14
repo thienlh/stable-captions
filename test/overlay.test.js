@@ -568,3 +568,73 @@ test('without liquid glass (Chrome, Firefox) the overlay keeps its CSS panel', (
   assert.equal(overlay.glass, null);
   overlay.destroy();
 });
+
+test('CJK captions omit inter-word spaces, wrap 2-digit numbers for tate-chu-yoko, and track spoken words', () => {
+  const overlay = new CaptionOverlay();
+  try {
+    overlay.mount();
+    overlay.render({
+      text: 'もう 23時 2026年 雨が 止む',
+      speakerTurn: 1,
+      words: [
+        { text: 'もう', startMs: 0, speakerStart: true },
+        { text: '23時', startMs: 300 },
+        { text: '2026年', startMs: 600 },
+        { text: '雨が', startMs: 900 },
+        { text: '止む', startMs: 1200 },
+      ],
+    }, 650);
+    assert.equal(overlay.el.dataset.ytscCjk, 'true');
+    assert.equal(overlay.el.dataset.ytscSpeaker, '1');
+    assert.equal(overlay.el.dataset.ytscSpeakerStart, 'true');
+    assert.equal(overlay.el.textContent, '>> もう23時2026年雨が止む', 'no spaces inserted between adjacent CJK tokens');
+    // 23 wraps in .ytsc-tcy; 2026 stays plain text.
+    const tcySpans = overlay.spans[1].children.filter((c) => c.className === 'ytsc-tcy');
+    assert.equal(tcySpans.length, 1);
+    assert.equal(tcySpans[0].textContent, '23');
+    assert.equal(overlay.spans[2].children.filter((c) => c.className === 'ytsc-tcy').length, 0);
+    // Highlight at 650ms marks 0 and 1 as spoken, 2 as active, 3 and 4 as upcoming.
+    assert.equal(overlay.spans[0].classList.contains('ytsc-spoken'), true);
+    assert.equal(overlay.spans[1].classList.contains('ytsc-spoken'), true);
+    assert.equal(overlay.spans[2].classList.contains('ytsc-active'), true);
+    assert.equal(overlay.spans[2].classList.contains('ytsc-spoken'), false);
+    assert.equal(overlay.spans[3].classList.contains('ytsc-spoken'), false);
+
+    // Non-CJK captions clear data-ytsc-cjk and keep normal word spaces.
+    overlay.render({
+      text: 'YouTube AI 23',
+      words: [{ text: 'YouTube', startMs: 0 }, { text: 'AI', startMs: 300 }, { text: '23', startMs: 600 }],
+    }, 0);
+    assert.equal(overlay.el.dataset.ytscCjk, undefined);
+    assert.equal(overlay.el.textContent, 'YouTube AI 23');
+    assert.equal(overlay.spans[2].children.length, 0, 'non-CJK digits do not get tcy spans');
+  } finally {
+    overlay.destroy();
+  }
+});
+
+test('vertical Shodō pins the bottom resting-position guide and computes downward lift from center', () => {
+  const overlay = new CaptionOverlay();
+  player.clientHeight = 500;
+  try {
+    root.dataset.ytscStyle = 'shodo';
+    root.dataset.ytscShodoDirection = 'vertical';
+    overlay.mount();
+    overlay.el.offsetWidth = 56;
+    overlay.el.offsetHeight = 200;
+    overlay.render({ text: '静かな夜', words: [{ text: '静かな', startMs: 0 }, { text: '夜', startMs: 400 }] }, 0);
+    assert.equal(overlay.guideState, 'pinned', 'vertical CJK Shodō suppresses the bottom horizontal guide');
+    // Centered at 250px with 100px half-height and 8px inset -> 142px room / 25px step -> -6 steps.
+    assert.equal(overlay.getMinLift(), -6);
+    overlay.el.offsetHeight = 400;
+    // 250 - 200 - 8 = 42px room / 25px step -> -2 steps.
+    assert.equal(overlay.getMinLift(), -2);
+    overlay.el.offsetHeight = 490;
+    assert.equal(overlay.getMinLift(), 0);
+  } finally {
+    delete root.dataset.ytscStyle;
+    delete root.dataset.ytscShodoDirection;
+    delete player.clientHeight;
+    overlay.destroy();
+  }
+});

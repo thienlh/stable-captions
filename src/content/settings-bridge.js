@@ -69,6 +69,21 @@
   }`;
   document.documentElement.appendChild(font);
 
+  // Loaded only when the Shodō style is selected, so other styles pay no font memory.
+  let shodoFont = null;
+  const ensureShodoFont = () => {
+    if (shodoFont) return;
+    shodoFont = document.createElement('style');
+    shodoFont.id = 'ytsc-shodo-font';
+    shodoFont.textContent = `@font-face {
+      font-family: "YTSC Shodo";
+      src: url("${api.runtime.getURL('fonts/YujiSyuku-jp.woff2')}") format("woff2");
+      font-weight: 400;
+      font-display: swap;
+    }`;
+    document.documentElement.appendChild(shodoFont);
+  };
+
   // styles.css is also listed in the manifest, but Safari sometimes stops applying
   // manifest CSS (until a full restart) while the scripts keep running: the overlay
   // then renders unstyled, behind the video. A page stylesheet doesn't depend on that.
@@ -110,7 +125,10 @@
     frostedWindow: 'ytscFrostedWindow',
     tiktokWindow: 'ytscTiktokWindow',
     boringWindow: 'ytscBoringWindow',
+    shodoWindow: 'ytscShodoWindow',
     tiktokColor: 'ytscTiktokColor',
+    shodoHighlight: 'ytscShodoHighlight',
+    shodoDirection: 'ytscShodoDirection',
     festive: 'ytscFestive',
   };
   const current = { ...DEFAULTS };
@@ -133,6 +151,7 @@
         }
       }
     }
+    if (current.style === 'shodo') ensureShodoFont();
   };
 
   // Every look setting starts at its default. The master switch does not: until it

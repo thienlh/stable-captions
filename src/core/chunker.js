@@ -133,6 +133,22 @@
     return starts.size ? starts : null;
   }
 
+  // Full-width CJK glyphs take roughly two Latin columns on screen, and adjacent
+  // CJK tokens do not get a space between them when rendered.
+  const CJK_CHAR = /[\u3000-\u30FF\u3400-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/u;
+
+  function visualLength(text) {
+    let n = 0;
+    for (const ch of String(text || '')) n += CJK_CHAR.test(ch) ? 2 : 1;
+    return n;
+  }
+
+  function needsSpace(prev, next) {
+    const a = [...String(prev || '')].pop() || '';
+    const b = [...String(next || '')][0] || '';
+    return !(CJK_CHAR.test(a) || CJK_CHAR.test(b));
+  }
+
   /** Approximate spoken duration of a word in ms, for detecting pauses hidden by stretched ASR endMs. */
   function estimatedSpokenMs(text) {
     const len = String(text || '').replace(/[^\p{L}\p{N}]/gu, '').length;
@@ -313,9 +329,15 @@
       return best;
     }
 
-    /** Characters on screen, spaces included. */
+    /** Visual character columns on screen (full-width CJK counts as 2), spaces included. */
     _length(words) {
-      return words.reduce((n, w) => n + w.text.length + (w.speakerStart ? 3 : 0) + 1, -1);
+      let n = 0;
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (i > 0 && needsSpace(words[i - 1].text, w.text)) n += 1;
+        n += visualLength(w.text) + (w.speakerStart ? 3 : 0);
+      }
+      return n;
     }
 
     _endsClause(word) {

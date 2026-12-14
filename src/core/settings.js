@@ -6,9 +6,9 @@
    * keys, defaults, allowed values and the labels people see.
    * Single responsibility: data only, no storage or DOM.
    */
-  const STYLES = ['frosted', 'tiktok', 'boring']; // "tiktok" is the internal key of the style shown as "Short"
-  const STYLE_LABELS = { frosted: 'Frosted', tiktok: 'Short', boring: 'Boring' };
-  const STYLE_TAGS = { frosted: 'calm', tiktok: 'fun', boring: 'for accessibility' };
+  const STYLES = ['frosted', 'tiktok', 'boring', 'shodo']; // "tiktok" is the internal key of the style shown as "Short"
+  const STYLE_LABELS = { frosted: 'Frosted', tiktok: 'Short', boring: 'Boring', shodo: 'Shodō' };
+  const STYLE_TAGS = { frosted: 'calm', tiktok: 'fun', boring: 'for accessibility', shodo: 'brush' };
 
   const SIZES = ['tiny', 'xsmall', 'small', 'medium', 'large', 'xlarge', 'xxlarge'];
   const SIZE_LABELS = {
@@ -44,9 +44,11 @@
     frosted: { key: 'frostedWindow', levels: ['clear', 'light', 'medium', 'dark', 'solid'], label: 'Frosted panel' },
     tiktok: { key: 'tiktokWindow', levels: ['off', '25', '50', '75', '100'], label: 'Background' },
     boring: { key: 'boringWindow', levels: ['25', '50', '75', '100'], label: 'Background' },
+    shodo: { key: 'shodoWindow', levels: ['bare', 'slash', 'washi'], label: 'Paper' },
   };
   const WINDOW_LABELS = {
     lens: 'Glass lens', clear: 'Clear', light: 'Light', medium: 'Medium', dark: 'Dark', solid: 'Solid', off: 'Off',
+    bare: 'Bare', slash: 'Slash', washi: 'Washi',
   };
   const windowLabel = (level) => WINDOW_LABELS[level] || `${level}%`;
   // The popup's level picker has one narrow slot per level.
@@ -71,6 +73,13 @@
   const TIKTOK_COLORS = ['pink', 'yellow'];
   const TIKTOK_COLOR_LABELS = { pink: 'Pink', yellow: 'Yellow' };
 
+  // Shodō's highlight emphasis (ink bloom vs traditional bouten sesame dots) and
+  // writing direction (vertical right-margin for CJK tracks, or horizontal).
+  const SHODO_HIGHLIGHTS = ['ink', 'bouten'];
+  const SHODO_HIGHLIGHT_LABELS = { ink: 'Ink bloom', bouten: 'Bouten dots' };
+  const SHODO_DIRECTIONS = ['horizontal', 'vertical'];
+  const SHODO_DIRECTION_LABELS = { horizontal: 'Horizontal', vertical: 'Vertical' };
+
   // The festive theme dresses the popup (snow and fairy lights on the TV, snow in the
   // backdrop, a "ho ho!" sticker) and the Frosted and Short captions (leaving Boring
   // alone). One setting, on by default, active from 1 December to 1 January (local time).
@@ -85,13 +94,16 @@
   const DEFAULTS = {
     enabled: true,
     style: 'frosted', size: 'medium', clean: true, cleanStrict: false, highlight: true, boringHighlight: false,
-    frostedWindow: 'medium', tiktokWindow: 'off', boringWindow: '75', tiktokColor: 'pink', festive: true,
+    frostedWindow: 'medium', tiktokWindow: 'off', boringWindow: '75', shodoWindow: 'bare',
+    tiktokColor: 'pink', shodoHighlight: 'ink', shodoDirection: 'vertical', festive: true,
   };
 
   const Settings = {
     STYLES, STYLE_LABELS, STYLE_TAGS, SIZES, SIZE_LABELS, SIZE_VALUES, WINDOWS, WINDOW_LABELS, DEFAULTS, windowLabel,
     LENS_SCRIPT, hasLens, windowLevels, windowShortLabel,
-    sizeMigration, highlightSetting, TIKTOK_COLORS, TIKTOK_COLOR_LABELS, isFestiveSeason, festiveActive,
+    sizeMigration, highlightSetting, TIKTOK_COLORS, TIKTOK_COLOR_LABELS,
+    SHODO_HIGHLIGHTS, SHODO_HIGHLIGHT_LABELS, SHODO_DIRECTIONS, SHODO_DIRECTION_LABELS,
+    isFestiveSeason, festiveActive,
   };
 
   globalThis.YTSC = Object.assign(globalThis.YTSC || {}, { Settings });

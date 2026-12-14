@@ -2,6 +2,10 @@
   'use strict';
 
   const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u;
+  const CJK_CHAR = /[\u3000-\u30FF\u3400-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/u;
+  const CJK_SCRIPT = /[\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF]/u;
+  const HAS_TCY = /(?<!\d)\d{2}(?!\d)/;
+  const TCY_DIGITS = /(?<!\d)(\d{2})(?!\d)/g;
   // Match styles.css: 8px player-edge inset, 5%-of-player-height lift steps, 44px control clearance.
   const EDGE_INSET = 8;
   const LIFT_STEP_RATIO = 0.05;
@@ -43,25 +47,55 @@
     ? document.createElementNS(SVG_NS, tag)
     : document.createElement(tag));
 
+  const needsSpace = (prev, next) => {
+    const a = [...String(prev || '')].pop() || '';
+    const b = [...String(next || '')][0] || '';
+    return !(CJK_CHAR.test(a) || CJK_CHAR.test(b));
+  };
+
+  function appendPlainText(span, text, cjk) {
+    if (!cjk || !HAS_TCY.test(text)) {
+      span.appendChild(document.createTextNode(text));
+      return;
+    }
+    TCY_DIGITS.lastIndex = 0;
+    let end = 0;
+    let m;
+    while ((m = TCY_DIGITS.exec(text)) !== null) {
+      if (m.index > end) span.appendChild(document.createTextNode(text.slice(end, m.index)));
+      const tcy = document.createElement('span');
+      tcy.className = 'ytsc-tcy';
+      tcy.textContent = m[1];
+      span.appendChild(tcy);
+      end = m.index + m[0].length;
+    }
+    if (end < text.length) span.appendChild(document.createTextNode(text.slice(end)));
+  }
+
   // Keep emoji sequences intact and give only those glyphs the system emoji font.
+  // In CJK captions, also wrap standalone 2-digit numbers for vertical tate-chu-yoko.
   // The outer word span still owns timing, highlighting, and line wrapping.
-  function paintWord(span, text) {
+  function paintWord(span, text, cjk = false) {
     if (!EMOJI.test(text)) {
-      span.textContent = text;
+      if (!cjk || !HAS_TCY.test(text)) {
+        span.textContent = text;
+        return;
+      }
+      appendPlainText(span, text, true);
       return;
     }
     graphemes ||= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
     let end = 0;
     for (const { segment, index } of graphemes.segment(text)) {
       if (!EMOJI.test(segment)) continue;
-      if (index > end) span.appendChild(document.createTextNode(text.slice(end, index)));
+      if (index > end) appendPlainText(span, text.slice(end, index), cjk);
       const emoji = document.createElement('span');
       emoji.className = 'ytsc-emoji';
       emoji.textContent = segment;
       span.appendChild(emoji);
       end = index + segment.length;
     }
-    if (end < text.length) span.appendChild(document.createTextNode(text.slice(end)));
+    if (end < text.length) appendPlainText(span, text.slice(end), cjk);
   }
 
   /**
@@ -184,6 +218,11 @@
     getMinLift() {
       const height = this.el?.parentNode?.clientHeight;
       if (!height) return 0;
+      if (this._isVerticalShodo()) {
+        // Vertical Shodō centers at 50% and shifts by lift * -5% of player height.
+        const room = Math.max(0, height / 2 - (this.el.offsetHeight || 0) / 2 - EDGE_INSET);
+        return Math.min(0, Math.floor(-room / (LIFT_STEP_RATIO * height) + 1e-9));
+      }
       const style = getComputedStyle(this.el);
       const ratio = parseFloat(style.getPropertyValue('--ytsc-bottom-ratio')) || 0;
       // Match the CSS clamp's 8px inset and 5%-of-player-height steps. Round
@@ -227,6 +266,9 @@
       if (this.textEl) this.textEl.textContent = '';
       if (this.el) {
         this.el.classList.remove('ytsc-visible', 'ytsc-fresh');
+        delete this.el.dataset.ytscCjk;
+        delete this.el.dataset.ytscSpeaker;
+        delete this.el.dataset.ytscSpeakerStart;
       }
       this._setGuideState('off');
       this.glass?.kick(); // shrinks away
@@ -349,17 +391,30 @@
       this.el.classList.add('ytsc-fresh');
     }
 
+    _isVerticalShodo() {
+      const ds = document.documentElement?.dataset;
+      return ds?.ytscStyle === 'shodo'
+        && ds?.ytscShodoDirection === 'vertical'
+        && this.el?.dataset?.ytscCjk === 'true';
+    }
+
     _paint(chunk) {
       this.chunk = chunk;
       this.activeIndex = -1;
       const text = this.textEl;
       text.textContent = '';
       const words = chunk.words?.length ? chunk.words : [{ text: chunk.text }];
+      const cjk = CJK_SCRIPT.test(chunk.text || words.map((w) => w.text).join(''));
+      if (cjk) this.el.dataset.ytscCjk = 'true';
+      else delete this.el.dataset.ytscCjk;
+      this.el.dataset.ytscSpeaker = String((chunk.speakerTurn ?? 0) % 2);
+      if (words[0]?.speakerStart) this.el.dataset.ytscSpeakerStart = 'true';
+      else delete this.el.dataset.ytscSpeakerStart;
       this.spans = words.map((word, i) => {
         if (i && word.lineBreak) text.appendChild(document.createElement('br'));
-        else if (i) text.appendChild(document.createTextNode(' '));
+        else if (i && needsSpace(words[i - 1].text, word.text)) text.appendChild(document.createTextNode(' '));
         // The marker follows its surviving speech, without its own timing/highlight.
-        // Wrapped in a span so the Glass lens can hide it and signal turns with reflected light.
+        // Wrapped in a span so Glass lens and Shodō can replace it with their own cue.
         if (word.speakerStart) {
           const marker = document.createElement('span');
           marker.className = 'ytsc-speaker';
@@ -368,7 +423,7 @@
         }
         const span = document.createElement('span');
         span.className = 'ytsc-word';
-        paintWord(span, word.text);
+        paintWord(span, word.text, cjk);
         text.appendChild(span);
         return span;
       });
@@ -394,6 +449,10 @@
       if (!this.guide || !this.el) return;
       if (!this.chunk || !this.el.classList.contains('ytsc-visible')) {
         this._setGuideState('off');
+        return;
+      }
+      if (this._isVerticalShodo()) {
+        this._setGuideState('pinned');
         return;
       }
       const width = this.el.offsetWidth;
@@ -452,8 +511,10 @@
         else break;
       }
       if (index === this.activeIndex) return;
-      this.spans[this.activeIndex]?.classList.remove('ytsc-active');
-      this.spans[index]?.classList.add('ytsc-active');
+      this.spans.forEach((span, i) => {
+        span.classList.toggle('ytsc-active', i === index);
+        span.classList.toggle('ytsc-spoken', index >= 0 && i < index);
+      });
       this.activeIndex = index;
     }
 
