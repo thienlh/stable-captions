@@ -613,7 +613,7 @@ test('CJK captions omit inter-word spaces, wrap 2-digit numbers for tate-chu-yok
   }
 });
 
-test('vertical Shodō pins the bottom resting-position guide so it stays hidden on CJK tracks', () => {
+test('vertical Shodō pins the bottom resting-position guide and computes downward lift from center', () => {
   const overlay = new CaptionOverlay();
   player.clientHeight = 500;
   try {
@@ -621,9 +621,16 @@ test('vertical Shodō pins the bottom resting-position guide so it stays hidden 
     root.dataset.ytscShodoDirection = 'vertical';
     overlay.mount();
     overlay.el.offsetWidth = 56;
-    overlay.el.offsetHeight = 280;
+    overlay.el.offsetHeight = 200;
     overlay.render({ text: '静かな夜', words: [{ text: '静かな', startMs: 0 }, { text: '夜', startMs: 400 }] }, 0);
     assert.equal(overlay.guideState, 'pinned', 'vertical CJK Shodō suppresses the bottom horizontal guide');
+    // Centered at 250px with 100px half-height and 8px inset -> 142px room / 25px step -> -6 steps.
+    assert.equal(overlay.getMinLift(), -6);
+    overlay.el.offsetHeight = 400;
+    // 250 - 200 - 8 = 42px room / 25px step -> -2 steps.
+    assert.equal(overlay.getMinLift(), -2);
+    overlay.el.offsetHeight = 490;
+    assert.equal(overlay.getMinLift(), 0);
   } finally {
     delete root.dataset.ytscStyle;
     delete root.dataset.ytscShodoDirection;

@@ -218,6 +218,11 @@
     getMinLift() {
       const height = this.el?.parentNode?.clientHeight;
       if (!height) return 0;
+      if (this._isVerticalShodo()) {
+        // Vertical Shodō centers at 50% and shifts by lift * -5% of player height.
+        const room = Math.max(0, height / 2 - (this.el.offsetHeight || 0) / 2 - EDGE_INSET);
+        return Math.min(0, Math.floor(-room / (LIFT_STEP_RATIO * height) + 1e-9));
+      }
       const style = getComputedStyle(this.el);
       const ratio = parseFloat(style.getPropertyValue('--ytsc-bottom-ratio')) || 0;
       // Match the CSS clamp's 8px inset and 5%-of-player-height steps. Round

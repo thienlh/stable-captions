@@ -175,4 +175,8 @@ test('popup includes Shodō card, highlight swatches, direction toggle, and subs
   assert.match(html, /id="shodo-direction"/);
   assert.match(css, /YujiSyuku-preview\.woff2/);
   assert.doesNotMatch(css, /YujiSyuku-jp\.woff2/, 'popup uses the tiny preview subset, not the full CJK font');
+  // Shodō preview variants must use CSS variables on .cap.shodo so .pv.plain always wins on .w/.w.cur.
+  assert.doesNotMatch(css, /body\[data-shodo-[^\]]+\][^{]*\.w\b/, 'no body[data-shodo-*] selector overrides .pv.plain specificity');
+  const plainIndex = css.indexOf('.pv.plain .cap .w');
+  assert.ok(plainIndex > css.indexOf('.cap.shodo .w.cur'), '.pv.plain follows Shodō word rules');
 });

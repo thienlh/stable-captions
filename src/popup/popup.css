@@ -333,6 +333,9 @@ body[data-festive="true"] .pv.lens .cap.frosted::before { display: none; }
 /* Shodō preview: Yuji Syuku brush calligraphy, surface presets, bouten/ink, and vertical mode. */
 .cap.shodo {
   --pv-shodo-seal: #d94c3d;
+  --pv-shodo-dim: 0.52;
+  --pv-shodo-cur-color: inherit;
+  --pv-shodo-emphasis: none;
   font: 400 calc(var(--fs) * 1.18)/1.45 "YTSC Shodo Preview", "Hiragino Mincho ProN", serif;
   letter-spacing: 0.06em;
   color: #f8f4ea;
@@ -346,12 +349,14 @@ body[data-festive="true"] .pv.lens .cap.frosted::before { display: none; }
   pointer-events: none;
 }
 body[data-shodo-window="bare"] .cap.shodo::before { display: none; }
-body[data-shodo-window="slash"] .cap.shodo { padding: 0.28em 0.98em 0.28em 0.78em; }
+body[data-shodo-window="slash"] .cap.shodo {
+  --pv-shodo-cur-color: #efd084;
+  padding: 0.28em 0.98em 0.28em 0.78em;
+}
 body[data-shodo-window="slash"] .cap.shodo::before {
   inset: -0.26em -0.68em -0.26em -0.46em;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 540 130' preserveAspectRatio='none'%3E%3Cdefs%3E%3Cfilter id='bh' x='-6%25' y='-15%25' width='112%25' height='130%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.011 0.25' numOctaves='3' seed='5' result='t'/%3E%3CfeDisplacementMap in='SourceGraphic' in2='t' scale='14' xChannelSelector='R' yChannelSelector='G'/%3E%3C/filter%3E%3Cfilter id='sh' x='-6%25' y='-18%25' width='112%25' height='136%25'%3E%3CfeGaussianBlur stdDeviation='2.2'/%3E%3C/filter%3E%3ClinearGradient id='ih' x1='0' y1='0.46' x2='1' y2='0.52'%3E%3Cstop offset='0%25' stop-color='%23050407' stop-opacity='0.97'/%3E%3Cstop offset='20%25' stop-color='%2307060a' stop-opacity='0.95'/%3E%3Cstop offset='50%25' stop-color='%230e0d12' stop-opacity='0.87'/%3E%3Cstop offset='74%25' stop-color='%23121117' stop-opacity='0.83'/%3E%3Cstop offset='87%25' stop-color='%2318171d' stop-opacity='0.6'/%3E%3Cstop offset='95%25' stop-color='%231e1d24' stop-opacity='0.36'/%3E%3Cstop offset='100%25' stop-color='%2323222a' stop-opacity='0.18'/%3E%3C/linearGradient%3E%3ClinearGradient id='ch' x1='0' y1='0.5' x2='1' y2='0.5'%3E%3Cstop offset='0%25' stop-color='%23030205' stop-opacity='0.9'/%3E%3Cstop offset='24%25' stop-color='%23060508' stop-opacity='0.64'/%3E%3Cstop offset='60%25' stop-color='%230a090d' stop-opacity='0.28'/%3E%3Cstop offset='82%25' stop-color='%230a090d' stop-opacity='0.08'/%3E%3Cstop offset='100%25' stop-color='%230a090d' stop-opacity='0'/%3E%3C/linearGradient%3E%3Cmask id='kh'%3E%3Crect width='540' height='130' fill='%23fff'/%3E%3Cg filter='url(%23bh)' fill='%23000'%3E%3Cpath d='M390,23 Q462,21 536,27 L536,33 Q462,28 390,28 Z' opacity='0.86'/%3E%3Cpath d='M418,44 Q478,42 536,47 L536,52 Q478,49 418,48 Z' opacity='0.78'/%3E%3Cpath d='M430,65 Q484,64 536,68 L536,73 Q484,70 430,69 Z' opacity='0.8'/%3E%3Cpath d='M402,86 Q468,85 536,90 L536,97 Q468,92 402,91 Z' opacity='0.88'/%3E%3C/g%3E%3C/mask%3E%3C/defs%3E%3Cg mask='url(%23kh)' filter='url(%23bh)'%3E%3Cpath fill='url(%23ih)' d='M42,14 C86,10 144,18 214,20 C296,22 372,18 438,22 C476,24 504,29 522,35 C504,37 486,39 474,41 C496,43 516,47 530,52 C510,54 488,56 468,58 C492,60 512,64 524,69 C502,71 482,73 464,75 C488,78 506,81 516,86 C494,89 470,92 448,94 C466,97 480,100 488,103 C442,107 368,105 282,107 C194,109 110,113 42,108 C22,106 13,98 10,88 C11,74 17,56 25,39 C32,25 36,16 42,14 Z'/%3E%3Cpath fill='url(%23ch)' filter='url(%23sh)' d='M36,24 C74,20 116,28 176,35 C252,42 346,42 438,41 C462,41 474,48 472,58 C470,68 450,74 416,76 C322,80 222,84 146,94 C94,100 54,104 32,96 C19,90 16,76 18,58 C20,40 26,26 36,24 Z'/%3E%3C/g%3E%3C/svg%3E") center / 100% 100% no-repeat;
 }
-body[data-shodo-window="slash"] .cap.shodo .w.cur { color: #efd084; }
 body[data-shodo-window="washi"] .cap.shodo {
   --pv-shodo-seal: #b83227;
   color: #1c1813;
@@ -363,14 +368,17 @@ body[data-shodo-window="washi"] .cap.shodo::before {
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 520 140' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='p' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ede2cb'/%3E%3Cstop offset='42%25' stop-color='%23f5ecd9'/%3E%3Cstop offset='78%25' stop-color='%23f1e6cf'/%3E%3Cstop offset='100%25' stop-color='%23e5d7bc'/%3E%3C/linearGradient%3E%3Cfilter id='deckle' x='-5%25' y='-10%25' width='110%25' height='120%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.032 0.065' numOctaves='4' seed='7' result='n'/%3E%3CfeDisplacementMap in='SourceGraphic' in2='n' scale='6.5' xChannelSelector='R' yChannelSelector='G'/%3E%3C/filter%3E%3Cmask id='m'%3E%3Crect x='11' y='11' width='498' height='118' rx='2' fill='%23fff' filter='url(%23deckle)'/%3E%3C/mask%3E%3C/defs%3E%3Cg mask='url(%23m)'%3E%3Crect width='520' height='140' fill='url(%23p)' fill-opacity='0.95'/%3E%3Cg fill='%23c59b44' opacity='0.55'%3E%3Cpolygon points='38,24 46,22 44,29 36,30'/%3E%3Cpolygon points='468,26 476,24 474,31 466,32'/%3E%3Cpolygon points='480,108 487,106 485,113 478,114'/%3E%3C/g%3E%3C/g%3E%3Crect x='11' y='11' width='498' height='118' rx='2' fill='none' stroke='%239b7e54' stroke-opacity='0.48' stroke-width='1.2' filter='url(%23deckle)'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
   filter: drop-shadow(0 0.16em 0.45em rgba(0, 0, 0, 0.4));
 }
-.cap.shodo .w { opacity: 0.52; transition: opacity 90ms; }
+body[data-shodo-highlight="bouten"] .cap.shodo {
+  --pv-shodo-dim: 0.72;
+  --pv-shodo-emphasis: filled sesame var(--pv-shodo-seal);
+}
+.cap.shodo .w { opacity: var(--pv-shodo-dim); transition: opacity 90ms; }
 .cap.shodo .w.spoken { opacity: 0.88; }
-.cap.shodo .w.cur { opacity: 1; }
-body[data-shodo-highlight="bouten"] .cap.shodo .w { opacity: 0.72; }
-body[data-shodo-highlight="bouten"] .cap.shodo .w.cur {
+.cap.shodo .w.cur {
   opacity: 1;
-  -webkit-text-emphasis: filled sesame var(--pv-shodo-seal);
-  text-emphasis: filled sesame var(--pv-shodo-seal);
+  color: var(--pv-shodo-cur-color);
+  -webkit-text-emphasis: var(--pv-shodo-emphasis);
+  text-emphasis: var(--pv-shodo-emphasis);
   -webkit-text-emphasis-position: over right;
   text-emphasis-position: over right;
 }
