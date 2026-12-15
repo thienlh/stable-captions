@@ -21,9 +21,12 @@ function transformManifest(manifest) {
   // MV3 background pages to be non-persistent.
   delete manifest.background.service_worker;
   manifest.background.persistent = false;
-  // Ensure liquid-glass.js stays loaded before overlay.js in the same page world.
-  const page = manifest.content_scripts.find((script) => script.js.includes('src/content/overlay.js'));
-  if (!page.js.includes(LIQUID_GLASS)) page.js.splice(page.js.indexOf('src/content/overlay.js'), 0, LIQUID_GLASS);
+  // Ensure liquid-glass.js stays loaded before overlay.js in every page-world entry.
+  for (const script of manifest.content_scripts) {
+    if (script.js?.includes('src/content/overlay.js') && !script.js.includes(LIQUID_GLASS)) {
+      script.js.splice(script.js.indexOf('src/content/overlay.js'), 0, LIQUID_GLASS);
+    }
+  }
 }
 
 if (require.main === module) stageExtension({ target: 'safari', transformManifest });

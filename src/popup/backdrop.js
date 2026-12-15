@@ -95,25 +95,41 @@ void main() {
   let look = null;
   let mount = null;
 
+  const release = (target) => {
+    if (!target) return;
+    const gl = target.gl;
+    target.dispose();
+    gl?.getExtension?.('WEBGL_lose_context')?.loseContext();
+  };
+
   const show = (next) => {
     if (next === look) return;
+    // Free the previous WebGL2 context before allocating the next one so two
+    // contexts never overlap in GPU memory.
+    const previous = mount;
+    mount = null;
+    release(previous);
     try {
-      const fresh = new P.ShaderMount(host, next.shader, next.uniforms(scheme.matches),
+      mount = new P.ShaderMount(host, next.shader, next.uniforms(scheme.matches),
         undefined, still.matches ? 0 : next.speed, 0, 1); // pixel ratio 1: crisp enough for 2px dots
-      mount?.dispose(); // also removes its canvas
-      mount = fresh;
       look = next;
     } catch {
-      // No WebGL, or the shader failed: keep whatever is showing, minus any half-made canvas.
-      for (const c of host.querySelectorAll('canvas')) if (c !== mount?.canvasElement) c.remove();
+      look = null;
+      // No WebGL, or the shader failed: remove any half-made canvas.
+      for (const c of host.querySelectorAll('canvas')) c.remove();
     }
   };
 
   const festive = () => document.body.dataset.festive === 'true';
   show(festive() ? SNOW : DRIFT);
   if (!mount) return;
-  new MutationObserver(() => show(festive() ? SNOW : DRIFT))
-    .observe(document.body, { attributes: true, attributeFilter: ['data-festive'] });
-  scheme.addEventListener('change', () => mount.setUniforms(look.uniforms(scheme.matches)));
-  still.addEventListener('change', () => mount.setSpeed(still.matches ? 0 : look.speed));
+  const observer = new MutationObserver(() => show(festive() ? SNOW : DRIFT));
+  observer.observe(document.body, { attributes: true, attributeFilter: ['data-festive'] });
+  scheme.addEventListener('change', () => mount?.setUniforms(look.uniforms(scheme.matches)));
+  still.addEventListener('change', () => mount?.setSpeed(still.matches ? 0 : look.speed));
+  window.addEventListener('pagehide', () => {
+    observer.disconnect();
+    release(mount);
+    mount = null;
+  }, { once: true });
 })();

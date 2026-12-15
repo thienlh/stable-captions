@@ -9,6 +9,8 @@
     if (typeof require !== 'undefined') return require(path)[key];
     return null;
   };
+  const CompactWords = loadDep('CompactWords', '../core/compact-timeline.js');
+  const CompactCues = loadDep('CompactCues', '../core/compact-timeline.js');
 
   /**
    * Composition root: wires provider/tap -> parser -> chunker -> lookup -> overlay,
@@ -286,7 +288,12 @@
 
     rechunk() {
       if (!this.words.length) return;
-      this.cues = this.buildChunks(this.words);
+      const sourceWords = typeof this.words.toArray === 'function' ? this.words.toArray() : this.words;
+      const chunks = this.buildChunks(sourceWords);
+      this.lookup.reset?.();
+      this.cues = chunks.length && CompactCues
+        ? CompactCues.from(chunks, sourceWords, CompactWords && this.words instanceof CompactWords ? this.words : null)
+        : chunks;
       // Cleaning can leave no cues at all (a "[Music]"-only track): take the last one down.
       if (!this.cues.length) this.overlay.render(null);
       this.renderNow();
@@ -405,8 +412,11 @@
       this.tapAbort?.abort();
       this.tapAbort = null;
       let payload = null;
+      const fromCompact = Boolean(!payloadPromise && CompactWords && entry.words instanceof CompactWords);
       try {
-        if (payloadPromise) {
+        if (fromCompact) {
+          payload = entry.words;
+        } else if (payloadPromise) {
           payload = await payloadPromise;
           if (!this.tapStillWanted(entry, seq)) return false;
         } else {
@@ -435,7 +445,12 @@
         // Navigated, switched off, or a newer tap or language switch started while this downloaded.
         if (!this.tapStillWanted(entry, seq)) return false;
       }
-      if (!this.useTimeline(payload, entry.url, `tap lang=${entry.lang}`, 'tap', entry.videoId)) return false;
+      const ok = this.useTimeline(payload, entry.url, `tap lang=${entry.lang}`, 'tap', entry.videoId);
+      payload = null;
+      if (!ok) return false;
+      if (!fromCompact && CompactWords && this.words instanceof CompactWords) {
+        this.tapCache.compact(entry, this.words);
+      }
       this.videoId = entry.videoId;
       this.loadedSeq = seq;
       return true;
@@ -450,16 +465,24 @@
     }
 
     useTimeline(payload, url, label, source, videoId = null) {
-      const asr = globalThis.YTSC.TrackProvider.isAsrUrl(url);
-      const words = this.parser.parseWords(payload, { asr });
-      const chunks = this.buildChunks(words, url);
-      if (!words.length) return false;
+      const prePacked = Boolean(CompactWords && payload instanceof CompactWords);
+      const rawWords = prePacked
+        ? payload.toArray()
+        : this.parser.parseWords(payload, { asr: globalThis.YTSC.TrackProvider.isAsrUrl(url) });
+      const packedWords = prePacked ? payload : (CompactWords && rawWords.length ? CompactWords.from(rawWords) : rawWords);
+      payload = null; // allow GC of parsed JSON3 AST before building chunks
+      if (!rawWords.length) return false;
       if (videoId && videoId !== this.videoId) this.overlay.armIntro?.();
+      // Drop the previous timeline before building the new chunks to lower peak heap.
       this.stop();
+      const chunks = this.buildChunks(rawWords, url);
+      const packedCues = chunks.length && CompactCues
+        ? CompactCues.from(chunks, rawWords, CompactWords && packedWords instanceof CompactWords ? packedWords : null)
+        : chunks;
       this.mode = 'timeline';
       this.source = source;
-      this.words = words;
-      this.cues = chunks;
+      this.words = packedWords;
+      this.cues = packedCues;
       this.noteLoadedCaption(url, source);
       this.loadedUrl = url;
       this.log(`[ytsc] ${chunks.length} chunks (${label})`);
@@ -853,6 +876,7 @@
       this.raf = 0;
       this.fetchAbort?.abort();
       this.fetchAbort = null;
+      this.lookup?.reset?.();
       this.cues = [];
       this.words = [];
       this.loadedUrl = null;

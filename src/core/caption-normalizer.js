@@ -377,7 +377,7 @@
         const startsSentence = !prev || afterStop || afterSpeaker || afterTag || afterLongPause;
         sawTag = false;
 
-        if (shouting[i]) {
+        if (shouting?.[i]) {
           // Inside a de-shouted run, a speaker marker (`>> `) opens a new turn.
           text = this._restoreShoutWord(text, startsSentence || Boolean(word.speakerStart), lexicon, baseLang, locale);
         } else {
@@ -428,33 +428,33 @@
     /** Marks indices belonging to multi-word ALL-CAPS shouting runs. */
     _detectShouting(words, texts, inTag, baseLang, locale) {
       const nWords = words.length;
-      const shouting = new Uint8Array(nWords);
-      const isUpperToken = new Uint8Array(nWords);
-      const isMultiUpper = new Uint8Array(nWords);
-      const isBridge = new Uint8Array(nWords);
+      // Bitmask: 1 = upper token, 2 = multi-letter upper, 4 = numeric bridge.
+      const flags = new Uint8Array(nWords);
       let multiUpperTotal = 0;
 
       for (let i = 0; i < nWords; i++) {
         if (inTag[i] || words[i].standalone) continue;
         const info = classifyText(texts[i]);
         if (info.allCaps) {
-          isUpperToken[i] = 1;
+          let f = 1;
           if (info.letterCount >= 2) {
-            isMultiUpper[i] = 1;
+            f |= 2;
             multiUpperTotal++;
           }
+          flags[i] = f;
         } else if (info.letterCount === 0 && info.hasDigit) {
-          isBridge[i] = 1;
+          flags[i] = 4;
         }
       }
 
-      if (multiUpperTotal < 2) return { shouting, shoutCount: 0 };
+      if (multiUpperTotal < 2) return { shouting: null, shoutCount: 0 };
 
+      const shouting = new Uint8Array(nWords);
       // Quick frequency check of lowercase occurrences so 2-word runs like "NO MORE"
       // can be told apart from genuine acronym pairs like "US FDA".
       const lowerSeen = new Set();
       for (let i = 0; i < nWords; i++) {
-        if (inTag[i] || words[i].standalone || isUpperToken[i]) continue;
+        if (inTag[i] || words[i].standalone || (flags[i] & 1)) continue;
         const { core } = splitToken(texts[i]);
         if (!core) continue;
         // Has at least one lowercase letter.
@@ -466,11 +466,11 @@
       let shoutCount = 0;
       let i = 0;
       while (i < nWords) {
-        if (!isUpperToken[i]) { i++; continue; }
+        if (!(flags[i] & 1)) { i++; continue; }
         let start = i;
         let end = i;
-        while (end + 1 < nWords && (isUpperToken[end + 1] || isBridge[end + 1])) end++;
-        while (end > start && isBridge[end]) end--;
+        while (end + 1 < nWords && (flags[end + 1] & 5)) end++;
+        while (end > start && (flags[end] & 4)) end--;
 
         let multiCount = 0;
         let nonAcronymMulti = 0;
@@ -478,7 +478,7 @@
         let hasLowerSeen = false;
         let commonCount = 0;
         for (let j = start; j <= end; j++) {
-          if (!isMultiUpper[j]) continue;
+          if (!(flags[j] & 2)) continue;
           multiCount++;
           const { core } = splitToken(texts[j]);
           const info = classifyText(core);
@@ -498,7 +498,7 @@
 
         if (isShoutRun) {
           for (let j = start; j <= end; j++) {
-            if (isUpperToken[j]) {
+            if (flags[j] & 1) {
               shouting[j] = 1;
               shoutCount++;
             }
@@ -507,7 +507,7 @@
         i = end + 1;
       }
 
-      return { shouting, shoutCount };
+      return { shouting: shoutCount ? shouting : null, shoutCount };
     }
 
     /**
@@ -648,7 +648,7 @@
         !/[:—–-]$/u.test(prevText.replace(TRAILING_CLOSERS, '')) &&
         isTitleCaseCore(core) && midLower.has(key)) {
         const nextIdx = this._nextRealIndex(words, inTag, index + 1);
-        const nextCore = nextIdx >= 0 && !shouting[nextIdx] ? splitToken(texts[nextIdx]).core : '';
+        const nextCore = nextIdx >= 0 && !shouting?.[nextIdx] ? splitToken(texts[nextIdx]).core : '';
         const prevCore = prev ? splitToken(prevText).core : '';
         const prevIsMidCap = Boolean(prev && isTitleCaseCore(prevCore) && !midLower.has(toLower(prevCore, locale)));
         const nextIsTitle = Boolean(nextCore && isTitleCaseCore(nextCore));

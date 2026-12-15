@@ -15,6 +15,14 @@
   window.__ytscTapInstalled = true;
 
   const isTimedtext = (url) => /\/api\/timedtext/.test(String(url || ''));
+  const onVideoPage = () => {
+    try {
+      const p = new URL(location.href).pathname;
+      return p === '/watch' || /^\/embed\/[\w-]+\/?$/.test(p);
+    } catch {
+      return true;
+    }
+  };
 
   // Responses can finish out of order. Numbering requests when they start lets
   // the controller tell an older, slow response from the viewer's latest choice.
@@ -39,7 +47,7 @@
   window.fetch = function (input, init) {
     const promise = origFetch.apply(this, arguments);
     const url = input instanceof Request ? input.url : String(input);
-    if (isTimedtext(url) && !init?.ytscOwn) {
+    if (isTimedtext(url) && !init?.ytscOwn && onVideoPage()) {
       const order = ++requests;
       promise
         .then((res) => res.clone().text())
@@ -57,7 +65,7 @@
 
   const origSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function () {
-    if (isTimedtext(this.__ytscUrl)) {
+    if (isTimedtext(this.__ytscUrl) && onVideoPage()) {
       const order = ++requests;
       this.addEventListener('load', () => {
         try {
@@ -70,7 +78,7 @@
                 : null;
           publish(this.responseURL || this.__ytscUrl, body, order);
         } catch { /* ignore */ }
-      });
+      }, { once: true });
     }
     return origSend.apply(this, arguments);
   };
