@@ -16,14 +16,31 @@
 
     /** How many leading words of `next` already end `prev` (rolling-window overlap). */
     overlapSize(prevWords, nextWords) {
+      const pLen = prevWords.length;
+      const nLen = nextWords.length;
+      const max = pLen < nLen ? pLen : nLen;
+      if (!max) return 0;
       const T = this.text;
-      const max = Math.min(prevWords.length, nextWords.length);
+      if (max === 1) {
+        return T.comparableWord(prevWords[pLen - 1]) === T.comparableWord(nextWords[0]) ? 1 : 0;
+      }
+      const pOff = pLen - max;
+      const prevKeys = new Array(max);
+      const nextKeys = new Array(max);
+      for (let i = 0; i < max; i++) {
+        prevKeys[i] = T.comparableWord(prevWords[pOff + i]);
+        nextKeys[i] = T.comparableWord(nextWords[i]);
+      }
       for (let size = max; size > 0; size--) {
-        const left = prevWords.slice(-size);
-        const right = nextWords.slice(0, size);
-        if (left.every((w, i) => T.comparableWord(w) === T.comparableWord(right[i]))) {
-          return size;
+        const start = max - size;
+        let match = true;
+        for (let i = 0; i < size; i++) {
+          if (prevKeys[start + i] !== nextKeys[i]) {
+            match = false;
+            break;
+          }
         }
+        if (match) return size;
       }
       return 0;
     }

@@ -21,6 +21,7 @@
       this.text = textUtils || loadDep('TextUtils', '../core/text-utils.js');
       this.merger = merger || new (loadDep('RollingTextMerger', '../core/rolling-merger.js'))();
       this.prev = [];
+      this.prevKeys = [];
     }
 
     /** Returns the words in `snapshot` that were not on screen before. */
@@ -28,14 +29,17 @@
       const next = this.text.splitWords(snapshot);
       if (!next.length) return [];
       const prev = this.prev;
-      const key = (words) => words.map((w) => this.text.comparableWord(w));
-      const prevKeys = key(prev);
-      const nextKeys = key(next);
+      const prevKeys = this.prevKeys;
+      const nextKeys = new Array(next.length);
+      for (let i = 0; i < next.length; i++) nextKeys[i] = this.text.comparableWord(next[i]);
 
       // Partial re-render or a scrolled-off row: nothing new was said.
       const at = this._indexOf(prevKeys, nextKeys);
       if (at >= 0) {
-        if (at + next.length === prev.length) this.prev = next;
+        if (at + next.length === prev.length) {
+          this.prev = next;
+          this.prevKeys = nextKeys;
+        }
         return [];
       }
 
@@ -50,6 +54,7 @@
         }
       }
       this.prev = next;
+      this.prevKeys = nextKeys;
       return next.slice(overlap);
     }
 
@@ -72,13 +77,19 @@
       this.pauseMs = pauseMs;
       this.observer = null;
       this.target = null;
+      this._container = null;
       this.lastSeen = '';
       this.frame = 0;
       this.idle = 0;
     }
 
     container() {
-      return document.querySelector('.ytp-caption-window-container');
+      let c = this._container;
+      if (!c || c.isConnected !== true) {
+        c = document.querySelector('.ytp-caption-window-container');
+        this._container = c?.isConnected === true ? c : null;
+      }
+      return c;
     }
 
     readText() {
@@ -90,9 +101,23 @@
     }
 
     start() {
-      // Coalesce bursts of mutations into one read per frame to avoid half-rendered snapshots.
-      this.observer = new MutationObserver(() => {
-        if (!this.frame) this.frame = requestAnimationFrame(() => this._read());
+      // Coalesce bursts of mutations into one read per frame to avoid half-rendered snapshots,
+      // and ignore player-wide churn (scrubber/timer/tooltips) outside the caption container.
+      this.observer = new MutationObserver((records) => {
+        if (this.frame) return;
+        const c = this._container;
+        if (c && c.isConnected === true && records?.length) {
+          let relevant = false;
+          for (let i = 0; i < records.length; i++) {
+            const target = records[i].target;
+            if (target === c || c.contains?.(target)) {
+              relevant = true;
+              break;
+            }
+          }
+          if (!relevant) return;
+        }
+        this.frame = requestAnimationFrame(() => this._read());
       });
       this.observe();
       this._read();
@@ -126,6 +151,7 @@
       this.observer?.disconnect();
       this.observer = null;
       this.target = null;
+      this._container = null;
       cancelAnimationFrame(this.frame);
       this.frame = 0;
       clearTimeout(this.idle);

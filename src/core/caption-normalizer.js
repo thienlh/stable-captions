@@ -12,7 +12,17 @@
   const UNPUNCTUATED_PAUSE_MS = 1000;
 
   function estimatedSpokenMs(text) {
-    const len = String(text || '').replace(/[^\p{L}\p{N}]/gu, '').length;
+    if (!text) return 200;
+    const s = typeof text === 'string' ? text : String(text);
+    let len = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c >= 128) {
+        len = s.replace(/[^\p{L}\p{N}]/gu, '').length;
+        break;
+      }
+      if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57)) len++;
+    }
     return Math.min(550, Math.max(200, 100 + len * 50));
   }
 
@@ -98,8 +108,15 @@
   const TRAILING_CLOSERS = /["'»”’)\]}）」』]+$/u;
   const CAMEL_CASE = /^\p{Ll}\p{Lu}/u;
   const URL_OR_HANDLE = /^(?:https?:\/\/|www\.|[@#])/i;
+  const SPECIAL_CASE_LANGS = new Set(['tr', 'az', 'lt', 'el']);
 
-  function resolveLocale(language) {
+  const isAsciiUpper = (c) => c >= 65 && c <= 90;
+  const isAsciiLower = (c) => c >= 97 && c <= 122;
+  const isAsciiDigit = (c) => c >= 48 && c <= 57;
+  const isAsciiAlnum = (c) => isAsciiLower(c) || isAsciiUpper(c) || isAsciiDigit(c);
+
+  function resolveLocale(language, baseLang) {
+    if (!SPECIAL_CASE_LANGS.has(baseLang)) return undefined;
     const tag = String(language || '').trim().replaceAll('_', '-');
     if (!tag) return undefined;
     try {
@@ -111,21 +128,93 @@
   }
 
   function toLower(text, locale) {
-    return locale ? text.toLocaleLowerCase(locale) : text.toLocaleLowerCase();
+    return locale ? text.toLocaleLowerCase(locale) : text.toLowerCase();
   }
 
   function toUpper(text, locale) {
-    return locale ? text.toLocaleUpperCase(locale) : text.toLocaleUpperCase();
+    return locale ? text.toLocaleUpperCase(locale) : text.toUpperCase();
   }
 
   function capitalizeFirstLetter(text, locale) {
+    if (!text) return text;
+    const c0 = text.charCodeAt(0);
+    if (isAsciiLower(c0) && !locale) return String.fromCharCode(c0 - 32) + text.slice(1);
+    if (isAsciiUpper(c0)) return text;
     return text.replace(/\p{L}/u, (ch) => toUpper(ch, locale));
   }
 
   function splitToken(text) {
-    const match = text.match(/^([^\p{L}\p{N}]*)([\s\S]*?)([^\p{L}\p{N}]*)$/u);
-    if (!match) return { lead: '', core: text, trail: '' };
-    return { lead: match[1], core: match[2], trail: match[3] };
+    const len = text.length;
+    if (!len) return { lead: '', core: '', trail: '' };
+    // Fast path for ASCII-bounded tokens (avoids Unicode regex).
+    let start = 0;
+    while (start < len) {
+      const c = text.charCodeAt(start);
+      if (c >= 128) {
+        const match = text.match(/^([^\p{L}\p{N}]*)([\s\S]*?)([^\p{L}\p{N}]*)$/u);
+        return match ? { lead: match[1], core: match[2], trail: match[3] } : { lead: '', core: text, trail: '' };
+      }
+      if (isAsciiAlnum(c)) break;
+      start++;
+    }
+    let end = len;
+    while (end > start) {
+      const c = text.charCodeAt(end - 1);
+      if (c >= 128) {
+        const match = text.match(/^([^\p{L}\p{N}]*)([\s\S]*?)([^\p{L}\p{N}]*)$/u);
+        return match ? { lead: match[1], core: match[2], trail: match[3] } : { lead: '', core: text, trail: '' };
+      }
+      if (isAsciiAlnum(c)) break;
+      end--;
+    }
+    if (start === 0 && end === len) return { lead: '', core: text, trail: '' };
+    return {
+      lead: start ? text.slice(0, start) : '',
+      core: start < end ? text.slice(start, end) : '',
+      trail: end < len ? text.slice(end) : '',
+    };
+  }
+
+  /**
+   * Classifies casing and letter count of `text` in a single ASCII pass, falling back
+   * to Unicode helpers only when non-ASCII characters appear.
+   * Returns { letterCount, allCaps, allLower, title, mixed, hasDigit }.
+   */
+  function classifyText(text) {
+    let letterCount = 0;
+    let upperCount = 0;
+    let lowerCount = 0;
+    let firstIsUpper = false;
+    let restHasUpper = false;
+    let hasDigit = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      if (c >= 128) {
+        const letters = lettersOf(text);
+        const len = [...letters].length;
+        const allCaps = isAllCapsLetters(letters);
+        const allLower = len > 0 && !/\p{Lu}/u.test(letters);
+        const title = !allCaps && !allLower && isTitleCaseCore(text);
+        const mixed = !allCaps && !allLower && !title && isMixedCaseCore(text);
+        return { letterCount: len, allCaps, allLower, title, mixed, hasDigit: /\p{N}/u.test(text) };
+      }
+      if (isAsciiUpper(c)) {
+        if (letterCount === 0) firstIsUpper = true;
+        else restHasUpper = true;
+        letterCount++;
+        upperCount++;
+      } else if (isAsciiLower(c)) {
+        letterCount++;
+        lowerCount++;
+      } else if (isAsciiDigit(c)) {
+        hasDigit = true;
+      }
+    }
+    const allCaps = letterCount > 0 && upperCount > 0 && lowerCount === 0;
+    const allLower = letterCount > 0 && upperCount === 0;
+    const title = letterCount >= 2 && firstIsUpper && lowerCount > 0 && !restHasUpper;
+    const mixed = letterCount >= 2 && lowerCount > 0 && restHasUpper;
+    return { letterCount, allCaps, allLower, title, mixed, hasDigit };
   }
 
   function lettersOf(text) {
@@ -137,10 +226,30 @@
   }
 
   function isTitleCaseCore(core) {
-    const letters = lettersOf(core);
-    if (letters.length < 2) return false;
-    const [first, ...rest] = [...letters];
-    return /\p{Lu}/u.test(first) && rest.some((c) => /\p{Ll}/u.test(c)) && !rest.some((c) => /\p{Lu}/u.test(c));
+    if (core.length < 2) return false;
+    // Fast ASCII check.
+    let letterCount = 0;
+    let firstUpper = false;
+    let lowerCount = 0;
+    for (let i = 0; i < core.length; i++) {
+      const c = core.charCodeAt(i);
+      if (c >= 128) {
+        const letters = lettersOf(core);
+        if (letters.length < 2) return false;
+        const [first, ...rest] = [...letters];
+        return /\p{Lu}/u.test(first) && rest.some((ch) => /\p{Ll}/u.test(ch)) && !rest.some((ch) => /\p{Lu}/u.test(ch));
+      }
+      if (isAsciiUpper(c)) {
+        if (letterCount === 0) firstUpper = true;
+        else return false;
+        letterCount++;
+      } else if (isAsciiLower(c)) {
+        if (letterCount === 0) return false;
+        lowerCount++;
+        letterCount++;
+      }
+    }
+    return letterCount >= 2 && firstUpper && lowerCount > 0;
   }
 
   function isMixedCaseCore(core) {
@@ -150,17 +259,22 @@
   }
 
   function isKnownAcronym(core, baseLang) {
-    const clean = core.replace(/\./g, '');
+    const clean = core.indexOf('.') === -1 ? core : core.replace(/\./g, '');
     if (UNIVERSAL_ACRONYMS.has(clean)) return true;
     return baseLang === 'en' && EN_ONLY_ACRONYMS.has(clean);
   }
 
   function isAbbreviation(text) {
-    const body = text.replace(TRAILING_CLOSERS, '');
+    if (!text) return false;
+    const last = text.charCodeAt(text.length - 1);
+    // Must end with "." or a closing quote/bracket after ".".
+    if (last !== 46 && isAsciiAlnum(last)) return false;
+    const body = last === 46 ? text : text.replace(TRAILING_CLOSERS, '');
     if (!body.endsWith('.')) return false;
+    const trimmed = OPENING_MARKS.test(body) ? body.replace(OPENING_MARKS, '') : body;
     // Dotted initialisms like "U.S." or "Ph.D."
-    if (/^(?:\p{L}\.){2,}$/u.test(body.replace(OPENING_MARKS, ''))) return true;
-    const stem = body.replace(OPENING_MARKS, '').slice(0, -1).toLowerCase();
+    if (/^(?:\p{L}\.){2,}$/u.test(trimmed)) return true;
+    const stem = trimmed.slice(0, -1).toLowerCase();
     return ABBREVIATIONS.has(stem);
   }
 
@@ -187,13 +301,15 @@
      */
     normalize(words, { language = '', translated = false, previousWord = null } = {}) {
       if (!Array.isArray(words) || !words.length) return [];
-      const locale = resolveLocale(language);
       const baseLang = String(language || '').trim().toLowerCase().split(/[-_]/)[0];
+      const locale = resolveLocale(language, baseLang);
+      const nWords = words.length;
 
       // Mark "[…]" sound tags so they are never modified or counted in runs.
-      const inTag = new Uint8Array(words.length);
-      for (let i = 0; i < words.length; i++) {
-        if (words[i].standalone) continue;
+      const inTag = new Uint8Array(nWords);
+      for (let i = 0; i < nWords; i++) {
+        const w = words[i];
+        if (w.standalone || w.text.charCodeAt(0) !== 91) continue;
         const end = this.text.soundTagEnd(words, i, MAX_TAG_WORDS);
         if (end >= i) {
           for (let j = i; j <= end; j++) inTag[j] = 1;
@@ -201,31 +317,41 @@
         }
       }
 
-      // Pass 1: clean malformed/colliding punctuation.
-      const texts = words.map((word, i) =>
-        inTag[i] || word.standalone ? word.text : this._cleanPunctuation(word.text)
-      );
+      // Pass 1: clean malformed/colliding punctuation & count sentence stops.
+      const texts = new Array(nWords);
+      let stops = 0;
+      for (let i = 0; i < nWords; i++) {
+        const w = words[i];
+        if (inTag[i] || w.standalone) {
+          texts[i] = w.text;
+        } else {
+          const cleaned = this._cleanPunctuation(w.text);
+          texts[i] = cleaned;
+          if (this.text.sentenceIsComplete(cleaned)) stops++;
+        }
+      }
 
       // Pass 2: locate ALL-CAPS shouting runs (preserving acronyms and short pairs like "US FDA").
-      const shouting = this._detectShouting(words, texts, inTag, baseLang, locale);
+      const { shouting, shoutCount } = this._detectShouting(words, texts, inTag, baseLang, locale);
 
-      // Pass 3: build per-video self-lexicon from normal-cased words outside shouting runs.
-      const lexicon = this._buildLexicon(words, texts, inTag, shouting, baseLang, locale, previousWord);
-
-      // Promote isolated ALL-CAPS words in shouting tracks when seen in normal case elsewhere.
-      this._expandIsolatedShouts(words, texts, inTag, shouting, lexicon, baseLang, locale);
+      // Pass 3: build per-video self-lexicon only when shouting runs actually exist.
+      let lexicon = null;
+      if (shoutCount > 0) {
+        lexicon = this._buildLexicon(words, texts, inTag, shouting, baseLang, locale, previousWord);
+        if (shoutCount >= 3) {
+          this._expandIsolatedShouts(words, texts, inTag, shouting, lexicon, baseLang, locale);
+        }
+      }
 
       // Pass 4: restore casing for shouting runs, repair sentence starts, and clean
       // mid-sentence cue-boundary capitals on auto-translated tracks.
-      const stops = texts.reduce((n, t, idx) =>
-        n + (!inTag[idx] && !words[idx].standalone && this.text.sentenceIsComplete(t) ? 1 : 0), 0);
-      const unpunctuated = words.length >= 8 && stops * 50 < words.length;
+      const unpunctuated = nWords >= 8 && stops * 50 < nWords;
       const midLower = translated && baseLang !== 'de' ? MID_LOWER_WORDS.get(baseLang) : null;
-      const out = new Array(words.length);
+      const out = new Array(nWords);
       let prev = previousWord || null;
       let sawTag = false;
 
-      for (let i = 0; i < words.length; i++) {
+      for (let i = 0; i < nWords; i++) {
         const word = words[i];
         if (inTag[i] || word.standalone) {
           sawTag = true;
@@ -234,16 +360,17 @@
         }
 
         let text = texts[i];
-        const prevText = prev?.text || '';
+        const prevText = prev ? prev.text : '';
         const afterStop = Boolean(prev && this.text.sentenceIsComplete(prevText) && !isAbbreviation(prevText));
         const rawGap = prev && Number.isFinite(word.startMs) && Number.isFinite(prev.endMs)
           ? word.startMs - prev.endMs
           : 0;
-        const onsetGap = prev && !prev.estimated && !word.estimated &&
-          Number.isFinite(prev.startMs) && Number.isFinite(word.startMs) && prev.endMs > prev.startMs
-          ? Math.max(0, word.startMs - prev.startMs - estimatedSpokenMs(prevText))
-          : 0;
-        const gapMs = Math.max(rawGap, onsetGap);
+        let gapMs = rawGap;
+        if (prev && !prev.estimated && !word.estimated &&
+          Number.isFinite(prev.startMs) && Number.isFinite(word.startMs) && prev.endMs > prev.startMs) {
+          const onsetGap = word.startMs - prev.startMs - estimatedSpokenMs(prevText);
+          if (onsetGap > gapMs) gapMs = onsetGap;
+        }
         const afterSpeaker = Boolean(word.speakerStart && (!prev || afterStop || gapMs >= PAUSE_MS));
         const afterTag = Boolean(sawTag && (unpunctuated || rawGap >= PAUSE_MS));
         const afterLongPause = Boolean(unpunctuated && prev && gapMs >= UNPUNCTUATED_PAUSE_MS);
@@ -252,27 +379,11 @@
 
         if (shouting[i]) {
           // Inside a de-shouted run, a speaker marker (`>> `) opens a new turn.
-          text = this._restoreShoutWord(text, {
-            startsSentence: startsSentence || Boolean(word.speakerStart),
-            lexicon,
-            baseLang,
-            locale,
-          });
+          text = this._restoreShoutWord(text, startsSentence || Boolean(word.speakerStart), lexicon, baseLang, locale);
         } else {
-          text = this._repairNormalWord(text, {
-            index: i,
-            words,
-            texts,
-            inTag,
-            shouting,
-            prev,
-            prevText,
-            startsSentence,
-            gapMs,
-            midLower,
-            baseLang,
-            locale,
-          });
+          text = this._repairNormalWord(
+            text, i, words, texts, inTag, shouting, prev, prevText, startsSentence, gapMs, midLower, baseLang, locale
+          );
         }
 
         const result = text === word.text ? word : { ...word, text };
@@ -286,12 +397,20 @@
     /** Clean colliding/doubled punctuation while preserving ellipses, "?!" and tags. */
     _cleanPunctuation(text) {
       if (!text) return text;
+      const first = text.charCodeAt(0);
+      const last = text.charCodeAt(text.length - 1);
+      // Fast path: plain alphanumeric-bounded word has no leading/trailing punctuation to repair.
+      if (isAsciiAlnum(first) && isAsciiAlnum(last)) return text;
       // Strip stray leading comma/semicolon directly glued before a letter (",and" -> "and").
-      let out = text.replace(/^([,，;；]+)(?=\p{L})/u, '');
+      let out = (first === 44 || first === 59 || first === 0xff0c || first === 0xff1b)
+        ? text.replace(/^([,，;；]+)(?=\p{L})/u, '')
+        : text;
+      if (isAsciiAlnum(out.charCodeAt(out.length - 1))) return out;
       // Split off trailing closing quotes/brackets so terminal marks inside are repaired cleanly.
       const closeMatch = out.match(TRAILING_CLOSERS);
       const closers = closeMatch ? closeMatch[0] : '';
       let body = closers ? out.slice(0, -closers.length) : out;
+      if (!body || isAsciiAlnum(body.charCodeAt(body.length - 1))) return out;
       // Collapse repeated commas/semicolons and 2-dot typos (keep 3+ dot ellipses).
       body = body
         .replace(/,{2,}$/u, ',')
@@ -308,37 +427,49 @@
 
     /** Marks indices belonging to multi-word ALL-CAPS shouting runs. */
     _detectShouting(words, texts, inTag, baseLang, locale) {
-      const shouting = new Uint8Array(words.length);
-      const isUpperToken = new Uint8Array(words.length);
-      const isMultiUpper = new Uint8Array(words.length);
-      const isBridge = new Uint8Array(words.length);
+      const nWords = words.length;
+      const shouting = new Uint8Array(nWords);
+      const isUpperToken = new Uint8Array(nWords);
+      const isMultiUpper = new Uint8Array(nWords);
+      const isBridge = new Uint8Array(nWords);
+      let multiUpperTotal = 0;
 
-      for (let i = 0; i < words.length; i++) {
+      for (let i = 0; i < nWords; i++) {
         if (inTag[i] || words[i].standalone) continue;
-        const letters = lettersOf(texts[i]);
-        if (isAllCapsLetters(letters)) {
+        const info = classifyText(texts[i]);
+        if (info.allCaps) {
           isUpperToken[i] = 1;
-          if (letters.length >= 2) isMultiUpper[i] = 1;
-        } else if (!letters.length && /\p{N}/u.test(texts[i])) {
+          if (info.letterCount >= 2) {
+            isMultiUpper[i] = 1;
+            multiUpperTotal++;
+          }
+        } else if (info.letterCount === 0 && info.hasDigit) {
           isBridge[i] = 1;
         }
       }
 
+      if (multiUpperTotal < 2) return { shouting, shoutCount: 0 };
+
       // Quick frequency check of lowercase occurrences so 2-word runs like "NO MORE"
       // can be told apart from genuine acronym pairs like "US FDA".
       const lowerSeen = new Set();
-      for (let i = 0; i < words.length; i++) {
+      for (let i = 0; i < nWords; i++) {
         if (inTag[i] || words[i].standalone || isUpperToken[i]) continue;
         const { core } = splitToken(texts[i]);
-        if (core && /\p{Ll}/u.test(core)) lowerSeen.add(toLower(core, locale));
+        if (!core) continue;
+        // Has at least one lowercase letter.
+        const info = classifyText(core);
+        if (info.letterCount > 0 && !info.allCaps) lowerSeen.add(toLower(core, locale));
       }
 
+      const commonWords = MID_LOWER_WORDS.get(baseLang);
+      let shoutCount = 0;
       let i = 0;
-      while (i < words.length) {
+      while (i < nWords) {
         if (!isUpperToken[i]) { i++; continue; }
         let start = i;
         let end = i;
-        while (end + 1 < words.length && (isUpperToken[end + 1] || isBridge[end + 1])) end++;
+        while (end + 1 < nWords && (isUpperToken[end + 1] || isBridge[end + 1])) end++;
         while (end > start && isBridge[end]) end--;
 
         let multiCount = 0;
@@ -346,15 +477,14 @@
         let hasLongOrContraction = false;
         let hasLowerSeen = false;
         let commonCount = 0;
-        const commonWords = MID_LOWER_WORDS.get(baseLang);
         for (let j = start; j <= end; j++) {
           if (!isMultiUpper[j]) continue;
           multiCount++;
           const { core } = splitToken(texts[j]);
-          const letters = lettersOf(core);
+          const info = classifyText(core);
           const lower = toLower(core, locale);
           if (!isKnownAcronym(core, baseLang)) nonAcronymMulti++;
-          if (letters.length >= 5 || /['’]/.test(core)) hasLongOrContraction = true;
+          if (info.letterCount >= 5 || core.indexOf("'") !== -1 || core.indexOf('’') !== -1) hasLongOrContraction = true;
           if (lowerSeen.has(lower)) hasLowerSeen = true;
           if (commonWords?.has(lower) || INTERJECTIONS.has(lower)) commonCount++;
         }
@@ -368,13 +498,16 @@
 
         if (isShoutRun) {
           for (let j = start; j <= end; j++) {
-            if (isUpperToken[j]) shouting[j] = 1;
+            if (isUpperToken[j]) {
+              shouting[j] = 1;
+              shoutCount++;
+            }
           }
         }
         i = end + 1;
       }
 
-      return shouting;
+      return { shouting, shoutCount };
     }
 
     /**
@@ -385,7 +518,8 @@
     _buildLexicon(words, texts, inTag, shouting, baseLang, locale, previousWord) {
       const lexicon = new Map();
       const nonProper = MID_LOWER_WORDS.get(baseLang);
-      let prev = previousWord || null;
+      let prevWord = previousWord || null;
+      let prevText = previousWord ? previousWord.text : '';
 
       for (let i = 0; i < words.length; i++) {
         const word = words[i];
@@ -393,36 +527,37 @@
         const text = texts[i];
         if (!shouting[i]) {
           const { lead, core } = splitToken(text);
-          const letters = lettersOf(core);
-          if (letters.length) {
+          const info = classifyText(core);
+          if (info.letterCount) {
             const key = toLower(core, locale);
             let entry = lexicon.get(key);
             if (!entry) {
               entry = { lower: 0, midTitle: 0, allCaps: 0, titleForm: '', mixed: '' };
               lexicon.set(key, entry);
             }
-            const prevText = prev?.text || '';
-            const afterStop = Boolean(prev && this.text.sentenceIsComplete(prevText) && !isAbbreviation(prevText));
-            const afterDash = /[-—–]$/u.test(prevText.replace(TRAILING_CLOSERS, ''));
-            const gapMs = prev && Number.isFinite(word.startMs) && Number.isFinite(prev.endMs)
-              ? word.startMs - prev.endMs
-              : 0;
-            const sentenceInitial = !prev || afterStop || afterDash || gapMs >= PAUSE_MS ||
-              Boolean(word.speakerStart) || OPENING_MARKS.test(lead);
-
-            if (isMixedCaseCore(core)) {
+            if (info.mixed) {
               entry.mixed = core;
-            } else if (isAllCapsLetters(letters) && letters.length >= 2) {
+            } else if (info.allCaps && info.letterCount >= 2) {
               entry.allCaps++;
-            } else if (!/\p{Lu}/u.test(letters)) {
+            } else if (info.allLower) {
               entry.lower++;
-            } else if (isTitleCaseCore(core) && !sentenceInitial && !INTERJECTIONS.has(key) && !nonProper?.has(key)) {
-              entry.midTitle++;
-              entry.titleForm = core;
+            } else if (info.title && !INTERJECTIONS.has(key) && !nonProper?.has(key)) {
+              const afterStop = Boolean(prevWord && this.text.sentenceIsComplete(prevText) && !isAbbreviation(prevText));
+              const afterDash = Boolean(prevText) && /[-—–]$/u.test(prevText.replace(TRAILING_CLOSERS, ''));
+              const gapMs = prevWord && Number.isFinite(word.startMs) && Number.isFinite(prevWord.endMs)
+                ? word.startMs - prevWord.endMs
+                : 0;
+              const sentenceInitial = !prevWord || afterStop || afterDash || gapMs >= PAUSE_MS ||
+                Boolean(word.speakerStart) || (Boolean(lead) && OPENING_MARKS.test(lead));
+              if (!sentenceInitial) {
+                entry.midTitle++;
+                entry.titleForm = core;
+              }
             }
           }
         }
-        prev = { ...word, text };
+        prevWord = word;
+        prevText = text;
       }
       return lexicon;
     }
@@ -432,21 +567,20 @@
      * words (>= 4 letters) that appear in normal case elsewhere in the track.
      */
     _expandIsolatedShouts(words, texts, inTag, shouting, lexicon, baseLang, locale) {
-      let shoutCount = 0;
-      for (let i = 0; i < shouting.length; i++) if (shouting[i]) shoutCount++;
-      if (shoutCount < 3) return;
-
       for (let i = 0; i < words.length; i++) {
         if (inTag[i] || words[i].standalone || shouting[i]) continue;
-        const { core } = splitToken(texts[i]);
-        const letters = lettersOf(core);
-        if (letters.length < 4 || !isAllCapsLetters(letters) || isKnownAcronym(core, baseLang)) continue;
+        const text = texts[i];
+        if (text.length < 4) continue;
+        const { core } = splitToken(text);
+        if (core.length < 4) continue;
+        const info = classifyText(core);
+        if (info.letterCount < 4 || !info.allCaps || isKnownAcronym(core, baseLang)) continue;
         const lex = lexicon.get(toLower(core, locale));
         if (lex && (lex.lower > 0 || lex.midTitle > 0)) shouting[i] = 1;
       }
     }
 
-    _restoreShoutWord(text, { startsSentence, lexicon, baseLang, locale }) {
+    _restoreShoutWord(text, startsSentence, lexicon, baseLang, locale) {
       const { lead, core, trail } = splitToken(text);
       if (!core) return text;
       const key = toLower(core, locale);
@@ -473,21 +607,34 @@
       return lead + restored + trail;
     }
 
-    _repairNormalWord(text, {
-      index, words, texts, inTag, shouting, prev, prevText, startsSentence, gapMs, midLower, baseLang, locale,
-    }) {
+    _repairNormalWord(
+      text, index, words, texts, inTag, shouting, prev, prevText, startsSentence, gapMs, midLower, baseLang, locale
+    ) {
+      // Ultra-fast skip for the most common case: mid-sentence lowercase ASCII word (not "i" / "i'...")
+      // when there's no sentence-start repair or auto-translate title-case repair needed.
+      const c0 = text.charCodeAt(0);
+      if (!startsSentence && isAsciiLower(c0)) {
+        if (baseLang !== 'en' || c0 !== 105 || (text.length > 1 && text.charCodeAt(1) !== 39 && text.charCodeAt(1) !== 8217 && isAsciiAlnum(text.charCodeAt(1)))) {
+          return text;
+        }
+      }
       const { lead, core, trail } = splitToken(text);
       if (!core || URL_OR_HANDLE.test(core)) return text;
       const key = toLower(core, locale);
 
       // English first-person "i" / "i'm" / "i've" / "i'll" / "i'd" is always capitalized.
-      if (baseLang === 'en' && EN_FIRST_PERSON.has(key) && core[0] === 'i') {
+      if (baseLang === 'en' && core[0] === 'i' && EN_FIRST_PERSON.has(key)) {
         return lead + capitalizeFirstLetter(core, locale) + trail;
       }
 
       // Repair lowercase sentence starts (skip camelCase brands like "iPhone").
       if (startsSentence) {
-        if (/^\p{Ll}/u.test(core) && !CAMEL_CASE.test(core)) {
+        const fc = core.charCodeAt(0);
+        if (isAsciiLower(fc)) {
+          if (core.length >= 2 && isAsciiUpper(core.charCodeAt(1))) return text;
+          return lead + capitalizeFirstLetter(core, locale) + trail;
+        }
+        if (fc >= 128 && /^\p{Ll}/u.test(core) && !CAMEL_CASE.test(core)) {
           return lead + capitalizeFirstLetter(core, locale) + trail;
         }
         return text;
@@ -497,7 +644,7 @@
       // cue mid-sentence. Lowercase closed-class function words unless adjacent
       // to another capitalized word (preserving titles like "The Matrix").
       if (midLower && !words[index].speakerStart && !words[index].cueStart &&
-        gapMs < PAUSE_MS && !OPENING_MARKS.test(lead) &&
+        gapMs < PAUSE_MS && (!lead || !OPENING_MARKS.test(lead)) &&
         !/[:—–-]$/u.test(prevText.replace(TRAILING_CLOSERS, '')) &&
         isTitleCaseCore(core) && midLower.has(key)) {
         const nextIdx = this._nextRealIndex(words, inTag, index + 1);

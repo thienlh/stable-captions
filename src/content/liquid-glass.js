@@ -148,11 +148,44 @@ void main() {
   vec2 l = p - uCenter;
   float d = box(l, uHalf, uRadius);
 
-  float sd = box(l - vec2(0.0, uHalf.y * 0.18), uHalf, uRadius);
-  vec4 outside = vec4(0.0, 0.0, 0.0, uShadow * (1.0 - smoothstep(-uHalf.y * 0.4, uHalf.y * 0.9, sd)));
   float aa = max(fwidth(d), 1e-4);
   float mask = 1.0 - smoothstep(-aa, aa, d);
-  if (mask <= 0.0) { o = outside; return; }
+  vec4 outside = vec4(0.0);
+  if (mask < 1.0) {
+    float sd = box(l - vec2(0.0, uHalf.y * 0.18), uHalf, uRadius);
+    outside = vec4(0.0, 0.0, 0.0, uShadow * (1.0 - smoothstep(-uHalf.y * 0.4, uHalf.y * 0.9, sd)));
+    if (mask <= 0.0) { o = outside; return; }
+  }
+
+  vec3 lightCol = mix(vec3(1.0), uLightCol, uColorStrength);
+  vec3 specCol = mix(vec3(1.0), uLightCol, uColorStrength * 0.52);
+  vec2 light = normalize(vec2(-0.6, -0.8));
+  vec2 normPos = l / max(uHalf, vec2(1.0));
+  float topSheen = 1.0 - smoothstep(-1.0, 0.1, normPos.y);
+  float sideBias = 0.52 + 0.48 * clamp(dot(normPos, light), -1.0, 1.0);
+
+  // Flat interior fast path: beyond the bezel and rim line, refraction, chromatic split,
+  // inner edge shading, caustics, fresnel and hairline specular are all identically zero.
+  if (d <= -max(uBezel, 3.6)) {
+    vec3 g = back(uCenter + l / uZoom);
+    float luma = dot(g, vec3(0.2126, 0.7152, 0.0722));
+    g = max(mix(vec3(luma), g, uSat), 0.0);
+    vec3 glassTint = mix(vec3(0.06, 0.06, 0.08), uLightCol * 0.28, uLightFx.z * uColorStrength);
+    g = mix(g, glassTint, uTint);
+    g /= uHdrBoost;
+    g += lightCol * topSheen * 0.05 * uRim;
+    g += uLightCol * topSheen * sideBias * uLightFx.y * uColorStrength;
+    if (uGlint > 0.001) {
+      float gx = (normPos.x - uGlintPos) * 2.4;
+      g += specCol * exp(-gx * gx) * (topSheen * 0.16) * uGlint * 0.65;
+    }
+    if (uHdrBoost > 1.0) {
+      float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+      g += dither / 255.0;
+    }
+    o = vec4(clamp(g, 0.0, 1.0), 1.0) * mask + outside * (1.0 - mask);
+    return;
+  }
 
   // The way in from the rim, on a shape at least as round as the bezel is wide.
   float fr = max(uRadius, min(uBezel, min(uHalf.x, uHalf.y)));
@@ -169,16 +202,12 @@ void main() {
     ? vec3(back(base + spread).r, back(base).g, back(base - spread).b)
     : back(base);
 
-  vec3 lightCol = mix(vec3(1.0), uLightCol, uColorStrength);
-  vec3 specCol = mix(vec3(1.0), uLightCol, uColorStrength * 0.52);
-
   float luma = dot(g, vec3(0.2126, 0.7152, 0.0722));
   g = max(mix(vec3(luma), g, uSat), 0.0);
   vec3 glassTint = mix(vec3(0.06, 0.06, 0.08), uLightCol * 0.28, uLightFx.z * uColorStrength);
   g = mix(g, glassTint, uTint);
 
   // Light from the upper left, its echo on the lower right.
-  vec2 light = normalize(vec2(-0.6, -0.8));
   float lc = dot(way, light);
   float facing = max(lc, 0.0);
   float away = max(-lc, 0.0);
@@ -191,9 +220,6 @@ void main() {
   // so it stays SDR and dark/midtone scenes match the video around it.
   g /= uHdrBoost;
 
-  vec2 normPos = l / max(uHalf, vec2(1.0));
-  float topSheen = 1.0 - smoothstep(-1.0, 0.1, normPos.y);
-  float sideBias = 0.52 + 0.48 * clamp(dot(normPos, light), -1.0, 1.0);
   g += lightCol * topSheen * 0.05 * uRim;
   g += uLightCol * topSheen * sideBias * uLightFx.y * uColorStrength;
 
@@ -310,11 +336,54 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let l = p - uCenter;
   let d = sdfBox(l, uHalf, uRadius);
 
-  let sd = sdfBox(l - vec2f(0.0, uHalf.y * 0.18), uHalf, uRadius);
-  let outside = vec4f(0.0, 0.0, 0.0, uShadow * (1.0 - smoothstep(-uHalf.y * 0.4, uHalf.y * 0.9, sd)));
   let aa = max(fwidth(d), 1e-4);
   let mask = 1.0 - smoothstep(-aa, aa, d);
-  if (mask <= 0.0) { return outside; }
+  var outside = vec4f(0.0);
+  if (mask < 1.0) {
+    let sd = sdfBox(l - vec2f(0.0, uHalf.y * 0.18), uHalf, uRadius);
+    outside = vec4f(0.0, 0.0, 0.0, uShadow * (1.0 - smoothstep(-uHalf.y * 0.4, uHalf.y * 0.9, sd)));
+    if (mask <= 0.0) { return outside; }
+  }
+
+  let lightCol = mix(vec3f(1.0), uLightCol, uColorStrength);
+  let specCol = mix(vec3f(1.0), uLightCol, uColorStrength * 0.52);
+  let light = normalize(vec2f(-0.6, -0.8));
+  let normPos = l / max(uHalf, vec2f(1.0));
+  let topSheen = 1.0 - smoothstep(-1.0, 0.1, normPos.y);
+  let sideBias = 0.52 + 0.48 * clamp(dot(normPos, light), -1.0, 1.0);
+  let effTint = mix(uTint, uTint * 0.5, hdr);
+
+  // Flat interior fast path: skip bezel SDF gradient, chromatic split, fresnel, rim & hairline.
+  if (d <= -max(uBezel, 3.6)) {
+    var g = back(uCenter + l / uZoom);
+    let luma = dot(g, vec3f(0.2126, 0.7152, 0.0722));
+    g = max(mix(vec3f(luma), g, uSat), vec3f(0.0));
+    let glassTint = mix(vec3f(0.06, 0.06, 0.08), uLightCol * 0.28, uLightFx.z * uColorStrength);
+    g = mix(g, glassTint, effTint);
+    g += lightCol * topSheen * 0.05 * uRim;
+    g += uLightCol * topSheen * sideBias * uLightFx.y * uColorStrength;
+    var sweep = 0.0;
+    var sweepMask = 0.0;
+    if (uGlint > 0.001) {
+      let gx = (normPos.x - uGlintPos) * 2.4;
+      sweep = exp(-gx * gx);
+      sweepMask = topSheen * 0.16;
+      g += specCol * sweep * sweepMask * uGlint * 0.65;
+    }
+    var lin = srgbToLinear(max(g, vec3f(0.0)));
+    if (hdr > 0.5) {
+      lin *= 1.25;
+      let over = max(lin - vec3f(1.15), vec3f(0.0));
+      lin = min(lin, vec3f(1.15)) + over / (1.0 + over * 2.0) * 0.25;
+      if (uGlint > 0.001) {
+        lin += srgbToLinear(specCol) * sweep * sweepMask * uGlint * 1.6;
+      }
+      lin = min(lin, vec3f(2.6));
+    } else {
+      lin = min(lin, vec3f(1.0));
+    }
+    return vec4f(lin, 1.0) * mask + outside * (1.0 - mask);
+  }
 
   let fr = max(uRadius, min(uBezel, min(uHalf.x, uHalf.y)));
   let fd = sdfBox(l, uHalf, fr);
@@ -334,18 +403,13 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     g = back(base);
   }
 
-  let lightCol = mix(vec3f(1.0), uLightCol, uColorStrength);
-  let specCol = mix(vec3f(1.0), uLightCol, uColorStrength * 0.52);
-
   let luma = dot(g, vec3f(0.2126, 0.7152, 0.0722));
   g = max(mix(vec3f(luma), g, uSat), vec3f(0.0));
   let glassTint = mix(vec3f(0.06, 0.06, 0.08), uLightCol * 0.28, uLightFx.z * uColorStrength);
   // Ease the dark tint and inner edge shadow on HDR so the glass stays clear instead of smoky.
-  let effTint = mix(uTint, uTint * 0.5, hdr);
   let effInner = mix(uInner, uInner * 0.55, hdr);
   g = mix(g, glassTint, effTint);
 
-  let light = normalize(vec2f(-0.6, -0.8));
   let lc = dot(way, light);
   let facing = max(lc, 0.0);
   let away = max(-lc, 0.0);
@@ -353,9 +417,6 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let innerBand = smoothstep(-uBezel * 0.35, -uBezel * 0.02, d);
   g *= 1.0 - innerBand * effInner * (0.35 + 0.65 * away) * 0.6;
 
-  let normPos = l / max(uHalf, vec2f(1.0));
-  let topSheen = 1.0 - smoothstep(-1.0, 0.1, normPos.y);
-  let sideBias = 0.52 + 0.48 * clamp(dot(normPos, light), -1.0, 1.0);
   g += lightCol * topSheen * 0.05 * uRim;
   g += uLightCol * topSheen * sideBias * uLightFx.y * uColorStrength;
 
@@ -620,8 +681,9 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         });
         const usage = (globalThis.GPUBufferUsage?.UNIFORM ?? 0x40) | (globalThis.GPUBufferUsage?.COPY_DST ?? 0x08);
         uniformBuf = device.createBuffer({ size: 128, usage });
+        const bindGroupLayout = pipeline.getBindGroupLayout(0);
         const gpu = {
-          canvas, device, context, pipeline, sampler, uniformBuf,
+          canvas, device, context, pipeline, bindGroupLayout, sampler, uniformBuf,
           uniformData: new Float32Array(32), tone: 'extended', colorSpace,
         };
         device.lost?.then?.(() => {
@@ -689,6 +751,16 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.uniform1i(this.u.uTex, 0);
+      // Upload static lens optical constants once instead of on every frame.
+      gl.uniform1f(this.u.uZoom, LENS.zoom);
+      gl.uniform1f(this.u.uSplit, LENS.split);
+      gl.uniform1f(this.u.uSat, LENS.sat);
+      gl.uniform1f(this.u.uTint, LENS.tint);
+      gl.uniform1f(this.u.uRim, LENS.rim);
+      gl.uniform1f(this.u.uShine, LENS.shine);
+      gl.uniform1f(this.u.uInner, LENS.inner);
+      gl.uniform1f(this.u.uShadow, LENS.shadow);
+      gl.uniform3f(this.u.uLightFx, SPEAKER_LIGHT.bezelGlow, SPEAKER_LIGHT.sheen, SPEAKER_LIGHT.ambient);
       gl.clearColor(0, 0, 0, 0);
       canvas.addEventListener('webglcontextlost', () => {
         if (this.canvas === canvas) this._fail('WebGL context lost');
@@ -776,6 +848,8 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     }
 
     _video() {
+      const cached = this.watched;
+      if (cached && cached.isConnected === true && this.player?.contains?.(cached)) return cached;
       const video = this.player?.querySelector('video.html5-main-video') || this.player?.querySelector('video');
       this._watch(video);
       return video;
@@ -832,7 +906,8 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       this._setOn(true);
 
       // Layout is read only while things may move; between kicks the boxes stay put.
-      if (!this.geom || settling) this.geom = this._measure(video, visible);
+      // Only re-read computed fontSize on the initial measurement after a kick (this.geom === null).
+      if (!this.geom || settling) this.geom = this._measure(video, visible, !this.geom);
       const springs = this._follow(visible ? this.geom.caption : null, dt);
       if (!springs) {
         this._setOn(false);
@@ -843,12 +918,16 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       if (this.springs) this.springs.moving = moving;
       const playing = !video.paused && !video.ended;
       const { hw, hh, cx, cy } = springs;
-      const { pr } = this.geom;
-      const ls = this.light;
-      const lightKey = `${ls.rgb[0].toFixed(3)},${ls.rgb[1].toFixed(3)},${ls.rgb[2].toFixed(3)},${ls.strength.toFixed(3)},${ls.glint.toFixed(3)},${ls.glintPos.toFixed(2)}`;
-      const key = `${cx}|${cy}|${hw.toFixed(2)}|${hh.toFixed(2)}|${pr.w}|${pr.h}|${video.currentTime}|${lightKey}|${this.hdr ? 1 : 0}|${this.gpu ? 1 : 0}`;
-      if (!playing && key === this.drawn) return { moving, playing, glass: true };
-      this.drawn = key;
+      if (!playing) {
+        const { pr } = this.geom;
+        const ls = this.light;
+        const lightKey = `${ls.rgb[0].toFixed(3)},${ls.rgb[1].toFixed(3)},${ls.rgb[2].toFixed(3)},${ls.strength.toFixed(3)},${ls.glint.toFixed(3)},${ls.glintPos.toFixed(2)}`;
+        const key = `${cx}|${cy}|${hw.toFixed(2)}|${hh.toFixed(2)}|${pr.w}|${pr.h}|${video.currentTime}|${lightKey}|${this.hdr ? 1 : 0}|${this.gpu ? 1 : 0}`;
+        if (key === this.drawn) return { moving, playing, glass: true };
+        this.drawn = key;
+      } else {
+        this.drawn = null;
+      }
       this._draw(video, playing, { cx, cy, hw, hh }, LENS);
       const status = this.hdr ? (this.gpu ? 'on (hdr-webgpu)' : 'on (hdr)') : 'on';
       if (html.dataset.ytscGlass !== status) html.dataset.ytscGlass = status;
@@ -895,15 +974,18 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     }
 
     /** The player, caption and picture boxes, in the player's CSS px. */
-    _measure(video, visible) {
+    _measure(video, visible, readFont = true) {
       const p = this.player.getBoundingClientRect();
       const box = (r) => ({ x: r.left - p.left, y: r.top - p.top, w: r.width, h: r.height });
       const v = box(video.getBoundingClientRect());
       // Keep the caption's font size while shrinking away so 2-line capped optics don't pop.
-      const measuredFont = (typeof getComputedStyle === 'function'
-        ? parseFloat(getComputedStyle(this.overlayEl)?.fontSize)
-        : 0) || 0;
-      if (measuredFont > 0) this.lastFont = measuredFont;
+      let measuredFont = 0;
+      if (readFont) {
+        measuredFont = (typeof getComputedStyle === 'function'
+          ? parseFloat(getComputedStyle(this.overlayEl)?.fontSize)
+          : 0) || 0;
+        if (measuredFont > 0) this.lastFont = measuredFont;
+      }
       return {
         pr: { w: p.width, h: p.height },
         caption: visible ? box(this.overlayEl.getBoundingClientRect()) : null,
@@ -986,16 +1068,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       gl.uniform1f(u.uRadius, radius);
       gl.uniform1f(u.uBezel, Math.max(lk.bezel * opticH, 1));
       gl.uniform1f(u.uBend, lk.bend * opticH);
-      gl.uniform1f(u.uZoom, lk.zoom);
-      gl.uniform1f(u.uSplit, lk.split);
-      gl.uniform1f(u.uSat, lk.sat);
-      gl.uniform1f(u.uTint, lk.tint);
-      gl.uniform1f(u.uRim, lk.rim);
-      gl.uniform1f(u.uShine, lk.shine);
-      gl.uniform1f(u.uInner, lk.inner);
-      gl.uniform1f(u.uShadow, lk.shadow);
       gl.uniform3f(u.uLightCol, ls.rgb[0], ls.rgb[1], ls.rgb[2]);
-      gl.uniform3f(u.uLightFx, SPEAKER_LIGHT.bezelGlow, SPEAKER_LIGHT.sheen, SPEAKER_LIGHT.ambient);
       gl.uniform1f(u.uColorStrength, ls.strength);
       gl.uniform1f(u.uGlint, ls.glint * SPEAKER_LIGHT.glintAmt);
       gl.uniform1f(u.uGlintPos, ls.glintPos);
@@ -1010,7 +1083,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         return;
       }
       const gpu = this.gpu;
-      const { device, context, pipeline, sampler, uniformBuf, uniformData: d } = gpu;
+      const { device, context, pipeline, bindGroupLayout, sampler, uniformBuf, uniformData: d } = gpu;
       const tone = this.hdr ? 'extended' : 'standard';
       const colorSpace = this.p3Display.matches ? 'display-p3' : 'srgb';
       try {
@@ -1040,7 +1113,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 
         const extTex = device.importExternalTexture({ source: video, colorSpace: gpu.colorSpace });
         const bindGroup = device.createBindGroup({
-          layout: pipeline.getBindGroupLayout(0),
+          layout: bindGroupLayout,
           entries: [
             { binding: 0, resource: { buffer: uniformBuf } },
             { binding: 1, resource: sampler },

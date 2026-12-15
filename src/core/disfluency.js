@@ -68,6 +68,18 @@
   ]);
   const OPEN_CLOSE = { '"': '"', "'": "'", '“': '”', '‘': '’', '«': '»', '(': ')', '（': '）', '「': '」', '『': '』' };
   const CLOSING_MARKS = /["'»”’)}\]）」』]+$/u;
+  const NON_ASCII = /[^\x00-\x7F]/;
+
+  const toNfc = (s) => (s ? (NON_ASCII.test(s) ? s.normalize('NFC') : s) : '');
+  const cloneWithoutLineBreak = (word, overrides) => {
+    const out = { text: word.text, startMs: word.startMs, endMs: word.endMs };
+    if (word.speakerStart) out.speakerStart = true;
+    if (word.cueStart) out.cueStart = true;
+    if (word.estimated) out.estimated = true;
+    if (word.preserveLine) out.preserveLine = true;
+    if (word.standalone) out.standalone = true;
+    return Object.assign(out, overrides);
+  };
 
   /**
    * "Clean verbatim" captions: drops fillers (um, uh, äh, ờ…) and stumbles
@@ -90,41 +102,49 @@
 
     /** Index-aligned kinds: 'filler' | 'repeat' | undefined. */
     detect(words, { language, previousWord } = {}) {
-      const trackPronouns = PRONOUNS.get(language?.toLowerCase().split(/[-_]/)[0]);
+      const baseLang = language ? language.toLowerCase().split(/[-_]/)[0] : '';
+      const trackPronouns = baseLang ? PRONOUNS.get(baseLang) : undefined;
       const pronouns = language ? trackPronouns : ALL_PRONOUNS;
-      const wordKeys = words.map(w => this.text.comparableWord(w?.text?.normalize('NFC')));
-      const key = i => wordKeys[i];
+      const isEnOrAny = !baseLang || baseLang === 'en';
+      const nWords = words.length;
+      const wordKeys = new Array(nWords);
+      const kinds = new Array(nWords);
+      for (let i = 0; i < nWords; i++) {
+        const word = words[i];
+        const k = this.text.comparableWord(toNfc(word?.text));
+        wordKeys[i] = k;
+        // Manual captions are already edited. A repeated phrase there is a lyric
+        // ("về nhà về nhà"), not a stumble, and a filler-shaped word was typed on purpose.
+        // German "er" means "he". It is a hesitation on an English track.
+        kinds[i] = word?.estimated || !FILLERS.has(k) || trackPronouns?.has(k) ? undefined : 'filler';
+      }
+      const key = (i) => wordKeys[i];
       const first = words[0];
       const joinsPrevious = first && !first.speakerStart && !first.cueStart &&
         previousWord && first.startMs - previousWord.endMs < PAUSE_MS;
-      // Manual captions are already edited. A repeated phrase there is a lyric
-      // ("về nhà về nhà"), not a stumble, and a filler-shaped word was typed on purpose.
-      const kinds = words.map((word, i) =>
-        // German "er" means "he". It is a hesitation on an English track.
-        word?.estimated || !FILLERS.has(key(i)) || trackPronouns?.has(key(i)) ? undefined : 'filler'
-      );
 
       // Sentence ends, actual pauses, speaker changes and manual cues are hard
       // boundaries. In particular, "do I do? I" is not an ABAB stumble.
       const runs = [];
       let run = [];
       const close = () => { if (run.length) runs.push(run); run = []; };
-      for (let i = 0; i < words.length; i++) {
+      for (let i = 0; i < nWords; i++) {
         const word = words[i];
-        const prev = words[i - 1];
+        const prev = i > 0 ? words[i - 1] : null;
         if (word.speakerStart || word.cueStart || (prev &&
           (this.text.sentenceIsComplete(prev.text) || word.startMs - prev.endMs >= PAUSE_MS))) close();
-        const tagEnd = this._bracketEnd(words, i, MAX_TAG_WORDS);
+        const tagEnd = word.text.charCodeAt(0) === 91 ? this._bracketEnd(words, i, MAX_TAG_WORDS) : -1;
         if (tagEnd >= i) {
           close();
           for (; i <= tagEnd; i++) kinds[i] = undefined;
           i--;
-        } else if (word.estimated || word.standalone || !key(i)) close();
+        } else if (word.estimated || word.standalone || !wordKeys[i]) close();
         else run.push(i);
       }
       close();
 
-      for (const indices of runs) {
+      for (let r = 0; r < runs.length; r++) {
+        const indices = runs[r];
         const beforeRun = indices[0] === 0 && joinsPrevious ? previousWord : null;
         if (this.aggressive) {
           for (let n = 0; n < indices.length; n++) {
@@ -135,37 +155,64 @@
               }
             }
             // "like" as a filler only when set off by commas ("And, like, when …").
-            const commaBefore = n > 0 && /,$/.test(words[indices[n - 1]].text);
-            if (key(i) === 'like' && (/,$/.test(words[i].text) || commaBefore)) kinds[i] = 'filler';
+            const commaBefore = n > 0 && words[indices[n - 1]].text.endsWith(',');
+            if (wordKeys[i] === 'like' && (words[i].text.endsWith(',') || commaBefore)) kinds[i] = 'filler';
           }
         }
         // Look through hesitation fillers, retaining the last unfinished start.
-        const content = indices.filter(i => !kinds[i]);
-        for (let n = 0; n < content.length; n++) {
-          for (let size = Math.min(MAX_REPEAT_WORDS, Math.floor((content.length - n) / 2)); size >= 1; size--) {
-            const keys = content.slice(n, n + size).map(key);
-            const subject = keys.join(' ');
-            const pronoun = pronouns?.has(subject);
+        const content = [];
+        for (let k = 0; k < indices.length; k++) {
+          if (!kinds[indices[k]]) content.push(indices[k]);
+        }
+        const cLen = content.length;
+        for (let n = 0; n < cLen; n++) {
+          const maxSize = Math.min(MAX_REPEAT_WORDS, (cLen - n) >> 1);
+          const firstKey = wordKeys[content[n]];
+          for (let size = maxSize; size >= 1; size--) {
+            // Fast rejection before allocating slices or checking phrase sets:
+            // the candidate prefix must actually repeat at `n + size`.
+            if (firstKey !== wordKeys[content[n + size]]) continue;
+            let matchesNext = true;
+            for (let j = 1; j < size; j++) {
+              if (wordKeys[content[n + j]] !== wordKeys[content[n + size + j]]) {
+                matchesNext = false;
+                break;
+              }
+            }
+            if (!matchesNext) continue;
+
+            const keys = new Array(size);
+            for (let j = 0; j < size; j++) keys[j] = wordKeys[content[n + j]];
+            const subject = size === 1 ? firstKey : keys.join(' ');
+            const pronoun = Boolean(pronouns?.has(subject));
             if (!pronoun && !this._restartPrefix(keys)) continue;
-            const matchesAt = start => keys.every((k, j) => k === key(content[start + j]));
+
             let lastCopy = n + size;
-            if (!matchesAt(lastCopy)) continue;
-            while (matchesAt(lastCopy + size)) lastCopy += size;
+            while (lastCopy + 2 * size <= cLen) {
+              let more = true;
+              for (let j = 0; j < size; j++) {
+                if (keys[j] !== wordKeys[content[lastCopy + size + j]]) {
+                  more = false;
+                  break;
+                }
+              }
+              if (!more) break;
+              lastCopy += size;
+            }
 
             // content skips fillers, so a gap between copies records a hesitation.
             const hasFiller = content[lastCopy] - content[n] > lastCopy - n;
             const adjacentPair = size === 1 && lastCopy === n + 1 && !hasFiller;
             const after = lastCopy + size;
-            const before = words[content[n - 1]] ?? beforeRun;
-            const contraction = size === 1 && SUBJECT_CONTRACTIONS.has(subject) &&
-              (!language || language.toLowerCase().split(/[-_]/)[0] === 'en');
+            const before = n > 0 ? words[content[n - 1]] : beforeRun;
+            const contraction = size === 1 && isEnOrAny && SUBJECT_CONTRACTIONS.has(subject);
             const restart = pronoun
               ? this._isSubjectRestart(subject, before, words, content, n, after)
               : contraction
                 ? this._isContractionRestart(words, content, n, after, hasFiller)
                 : !adjacentPair;
             const lastWord = words[content[after - 1]];
-            if (restart && this._hasRestartContext(keys, before, lastWord, after < content.length, hasFiller, contraction)) {
+            if (restart && this._hasRestartContext(keys, before, lastWord, after < cLen, hasFiller, contraction)) {
               for (let j = n; j < lastCopy; j++) kinds[content[j]] = 'repeat';
             }
             // The final copy can itself start a longer phrase ("I I I was I was ready").
@@ -234,27 +281,31 @@
      * covering the tag's time; consecutive tags merge into a single note.
      */
     replaceMusicTags(words) {
-      const out = [];
+      let out = null;
       for (let i = 0; i < words.length; i++) {
-        const end = this._bracketEnd(words, i);
-        const inner = end < 0 ? null : words.slice(i, end + 1).map((w) => w.text).join(' ');
-        const tag = inner?.replace(/^\[|\]\p{P}*$/gu, '').trim().toLocaleLowerCase();
-        if (!tag || !MUSIC_TAGS.has(tag)) {
-          out.push(words[i]);
+        const w = words[i];
+        if (w.text.charCodeAt(0) !== 91) {
+          if (out) out.push(w);
           continue;
         }
+        const end = this._bracketEnd(words, i);
+        const inner = end < 0 ? null : (end === i ? w.text : words.slice(i, end + 1).map((x) => x.text).join(' '));
+        const tag = inner?.replace(/^\[|\]\p{P}*$/gu, '').trim().toLowerCase();
+        if (!tag || !MUSIC_TAGS.has(tag)) {
+          if (out) out.push(w);
+          continue;
+        }
+        if (!out) out = words.slice(0, i);
         const prev = out[out.length - 1];
-        if (prev?.text === MUSIC_NOTE && !words[i].speakerStart && !words[i].cueStart &&
-          words[i].startMs - prev.endMs < PAUSE_MS) {
+        if (prev?.text === MUSIC_NOTE && !w.speakerStart && !w.cueStart &&
+          w.startMs - prev.endMs < PAUSE_MS) {
           out[out.length - 1] = { ...prev, endMs: Math.max(prev.endMs, words[end].endMs) };
         } else {
-          const note = { ...words[i], text: MUSIC_NOTE, endMs: words[end].endMs, standalone: true };
-          delete note.lineBreak; // a standalone note has no preceding line to wrap
-          out.push(note);
+          out.push(cloneWithoutLineBreak(w, { text: MUSIC_NOTE, endMs: words[end].endMs, standalone: true }));
         }
         i = end;
       }
-      return out;
+      return out || words;
     }
 
     /**
@@ -275,10 +326,11 @@
       let carryCueStart = false;
       let carrySpeakerStart = false;
       for (let i = 0; i < words.length; i++) {
-        const end = this._bracketEnd(words, i, MAX_TAG_WORDS);
-        const inner = end < 0 ? '' : words.slice(i, end + 1).map((w) => w.text).join(' ');
-        if (!/\p{L}/u.test(inner)) {
-          let word = words[i];
+        const w = words[i];
+        const end = w.text.charCodeAt(0) === 91 ? this._bracketEnd(words, i, MAX_TAG_WORDS) : -1;
+        const inner = end < 0 ? '' : (end === i ? w.text : words.slice(i, end + 1).map((x) => x.text).join(' '));
+        if (!inner || !/\p{L}/u.test(inner)) {
+          let word = w;
           if (carryCueStart && !word.cueStart) word = { ...word, cueStart: true };
           if (carrySpeakerStart && !word.speakerStart) word = { ...word, speakerStart: true };
           if (follows) afterTag.add(word);
@@ -343,26 +395,28 @@
      * "[ __ ]" (bleeped word) has no letters and stays inline.
      */
     _isolateSoundTags(words) {
-      let changed = false;
-      const out = [];
+      let out = null;
       for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (w.text.charCodeAt(0) !== 91) {
+          if (out) out.push(w);
+          continue;
+        }
         const end = this._bracketEnd(words, i, MAX_TAG_WORDS);
-        const inner = end < 0 ? '' : words.slice(i, end + 1).map((w) => w.text).join(' ');
-        if (!/\p{L}/u.test(inner)) {
-          out.push(words[i]);
+        const inner = end < 0 ? '' : (end === i ? w.text : words.slice(i, end + 1).map((x) => x.text).join(' '));
+        if (!inner || !/\p{L}/u.test(inner)) {
+          if (out) out.push(w);
           continue;
         }
-        if (end === i && words[i].standalone && !words[i].lineBreak) {
-          out.push(words[i]);
+        if (end === i && w.standalone && !w.lineBreak) {
+          if (out) out.push(w);
           continue;
         }
-        changed = true;
-        const tag = { ...words[i], text: inner, endMs: words[end].endMs, standalone: true };
-        delete tag.lineBreak;
-        out.push(tag);
+        if (!out) out = words.slice(0, i);
+        out.push(cloneWithoutLineBreak(w, { text: inner, endMs: words[end].endMs, standalone: true }));
         i = end;
       }
-      return changed ? out : words;
+      return out || words;
     }
 
     /**

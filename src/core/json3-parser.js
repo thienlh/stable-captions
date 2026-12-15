@@ -10,6 +10,16 @@
   // Scripts written without inter-word spaces; adjacent segs there can still be
   // separate word-timed ASR tokens rather than a sliced word.
   const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+  const isAsciiSpace = (c) => c === 32 || (c >= 9 && c <= 13);
+
+  const withoutLineBreak = (word) => {
+    const clean = { text: word.text, startMs: word.startMs, endMs: word.endMs };
+    if (word.speakerStart) clean.speakerStart = true;
+    if (word.estimated) clean.estimated = true;
+    if (word.preserveLine) clean.preserveLine = true;
+    if (word.cueStart) clean.cueStart = true;
+    return clean;
+  };
 
   const loadDep = (key, path) => {
     if (globalThis.YTSC?.[key]) return globalThis.YTSC[key];
@@ -51,10 +61,14 @@
       const formatted = this._formattedTrack(events);
       // Broadcast paint-on tracks emit 1-2 chars per frame (~33 ms): not word timing.
       const paintOnTrack = this._isPaintOnTrack(events);
-      // Windows with explicit aAppend "\n" breaks scroll line by line (not pop-on lyrics).
-      const rollupWindows = new Set(
-        events.filter((event) => this.text.isRollupBreak(event)).map((event) => event.wWinId ?? null)
-      );
+      const rollupWindows = new Set();
+      for (let i = 0; i < events.length; i++) {
+        if (this.text.isRollupBreak(events[i])) rollupWindows.add(events[i].wWinId ?? null);
+      }
+      // Track internal timing metadata outside word objects so we never call
+      // `delete` on words (which transitions them to slow dictionary mode in V8/JSC).
+      this._timed = new Set();
+      this._lastStart = new Map();
       // A plain manual track may contain lyrics or prose. Include one-word
       // cues like "stay", but leave a stream of single-word ASR events alone.
       const manualLines = !asr && !formatted && this._manualLineTrack(events, paintOnTrack, rollupWindows);
@@ -67,58 +81,80 @@
       const previousBlocks = new Map();
       const pendingSpeakers = new Set();
       const untimedEndMs = new Map(); // caption window -> end of its last untimed block
-      events.forEach((event, i) => {
+      for (let i = 0; i < events.length; i++) {
+        const event = events[i];
         const windowId = event.wWinId ?? null;
         if (this.text.isRollupBreak(event)) {
           // A roll-up newline starts a fresh line, not a growing replay of the previous one.
           previousBlocks.delete(windowId);
-          if (!event.segs.some(seg => seg.isSpeakerChange)) return;
+          if (!event.segs.some(seg => seg.isSpeakerChange)) continue;
         }
         const startMs = Number(event?.tStartMs);
-        if (!Number.isFinite(startMs)) return;
+        if (!Number.isFinite(startMs)) continue;
         let endMs = this._eventEndMs(event, startMs);
         if (endMs <= startMs) {
           const nextStart = Number(events[i + 1]?.tStartMs);
           endMs = nextStart > startMs ? nextStart : startMs + 1800;
         }
         const carriedSpeaker = pendingSpeakers.has(windowId);
-        const tokens = this._eventTokens(event, startMs, endMs, null, paintOnTrack);
-        const eventWords = this.text.withSpeakerBoundaries(tokens);
+        const hasOffsets = this._hasWordOffsets(event, paintOnTrack);
+        const tokens = this._eventTokens(event, startMs, endMs, null, paintOnTrack, hasOffsets);
+        const eventWords = this._withSpeakerBoundaries(tokens);
         if (eventWords.length) {
-          if (carriedSpeaker) eventWords[0] = { ...eventWords[0], speakerStart: true };
+          if (carriedSpeaker) {
+            const first = eventWords[0];
+            const clone = { ...first, speakerStart: true };
+            if (this._timed.has(first)) this._timed.add(clone);
+            if (this._lastStart.has(first)) this._lastStart.set(clone, this._lastStart.get(first));
+            eventWords[0] = clone;
+          }
           pendingSpeakers.delete(windowId);
         }
-        if (tokens.at(-1)?.text === '>>') pendingSpeakers.add(windowId);
-        const texts = eventWords.map((w) => w.text);
-        if (!texts.length) return;
+        if (tokens.length && tokens[tokens.length - 1].text === '>>') pendingSpeakers.add(windowId);
+        const nWords = eventWords.length;
+        if (!nWords) continue;
+        const texts = new Array(nWords);
+        for (let k = 0; k < nWords; k++) texts[k] = eventWords[k].text;
         const previous = previousBlocks.get(windowId);
-        const prevTexts = previous?.words.map(w => w.text) || [];
-        const overlap = this.merger.overlapSize(prevTexts, texts);
-        const hasOffsets = this._hasWordOffsets(event, paintOnTrack);
+        const prevTexts = previous ? previous.texts : null;
+        const overlap = prevTexts ? this.merger.overlapSize(prevTexts, texts) : 0;
         // Display intervals overlap even when somebody says the same words
         // again. Timed words are a replay only when their speech times agree.
-        const grew = this._windowGrew(prevTexts, texts, overlap);
+        const grew = prevTexts ? this._windowGrew(prevTexts, texts, overlap) : false;
         // Repeated leading markers also occur in updates of the same growing
         // window. Only a strict extension of an unfinished, overlapping turn
         // can reuse one; a separately carried marker always starts a new turn.
-        const sameMarkedWindow = previous?.words[0].speakerStart && grew &&
-          startMs < previous.endMs && !this.text.sentenceIsComplete(prevTexts.at(-1));
-        const rolling = !carriedSpeaker && (hasOffsets
-          ? previous && (previous.hasOffsets || previous.words.length === 1) && overlap > 0 && eventWords.slice(0, overlap).every((word, j) =>
-            Math.abs(word.startMs - previous.words[previous.words.length - overlap + j].startMs) <= 20)
-          : (!eventWords[0].speakerStart || sameMarkedWindow) && (formatted
-            ? overlap >= 2 || (overlap >= 1 && (event.aAppend || overlap === prevTexts.length))
-            : grew));
-        const drop = rolling && startMs <= previous.endMs + 1000 ? overlap : 0;
+        const sameMarkedWindow = Boolean(previous?.words[0].speakerStart && grew &&
+          startMs < previous.endMs && !this.text.sentenceIsComplete(prevTexts[prevTexts.length - 1]));
+        let rolling = false;
+        if (!carriedSpeaker) {
+          if (hasOffsets) {
+            if (previous && (previous.hasOffsets || previous.words.length === 1) && overlap > 0) {
+              rolling = true;
+              const prevBase = previous.words.length - overlap;
+              for (let j = 0; j < overlap; j++) {
+                if (Math.abs(eventWords[j].startMs - previous.words[prevBase + j].startMs) > 20) {
+                  rolling = false;
+                  break;
+                }
+              }
+            }
+          } else if (!eventWords[0].speakerStart || sameMarkedWindow) {
+            rolling = formatted
+              ? overlap >= 2 || (overlap >= 1 && (Boolean(event.aAppend) || (prevTexts && overlap === prevTexts.length)))
+              : grew;
+          }
+        }
+        const drop = rolling && previous && startMs <= previous.endMs + 1000 ? overlap : 0;
         // Two-line ASR blocks roll up: the previous block leaves the screen when
         // this block's second line is said. That is the only line timing we get.
         // Overlapping manual cues don't roll up, so they never use it.
         const lastLineMs = asr && !hasOffsets ? untimedEndMs.get(windowId) : null;
-        blocks.push({ event, startMs, endMs, hasOffsets, rolling, drop, lastLineMs, carriedSpeaker });
+        blocks.push({ event, startMs, endMs, hasOffsets, rolling, drop, lastLineMs, carriedSpeaker, eventWords });
         if (hasOffsets) untimedEndMs.delete(windowId);
         else untimedEndMs.set(windowId, endMs);
-        previousBlocks.set(windowId, { words: eventWords, hasOffsets, endMs });
-      });
+        previousBlocks.set(windowId, { words: eventWords, texts, hasOffsets, endMs });
+      }
 
       // Pass 2, backwards: time each event's new words. An untimed block stays on
       // screen after its words were said (ASR can arrive as two-line blocks that
@@ -127,6 +163,7 @@
       // Theft"), so they end where the next block in the same caption window says
       // its first new word. A repeat adds no words, so it is no cutoff.
       const nextNewWordMs = new Map();
+      let totalWords = 0;
       for (let b = blocks.length - 1; b >= 0; b--) {
         const block = blocks[b];
         const { event, startMs, hasOffsets, rolling, lastLineMs } = block;
@@ -134,50 +171,90 @@
         let endMs = block.endMs;
         const cutoff = nextNewWordMs.get(windowId);
         const baseStartMs = hasOffsets ? startMs : startMs + (Number(event.segs?.[0]?.tOffsetMs) || 0);
-        if (!hasOffsets && cutoff > baseStartMs && cutoff < endMs) endMs = cutoff;
+        const clipped = !hasOffsets && cutoff > baseStartMs && cutoff < endMs;
+        if (clipped) endMs = cutoff;
+        // Reuse Pass 1 words when timing is unchanged (all timed ASR blocks, and
+        // unclipped untimed blocks without two-line rollup timing).
+        let rawWords;
+        if (!clipped && !lastLineMs) {
+          rawWords = block.drop ? block.eventWords.slice(block.drop) : block.eventWords;
+        } else {
+          rawWords = this._eventWords(event, startMs, endMs, lastLineMs, paintOnTrack, hasOffsets);
+          if (block.drop) rawWords = rawWords.slice(block.drop);
+          if (block.carriedSpeaker && rawWords.length) {
+            const first = rawWords[0];
+            const clone = { ...first, speakerStart: true };
+            if (this._timed.has(first)) this._timed.add(clone);
+            if (this._lastStart.has(first)) this._lastStart.set(clone, this._lastStart.get(first));
+            rawWords[0] = clone;
+          }
+        }
         // Grouped only now: window overlap and manual-line detection count real words.
-        const eventWords = this._groupSoundTags(
-          this._eventWords(event, startMs, endMs, lastLineMs, paintOnTrack).slice(block.drop)
-        );
-        if (block.carriedSpeaker && eventWords.length) eventWords[0] = { ...eventWords[0], speakerStart: true };
+        const eventWords = this._groupSoundTags(rawWords);
         block.words = eventWords;
         if (!eventWords.length) continue;
+        totalWords += eventWords.length;
         nextNewWordMs.set(windowId, eventWords[0].startMs);
         // Untimed manual cues may be lyrics or prose. Keep short lines whole,
         // including one-word lyrics, but don't let a long sentence bypass the
         // chunk limits just because its word timing is estimated.
         if (manualLines && !hasOffsets && !rolling && !rollupWindows.has(windowId)) {
-          const preserveLine = eventWords.map((w) => w.text).join(' ').length <= MAX_PRESERVED_LINE_CHARS;
+          let lineLen = eventWords.length - 1;
+          for (let k = 0; k < eventWords.length; k++) lineLen += eventWords[k].text.length;
+          const preserveLine = lineLen <= MAX_PRESERVED_LINE_CHARS;
           for (const word of eventWords) word.estimated = true;
           if (preserveLine) {
             for (const word of eventWords) word.preserveLine = true;
           } else {
-            for (const word of eventWords) delete word.lineBreak;
+            for (let k = 0; k < eventWords.length; k++) {
+              const word = eventWords[k];
+              if (!word.lineBreak) continue;
+              const clean = withoutLineBreak(word);
+              if (this._timed.has(word)) this._timed.add(clean);
+              if (this._lastStart.has(word)) this._lastStart.set(clean, this._lastStart.get(word));
+              eventWords[k] = clean;
+            }
           }
           eventWords[0].cueStart = true;
         }
       }
-      let words = blocks.flatMap((block) => block.words);
+      let words = new Array(totalWords);
+      let wi = 0;
+      let sorted = true;
+      let lastStart = -Infinity;
+      for (let b = 0; b < blocks.length; b++) {
+        const bw = blocks[b].words;
+        for (let k = 0; k < bw.length; k++) {
+          const w = bw[k];
+          if (w.startMs < lastStart) sorted = false;
+          lastStart = w.startMs;
+          words[wi++] = w;
+        }
+      }
 
-      words.sort((a, b) => a.startMs - b.startMs);
+      if (!sorted) words.sort((a, b) => a.startMs - b.startMs);
       // An event can also open with a mark that belongs to the previous event's last word.
       words = this._attachPunctuation(words);
-      words.forEach((word, i) => {
+      const timedSet = this._timed;
+      const lastStartMap = this._lastStart;
+      for (let i = 0; i < words.length; i++) {
+        const word = words[i];
         const nextStart = words[i + 1]?.startMs;
         if (nextStart > word.startMs) word.endMs = Math.min(word.endMs, nextStart);
         // ASR events stay on screen long after their last word was spoken.
         // Manual word intervals span the authored cue continuously. Capping
         // those would invent silence inside a slow cue when it is chunked.
         if (!word.estimated) {
-          word.endMs = Math.min(word.endMs, (word.lastStartMs ?? word.startMs) + (word.timed ? 1200 : 2000));
+          const base = lastStartMap.has(word) ? lastStartMap.get(word) : word.startMs;
+          word.endMs = Math.min(word.endMs, base + (timedSet.has(word) ? 1200 : 2000));
         }
         if (word.endMs <= word.startMs) word.endMs = word.startMs + 300;
-        delete word.timed;
-        delete word.lastStartMs;
         // The newline in a formatted cue is how YouTube fits the window, not a
         // second line we should show. Short chunks replace it.
-        if (formatted) delete word.lineBreak;
-      });
+        if (formatted && word.lineBreak) words[i] = withoutLineBreak(word);
+      }
+      this._timed = null;
+      this._lastStart = null;
       return words;
     }
 
@@ -210,18 +287,32 @@
     _formattedTrack(events) {
       let broken = 0;
       let plain = 0;
-      for (const event of events) {
-        const raw = this.text.rawEventText(event);
-        if (!raw.replace(/\s+/g, '')) continue;
-        if (raw.includes('\n')) broken++;
+      for (let i = 0; i < events.length; i++) {
+        const segs = events[i]?.segs;
+        if (!Array.isArray(segs) || !segs.length) continue;
+        let hasNonSpace = false;
+        let hasNewline = false;
+        for (let j = 0; j < segs.length; j++) {
+          const u = segs[j]?.utf8;
+          if (!u) continue;
+          if (!hasNewline && u.indexOf('\n') !== -1) hasNewline = true;
+          if (!hasNonSpace && /\S/.test(u)) hasNonSpace = true;
+          if (hasNonSpace && hasNewline) break;
+        }
+        if (!hasNonSpace) continue;
+        if (hasNewline) broken++;
         else plain++;
       }
       return broken > plain;
     }
 
     _rawHasOffsets(event) {
-      const segs = Array.isArray(event?.segs) ? event.segs : [];
-      return segs.length > 1 && segs.slice(1).every((s) => s.tOffsetMs != null);
+      const segs = event?.segs;
+      if (!Array.isArray(segs) || segs.length <= 1) return false;
+      for (let i = 1; i < segs.length; i++) {
+        if (segs[i].tOffsetMs == null) return false;
+      }
+      return true;
     }
 
     _avgSegStepMs(segs) {
@@ -235,10 +326,14 @@
       if (!prev || !cur || cur.isSpeakerChange) return false;
       const a = prev.utf8 || '';
       const b = cur.utf8 || '';
+      if (!a.length || !b.length) return false;
+      // Fast ASCII whitespace rejection: most ASR segments begin with a leading space.
+      if (isAsciiSpace(b.charCodeAt(0)) || isAsciiSpace(a.charCodeAt(a.length - 1))) return false;
       if (!/\S$/u.test(a) || !/^\S/u.test(b)) return false;
-      const aLast = [...a].at(-1);
-      const bFirst = [...b][0];
-      if (UNSPACED_SCRIPT.test(aLast) || UNSPACED_SCRIPT.test(bFirst)) return false;
+      const aLast = a.charCodeAt(a.length - 1) < 128 ? a[a.length - 1] : [...a].at(-1);
+      const bFirst = b.charCodeAt(0) < 128 ? b[0] : [...b][0];
+      if ((aLast.charCodeAt(0) >= 128 && UNSPACED_SCRIPT.test(aLast)) ||
+          (bFirst.charCodeAt(0) >= 128 && UNSPACED_SCRIPT.test(bFirst))) return false;
       // Don't glue across complete sound tags ("[Music]" + "Hello") or speaker markers (">>" + "Hello").
       const aTrim = a.trim();
       const bTrim = b.trim();
@@ -253,7 +348,12 @@
 
     /** True when every segment fits a 1-2 character CEA-608 broadcast frame. */
     _isFrameSized(segs) {
-      return segs.every((seg) => [...(seg.utf8 || '')].length <= 2);
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i].utf8 || '';
+        if (s.length <= 2) continue;
+        if (s.length > 4 || [...s].length > 2) return false;
+      }
+      return true;
     }
 
     /**
@@ -293,14 +393,42 @@
      * spoken weight. `lastLineMs`, when it falls inside the event, is when the
      * second of two lines starts, so each line is spread over its own span.
      */
-    _eventWords(event, startMs, endMs, lastLineMs = null, paintOnTrack = false) {
-      return this.text.withSpeakerBoundaries(this._eventTokens(event, startMs, endMs, lastLineMs, paintOnTrack));
+    _eventWords(event, startMs, endMs, lastLineMs = null, paintOnTrack = false, hasOffsetsOverride = null) {
+      return this._withSpeakerBoundaries(this._eventTokens(event, startMs, endMs, lastLineMs, paintOnTrack, hasOffsetsOverride));
+    }
+
+    _withSpeakerBoundaries(tokens) {
+      const out = [];
+      let marker = null;
+      const timedSet = this._timed;
+      const lastStartMap = this._lastStart;
+      for (let i = 0; i < tokens.length; i++) {
+        const word = tokens[i];
+        if (word.text === '>>') {
+          marker = word;
+          continue;
+        }
+        if (marker) {
+          const clone = {
+            ...word,
+            speakerStart: true,
+            startMs: marker.endMs === word.startMs ? marker.startMs : word.startMs,
+          };
+          if (timedSet?.has(word)) timedSet.add(clone);
+          if (lastStartMap?.has(word)) lastStartMap.set(clone, lastStartMap.get(word));
+          out.push(clone);
+          marker = null;
+        } else {
+          out.push(word);
+        }
+      }
+      return out;
     }
 
     /** Retain trailing markers here so parseWords can carry them across events. */
-    _eventTokens(event, startMs, endMs, lastLineMs = null, paintOnTrack = false) {
+    _eventTokens(event, startMs, endMs, lastLineMs = null, paintOnTrack = false, hasOffsetsOverride = null) {
       let segs = Array.isArray(event?.segs) ? event.segs : [];
-      const hasOffsets = this._hasWordOffsets(event, paintOnTrack);
+      const hasOffsets = hasOffsetsOverride !== null ? hasOffsetsOverride : this._hasWordOffsets(event, paintOnTrack);
       if (!hasOffsets) {
         // Keep flags even on empty/whitespace segments or later segments of an
         // untimed cue. Normalization below attaches each marker to its next word.
@@ -332,41 +460,70 @@
 
       const out = [];
       let prevSeg = null;
-      segs.forEach((seg, i) => {
+      const segCount = segs.length;
+      const timedSet = this._timed;
+      const lastStartMap = this._lastStart;
+      for (let i = 0; i < segCount; i++) {
+        const seg = segs[i];
         const texts = seg.texts || this.text.splitWords(seg.utf8);
         if (!texts.length && seg.isSpeakerChange) texts.push('>>');
         const joinPrev = hasOffsets && this._joinsMidWord(prevSeg, seg, segs[i + 1]);
         prevSeg = joinPrev ? { ...prevSeg, utf8: (prevSeg.utf8 || '') + (seg.utf8 || '') } : seg;
-        if (!texts.length) return;
+        const nTexts = texts.length;
+        if (!nTexts) continue;
         const segStart = startMs + Number(seg.tOffsetMs || 0);
         const next = segs[i + 1];
         const segEnd = Math.max(segStart, next ? startMs + Number(next.tOffsetMs) : endMs);
-        const weights = texts.map((text) => this._spokenWeight(text));
-        const total = weights.reduce((n, w) => n + w, 0);
+        if (nTexts === 1) {
+          const text = texts[0];
+          const wStart = Math.round(segStart);
+          const wEnd = Math.round(segEnd);
+          if (joinPrev && out.length) {
+            const last = out[out.length - 1];
+            last.text += text;
+            last.endMs = wEnd;
+            lastStartMap?.set(last, wStart);
+            continue;
+          }
+          const word = { text, startMs: wStart, endMs: wEnd };
+          if (hasOffsets) timedSet?.add(word);
+          if (seg.lineBreakAt?.has(0)) word.lineBreak = true;
+          if (seg.isSpeakerChange) word.speakerStart = true;
+          out.push(word);
+          continue;
+        }
+        const weights = new Array(nTexts);
+        let total = 0;
+        for (let k = 0; k < nTexts; k++) {
+          const w = this._spokenWeight(texts[k]);
+          weights[k] = w;
+          total += w;
+        }
+        const span = segEnd - segStart;
         let offset = 0;
-        texts.forEach((text, wordIndex) => {
-          const wStart = segStart + ((segEnd - segStart) * offset) / total;
+        for (let wordIndex = 0; wordIndex < nTexts; wordIndex++) {
+          const text = texts[wordIndex];
+          const wStart = segStart + (span * offset) / total;
           offset += weights[wordIndex];
-          const wEnd = segStart + ((segEnd - segStart) * offset) / total;
+          const wEnd = segStart + (span * offset) / total;
           if (wordIndex === 0 && joinPrev && out.length) {
             const last = out[out.length - 1];
             last.text += text;
             last.endMs = Math.round(wEnd);
-            last.timed = last.timed && texts.length === 1;
-            last.lastStartMs = Math.round(wStart);
-            return;
+            timedSet?.delete(last);
+            lastStartMap?.set(last, Math.round(wStart));
+            continue;
           }
           const word = {
             text,
             startMs: Math.round(wStart),
             endMs: Math.round(wEnd),
-            timed: hasOffsets && texts.length === 1,
           };
           if (seg.lineBreakAt?.has(wordIndex)) word.lineBreak = true;
           if (wordIndex === 0 && seg.isSpeakerChange) word.speakerStart = true;
           out.push(word);
-        });
-      });
+        }
+      }
       // Punctuation can arrive as its own seg (", " or " !"). Fold it across the whole
       // event, so a repeated window tokenizes the same however its segs are cut.
       return this._attachPunctuation(out);
@@ -378,9 +535,14 @@
      * The tag lasts as long as its last word would have (`lastStartMs`).
      */
     _groupSoundTags(words) {
-      return this.text.groupSoundTags(words, (first, last, text) => ({
-        ...first, text, endMs: last.endMs, timed: last.timed, lastStartMs: last.startMs,
-      }));
+      const timedSet = this._timed;
+      const lastStartMap = this._lastStart;
+      return this.text.groupSoundTags(words, (first, last, text) => {
+        const merged = { ...first, text, endMs: last.endMs };
+        if (timedSet?.has(last)) timedSet.add(merged);
+        lastStartMap?.set(merged, last.startMs);
+        return merged;
+      });
     }
 
     /**
@@ -397,17 +559,26 @@
 
     /** A folded mark keeps its word's timing: a lingering mark is not speech. */
     _attachPunctuation(words) {
-      return this.text.attachPunctuation(words, (w) => w.text, (w, text) => ({ ...w, text }));
+      const timedSet = this._timed;
+      const lastStartMap = this._lastStart;
+      return this.text.attachPunctuation(words, (w) => w.text, (w, text) => {
+        const cloned = { ...w, text };
+        if (timedSet?.has(w)) timedSet.add(cloned);
+        if (lastStartMap?.has(w)) lastStartMap.set(cloned, lastStartMap.get(w));
+        return cloned;
+      });
     }
 
     _eventEndMs(event, startMs) {
-      const segs = Array.isArray(event?.segs) ? event.segs : [];
-      const eventDur = Number(event?.dDurationMs) || 0;
-      const segEnd = Math.max(
-        0,
-        ...segs.map((s) => Number(s.tOffsetMs || 0) + Number(s.dDurationMs || 0))
-      );
-      const dur = Math.max(eventDur, segEnd);
+      const segs = event?.segs;
+      let dur = Number(event?.dDurationMs) || 0;
+      if (Array.isArray(segs)) {
+        for (let i = 0; i < segs.length; i++) {
+          const s = segs[i];
+          const end = (Number(s.tOffsetMs) || 0) + (Number(s.dDurationMs) || 0);
+          if (end > dur) dur = end;
+        }
+      }
       return startMs + (dur > 0 ? dur : 0);
     }
   }
