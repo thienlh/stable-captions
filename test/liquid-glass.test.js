@@ -372,14 +372,12 @@ test('on HDR video, WebGPU upgrades the glass to an rgba16float extended-range c
   try {
     env.player.hdrBadge = {};
     const glass = new LiquidGlass();
-    glass.attach(env.player, env.overlayEl);
-    env.run(1); // draws immediately on WebGL2 while WebGPU initializes
-    await new Promise((r) => setTimeout(r, 0));
-    env.run(1); // draws on the upgraded WebGPU HDR canvas
+    glass.attach(env.player, env.overlayEl); // draws immediately on WebGL2 while WebGPU initializes
+    await new Promise((r) => setTimeout(r, 0)); // upgrades and draws synchronously on swap
 
     assert.equal(env.gpuRef.configs[0].format, 'rgba16float');
     assert.deepEqual(env.gpuRef.configs[0].toneMapping, { mode: 'extended' });
-    assert.equal(env.gpuRef.draws, 1);
+    assert.equal(env.gpuRef.draws, 1, 'draws the first WebGPU frame immediately on swap with no blank frame');
     assert.equal(env.gpuRef.imports[0], env.video);
     assert.equal(env.gpuRef.written[3], 1, 'HDR specular boost enabled in WGSL');
     assert.equal(env.canvasRef.canvas.classList.contains('ytsc-glass-hdr'), false, 'no CSS brightness filter on WebGPU HDR canvas');
@@ -585,4 +583,97 @@ test('two-line captions keep capped corner radius and bezel while shrinking away
   assert.ok(env.uniforms.uRadius <= steadyRadius + 0.5, 'corner radius does not jump to an uncapped pill');
   assert.ok(env.uniforms.uBezel <= steadyBezel + 0.5, 'bezel thickness does not jump while shrinking');
   glass.destroy();
+});
+
+test('glass activates synchronously on lens switch, loadeddata, return from silence, and tab return', () => {
+  let onVisibility = null;
+  const env = fakeEnv({ level: 'medium', readyState: 1 });
+  globalThis.document.hidden = false;
+  globalThis.document.addEventListener = (type, fn) => { if (type === 'visibilitychange') onVisibility = fn; };
+  globalThis.document.removeEventListener = (type, fn) => { if (type === 'visibilitychange' && onVisibility === fn) onVisibility = null; };
+
+  const glass = new LiquidGlass();
+  glass.attach(env.player, env.overlayEl);
+  env.run(5);
+  assert.equal(env.contexts(), 0);
+
+  // Switch to lens while video metadata-only (readyState 1): stays pending (not "off:*"), no WebGL yet.
+  env.html.dataset.ytscFrostedWindow = 'lens';
+  glass.kick();
+  env.run(5);
+  assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), false);
+  assert.ok(!env.html.dataset.ytscGlass?.startsWith('off:'), 'pending lens is not marked as failed/off');
+
+  // First decoded frame arrives: activates synchronously on loadeddata without waiting a frame.
+  env.video.readyState = 2;
+  env.video.fire('loadeddata');
+  assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), true, 'active before next rAF');
+  assert.equal(env.canvasRef.canvas.classList.contains('ytsc-glass-on'), true);
+  assert.equal(env.uploads.length, 1);
+
+  // Caption clears and shrinks away: .ytsc-liquid turns off, but data-ytsc-glass stays non-off.
+  env.overlayEl.classList.remove('ytsc-visible');
+  glass.kick();
+  env.run(60);
+  assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), false);
+  assert.ok(!env.html.dataset.ytscGlass?.startsWith('off:'));
+
+  // Next caption after silence: activates synchronously without a 1-frame gap.
+  const uploadsBefore = env.uploads.length;
+  env.overlayEl.classList.add('ytsc-visible');
+  glass.kick();
+  assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), true, 're-activates before next rAF');
+  assert.equal(env.uploads.length, uploadsBefore + 1);
+
+  // Backgrounding releases GPU; returning to the tab recreates and draws synchronously.
+  globalThis.document.hidden = true;
+  onVisibility();
+  assert.equal(glass.on, false);
+  assert.equal(glass.gl, null);
+  assert.ok(!env.html.dataset.ytscGlass?.startsWith('off:'), 'tab hide does not trigger CSS fallback');
+
+  globalThis.document.hidden = false;
+  onVisibility();
+  assert.equal(glass.on, true, 'restores synchronously when tab returns');
+  assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), true);
+  assert.ok(glass.gl);
+
+  glass.destroy();
+});
+
+test('disabling forced colors while no caption is visible clears stale off state for the next caption', () => {
+  const env = fakeEnv();
+  const glass = new LiquidGlass();
+  glass.attach(env.player, env.overlayEl);
+  assert.equal(env.overlayEl.classList.contains('ytsc-liquid'), true);
+
+  env.forcedColorsMedia.matches = true;
+  env.forcedColorsMedia.fire('change');
+  env.run(1);
+  assert.equal(env.html.dataset.ytscGlass, 'off: forced colors');
+
+  // Hide the caption, then turn forced colors back off.
+  env.overlayEl.classList.remove('ytsc-visible');
+  env.forcedColorsMedia.matches = false;
+  env.forcedColorsMedia.fire('change');
+  env.run(1);
+  assert.equal(env.html.dataset.ytscGlass, undefined, 'stale off: state cleared before the next caption');
+  glass.destroy();
+});
+
+test('styles.css suppresses the Clear frosted fallback while Glass lens is loading without relying on prefers-reduced-transparency', () => {
+  const css = fs.readFileSync(path.join(root, 'src/content/styles.css'), 'utf8');
+  assert.doesNotMatch(
+    css,
+    /prefers-reduced-transparency:\s*no-preference/,
+    'Safari and default Firefox ignore unknown prefers-reduced-transparency queries'
+  );
+  assert.match(
+    css,
+    /html\[data-ytsc-style="frosted"\]\[data-ytsc-frosted-window="lens"\]:not\(\[data-ytsc-glass\^="off:"\]\) #ytsc-overlay:not\(\.ytsc-liquid\) \{[^}]*background:\s*none;[^}]*backdrop-filter:\s*none;[^}]*box-shadow:\s*none;/
+  );
+  assert.match(
+    css,
+    /html\[data-ytsc-style="frosted"\]\[data-ytsc-frosted-window="lens"\]:not\(\[data-ytsc-glass\^="off:"\]\) #ytsc-overlay:not\(\.ytsc-liquid\) \.ytsc-speaker \{[^}]*display:\s*none/
+  );
 });

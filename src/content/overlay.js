@@ -287,10 +287,17 @@
      */
     _attachGlass(player) {
       const LiquidGlass = globalThis.YTSC?.LiquidGlass;
-      if (!this.glass && LiquidGlass && !LiquidGlass.supported()) {
-        document.documentElement.dataset.ytscGlass = 'off: unsupported (no WebGL2, or Reduce Transparency is on)';
+      if (!this.glass && (!LiquidGlass || !LiquidGlass.supported())) {
+        document.documentElement.dataset.ytscGlass = LiquidGlass
+          ? 'off: unsupported (no WebGL2, or Reduce Transparency is on)'
+          : 'off: unavailable';
       }
-      if (!this.glass && LiquidGlass?.supported()) this.glass = new LiquidGlass();
+      if (!this.glass && LiquidGlass?.supported()) {
+        if (document.documentElement.dataset.ytscGlass?.startsWith('off:')) {
+          delete document.documentElement.dataset.ytscGlass;
+        }
+        this.glass = new LiquidGlass();
+      }
       this.glass?.attach(player, this.el);
     }
 
