@@ -51,7 +51,22 @@
   "content_scripts": [
     {
       "matches": [
-        "https://www.youtube.com/*",
+        "https://www.youtube.com/*"
+      ],
+      "exclude_matches": [
+        "https://www.youtube.com/embed/*"
+      ],
+      "all_frames": false,
+      "js": [
+        "src/core/settings.js",
+        "src/core/language-preference.js",
+        "src/content/settings-bridge.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/embed/*",
         "https://www.youtube-nocookie.com/embed/*"
       ],
       "all_frames": true,
@@ -64,7 +79,21 @@
     },
     {
       "matches": [
-        "https://www.youtube.com/*",
+        "https://www.youtube.com/*"
+      ],
+      "exclude_matches": [
+        "https://www.youtube.com/embed/*"
+      ],
+      "all_frames": false,
+      "world": "MAIN",
+      "js": [
+        "src/content/timedtext-tap.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/embed/*",
         "https://www.youtube-nocookie.com/embed/*"
       ],
       "all_frames": true,
@@ -76,7 +105,38 @@
     },
     {
       "matches": [
-        "https://www.youtube.com/*",
+        "https://www.youtube.com/*"
+      ],
+      "exclude_matches": [
+        "https://www.youtube.com/embed/*"
+      ],
+      "all_frames": false,
+      "world": "MAIN",
+      "js": [
+        "src/core/text-utils.js",
+        "src/core/rolling-merger.js",
+        "src/core/json3-parser.js",
+        "src/core/compact-timeline.js",
+        "src/core/cue-lookup.js",
+        "src/core/chunker.js",
+        "src/core/disfluency.js",
+        "src/core/caption-normalizer.js",
+        "src/content/track-provider.js",
+        "src/content/tap-cache.js",
+        "src/content/language-switcher.js",
+        "src/content/live-source.js",
+        "src/content/liquid-glass.js",
+        "src/content/overlay.js",
+        "src/content/main.js"
+      ],
+      "css": [
+        "src/content/styles.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/embed/*",
         "https://www.youtube-nocookie.com/embed/*"
       ],
       "all_frames": true,
@@ -85,6 +145,7 @@
         "src/core/text-utils.js",
         "src/core/rolling-merger.js",
         "src/core/json3-parser.js",
+        "src/core/compact-timeline.js",
         "src/core/cue-lookup.js",
         "src/core/chunker.js",
         "src/core/disfluency.js",

@@ -251,20 +251,66 @@
       }
     }
 
+    static _scriptSnapshot(s) {
+      const nodes = s?.childNodes;
+      if (!nodes) return null;
+      const count = nodes.length;
+      if (!count) return null;
+      const first = s.firstChild ?? nodes[0] ?? null;
+      const last = count > 1 ? (s.lastChild ?? nodes[count - 1] ?? null) : first;
+      // Text.prototype.length reads the C++ length without copying multi-MB text into JS.
+      return {
+        count,
+        first,
+        firstLen: first && typeof first.length === 'number' ? first.length : -1,
+        last,
+        lastLen: last && typeof last.length === 'number' ? last.length : -1,
+      };
+    }
+
+    static _sameScriptSnapshot(a, b) {
+      return Boolean(a && b) &&
+        a.count === b.count &&
+        a.first === b.first &&
+        a.firstLen === b.firstLen &&
+        a.last === b.last &&
+        a.lastLen === b.lastLen;
+    }
+
     getTracksFromEmbeddedJson() {
       // Scans inline scripts for "captionTracks":[...] without needing the player API.
+      // Cache negative scans in a WeakMap keyed by DOM child/length snapshot so reload()'s
+      // 40x poll loop does not copy multi-MB script textContent repeatedly, while late text
+      // or child updates invalidate the cached miss.
+      this._scannedScripts ||= typeof WeakMap !== 'undefined' ? new WeakMap() : null;
       const scripts = document.querySelectorAll('script');
       for (const s of scripts) {
+        if (s.src) continue;
+        const cached = this._scannedScripts?.get(s);
+        const snap = TrackProvider._scriptSnapshot(s);
+        if (cached) {
+          if (snap ? TrackProvider._sameScriptSnapshot(cached, snap) : cached === 'plain') continue;
+        }
         const text = s.textContent || '';
-        if (!text.includes('captionTracks')) continue;
+        // Never cache empty scripts: they may be populated after the first poll.
+        if (!text) continue;
+        const missMark = snap || 'plain';
+        if (!text.includes('captionTracks')) {
+          this._scannedScripts?.set(s, missMark);
+          continue;
+        }
         const match = text.match(/"captionTracks"\s*:\s*(\[.*?\])\s*,\s*"audioTracks"/s)
           || text.match(/"captionTracks"\s*:\s*(\[.*?\])/s);
-        if (!match) continue;
+        if (!match) {
+          this._scannedScripts?.set(s, missMark);
+          continue;
+        }
         try {
           const parsed = JSON.parse(match[1]);
           const good = parsed.filter((t) => typeof t?.baseUrl === 'string');
           if (good.length) return good;
         } catch { /* try next script */ }
+        this._scannedScripts?.set(s, missMark);
       }
       return [];
     }

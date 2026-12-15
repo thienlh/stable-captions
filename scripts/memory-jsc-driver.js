@@ -32,7 +32,13 @@ function loadSources() {
     'src/content/live-source.js',
     'src/content/overlay.js',
     'src/content/main.js',
-  ].forEach(function (file) { load(root + '/' + file); });
+  ].forEach(function (file) {
+    if (file === 'src/core/cue-lookup.js') {
+      // Optional on pre-change --source-root baselines that predate CompactTimeline.
+      try { load(root + '/src/core/compact-timeline.js'); } catch (e) { /* not present in baseline */ }
+    }
+    load(root + '/' + file);
+  });
 }
 
 function scaledPayload(body, factor) {
@@ -144,17 +150,33 @@ var taps = retained && retained.controller ? retained.controller.taps : [];
 var sharedWords = 0;
 var additionalWordObjects = 0;
 if (retained && retained.controller && words.length && cues.length) {
-  var originalWordSet = new Set(words);
-  var distinctCueWords = new Set();
-  cues.forEach(function (cue) {
-    cue.words.forEach(function (word) {
-      if (!distinctCueWords.has(word) && originalWordSet.has(word)) sharedWords++;
-      distinctCueWords.add(word);
+  if (typeof cues.cueAt === 'function') {
+    // Inspect CompactCues backing buffers directly so the benchmark does not materialize
+    // temporary word objects or distort peak footprint / sharing counts.
+    var totalCueWords = cues.wordStart ? cues.wordStart[cues.length] : 0;
+    if (cues._wordMap) {
+      additionalWordObjects = cues._overrides ? cues._overrides.length : 0;
+      sharedWords = totalCueWords - additionalWordObjects;
+    } else if (cues._words === words) {
+      sharedWords = totalCueWords;
+      additionalWordObjects = 0;
+    } else {
+      sharedWords = 0;
+      additionalWordObjects = totalCueWords;
+    }
+  } else {
+    var originalWordSet = new Set(words);
+    var distinctCueWords = new Set();
+    cues.forEach(function (cue) {
+      cue.words.forEach(function (word) {
+        if (!distinctCueWords.has(word) && originalWordSet.has(word)) sharedWords++;
+        distinctCueWords.add(word);
+      });
     });
-  });
-  additionalWordObjects = distinctCueWords.size - sharedWords;
-  originalWordSet = null;
-  distinctCueWords = null;
+    additionalWordObjects = distinctCueWords.size - sharedWords;
+    originalWordSet = null;
+    distinctCueWords = null;
+  }
 }
 
 body = '';

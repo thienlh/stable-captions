@@ -123,17 +123,41 @@
       this._read();
     }
 
-    /** (Re)attaches to the current player; YouTube can swap it out (e.g. after a long sleep). */
+    /**
+     * (Re)attaches to the caption container directly when present so player-wide
+     * scrubber/timer/tooltip mutations never allocate MutationRecords. Falls back to
+     * observing the player (childList only) until the caption container mounts.
+     */
     observe() {
-      const target = document.querySelector('.html5-video-player') || document.body;
-      if (!this.observer || target === this.target) return;
+      if (!this.observer) return;
+      const player = document.querySelector('.html5-video-player') || document.body;
+      const container = this.container();
+      if (container) {
+        if (this.target === container) return;
+        this.observer.disconnect();
+        this.observer.observe(container, { childList: true, subtree: true, characterData: true });
+        // Shallow childList watch on each ancestor up to the player catches both direct
+        // container removal and intermediate wrapper swaps without player subtree churn.
+        let ancestor = container.parentNode;
+        for (let depth = 0; ancestor && depth < 16; depth++) {
+          this.observer.observe(ancestor, { childList: true });
+          if (ancestor === player) break;
+          ancestor = ancestor.parentNode;
+        }
+        this.target = container;
+        return;
+      }
+      if (!player || player === this.target) return;
       this.observer.disconnect();
-      this.observer.observe(target, { childList: true, subtree: true, characterData: true });
-      this.target = target;
+      this.observer.observe(player, { childList: true, subtree: true });
+      this.target = player;
     }
 
     _read() {
       this.frame = 0;
+      const c = this.container();
+      if (c && this.target !== c) this.observe();
+      else if (!c && this.target && this.target.isConnected === false) this.observe();
       const t = this.readText();
       if (!t || t === this.lastSeen) return;
       this.lastSeen = t;

@@ -28,6 +28,10 @@
       }
     }
 
+    _entrySize(entry) {
+      return (entry.body?.length || 0) + (entry.words?.byteLength || 0);
+    }
+
     remember(entry) {
       this.entries = this.entries.filter((t) => t.videoId === entry.videoId && t.url !== entry.url);
       this.entries.push(entry);
@@ -37,11 +41,30 @@
       if (!this.entries.includes(entry)) this.dropLatest(entry);
     }
 
+    /**
+     * Replaces a cached entry's raw JSON3 body with compact parsed words once the
+     * track has been parsed, releasing the 10-15x larger wire-format string while
+     * keeping instant Shift+L / off->on switching without re-parsing.
+     */
+    compact(entry, words) {
+      if (!entry || !words) return;
+      const idx = this.entries.findIndex((t) => t.videoId === entry.videoId && t.url === entry.url);
+      const compacted = { ...entry, body: '', words };
+      if (idx >= 0) {
+        this.entries[idx] = compacted;
+        this.prune(entry.videoId);
+      }
+      if (globalThis.window?.__ytscTimedtext === entry) {
+        globalThis.window.__ytscTimedtext = idx >= 0 && this.entries.includes(compacted) ? compacted : undefined;
+        if (!globalThis.window.__ytscTimedtext) delete globalThis.window.__ytscTimedtext;
+      }
+    }
+
     prune(videoId) {
       this.entries = this.entries.filter((entry) => entry.videoId === videoId);
-      let chars = this.entries.reduce((sum, entry) => sum + (entry.body?.length || 0), 0);
+      let chars = this.entries.reduce((sum, entry) => sum + this._entrySize(entry), 0);
       while (this.entries.length > this.limit || chars > this.charLimit) {
-        chars -= this.entries[0].body?.length || 0;
+        chars -= this._entrySize(this.entries[0]);
         this.entries.shift();
       }
       const latest = globalThis.window?.__ytscTimedtext;

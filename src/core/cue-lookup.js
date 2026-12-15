@@ -3,6 +3,7 @@
 
   /**
    * Binary-search lookup of the active cue at a given playback time.
+   * Supports both plain cue arrays and CompactCues without allocating per frame.
    * Single responsibility: time -> cue. Pure, no DOM.
    */
   class CueLookup {
@@ -11,23 +12,34 @@
       this._lastIndex = -1;
     }
 
+    /** Drops the cached cue-list reference so released timelines can be garbage collected. */
+    reset() {
+      this._lastCues = null;
+      this._lastIndex = -1;
+    }
+
     atTime(cues, timeMs) {
-      const len = cues.length;
+      const len = cues?.length || 0;
       if (!len) return null;
+      const compact = typeof cues.cueAt === 'function';
       // O(1) fast path for sequential playback (same cue, inter-cue gap, or immediate next cue).
       if (cues === this._lastCues) {
         const i = this._lastIndex;
         if (i >= 0 && i < len) {
-          const cur = cues[i];
-          if (cur.startMs <= timeMs) {
-            const next = i + 1 < len ? cues[i + 1] : null;
-            if (!next || next.startMs > timeMs) {
-              return timeMs < cur.endMs ? cur : null;
+          const curStart = compact ? cues.startMsAt(i) : cues[i].startMs;
+          if (curStart <= timeMs) {
+            const hasNext = i + 1 < len;
+            const nextStart = hasNext ? (compact ? cues.startMsAt(i + 1) : cues[i + 1].startMs) : Infinity;
+            if (!hasNext || nextStart > timeMs) {
+              const curEnd = compact ? cues.endMsAt(i) : cues[i].endMs;
+              return timeMs < curEnd ? (compact ? cues.cueAt(i) : cues[i]) : null;
             }
-            const afterNext = i + 2 < len ? cues[i + 2] : null;
-            if (!afterNext || afterNext.startMs > timeMs) {
+            const hasAfter = i + 2 < len;
+            const afterStart = hasAfter ? (compact ? cues.startMsAt(i + 2) : cues[i + 2].startMs) : Infinity;
+            if (!hasAfter || afterStart > timeMs) {
               this._lastIndex = i + 1;
-              return timeMs < next.endMs ? next : null;
+              const nextEnd = compact ? cues.endMsAt(i + 1) : cues[i + 1].endMs;
+              return timeMs < nextEnd ? (compact ? cues.cueAt(i + 1) : cues[i + 1]) : null;
             }
           }
         }
@@ -37,7 +49,8 @@
       let candidateIdx = -1;
       while (low <= high) {
         const mid = (low + high) >> 1;
-        if (cues[mid].startMs <= timeMs) {
+        const midStart = compact ? cues.startMsAt(mid) : cues[mid].startMs;
+        if (midStart <= timeMs) {
           candidateIdx = mid;
           low = mid + 1;
         } else {
@@ -46,8 +59,9 @@
       }
       this._lastCues = cues;
       this._lastIndex = candidateIdx;
-      const candidate = candidateIdx >= 0 ? cues[candidateIdx] : null;
-      return candidate && timeMs < candidate.endMs ? candidate : null;
+      if (candidateIdx < 0) return null;
+      const endMs = compact ? cues.endMsAt(candidateIdx) : cues[candidateIdx].endMs;
+      return timeMs < endMs ? (compact ? cues.cueAt(candidateIdx) : cues[candidateIdx]) : null;
     }
   }
 

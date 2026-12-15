@@ -53,10 +53,19 @@
      * blocks roll up and the previous block's end times the second line.
      */
     parseWords(payload, { asr = false } = {}) {
-      if (!Array.isArray(payload?.events)) return [];
-      const events = [...payload.events].sort(
-        (a, b) => Number(a?.tStartMs || 0) - Number(b?.tStartMs || 0)
-      );
+      const rawEvents = payload?.events;
+      if (!Array.isArray(rawEvents)) return [];
+      // Avoid copying and sorting the event array when YouTube already delivered it in order.
+      let eventsSorted = true;
+      let prevEventStart = -Infinity;
+      for (let i = 0; i < rawEvents.length; i++) {
+        const s = Number(rawEvents[i]?.tStartMs || 0);
+        if (s < prevEventStart) { eventsSorted = false; break; }
+        prevEventStart = s;
+      }
+      const events = eventsSorted
+        ? rawEvents
+        : [...rawEvents].sort((a, b) => Number(a?.tStartMs || 0) - Number(b?.tStartMs || 0));
       // Most cues already have a newline: a formatted subtitle, not a lyric line.
       const formatted = this._formattedTrack(events);
       // Broadcast paint-on tracks emit 1-2 chars per frame (~33 ms): not word timing.
@@ -69,6 +78,7 @@
       // `delete` on words (which transitions them to slow dictionary mode in V8/JSC).
       this._timed = new Set();
       this._lastStart = new Map();
+      try {
       // A plain manual track may contain lyrics or prose. Include one-word
       // cues like "stay", but leave a stream of single-word ASR events alone.
       const manualLines = !asr && !formatted && this._manualLineTrack(events, paintOnTrack, rollupWindows);
@@ -155,6 +165,9 @@
         else untimedEndMs.set(windowId, endMs);
         previousBlocks.set(windowId, { words: eventWords, texts, hasOffsets, endMs });
       }
+      previousBlocks.clear();
+      untimedEndMs.clear();
+      pendingSpeakers.clear();
 
       // Pass 2, backwards: time each event's new words. An untimed block stays on
       // screen after its words were said (ASR can arrive as two-line blocks that
@@ -192,6 +205,8 @@
         // Grouped only now: window overlap and manual-line detection count real words.
         const eventWords = this._groupSoundTags(rawWords);
         block.words = eventWords;
+        block.event = null;
+        block.eventWords = null;
         if (!eventWords.length) continue;
         totalWords += eventWords.length;
         nextNewWordMs.set(windowId, eventWords[0].startMs);
@@ -253,9 +268,11 @@
         // second line we should show. Short chunks replace it.
         if (formatted && word.lineBreak) words[i] = withoutLineBreak(word);
       }
-      this._timed = null;
-      this._lastStart = null;
       return words;
+      } finally {
+        this._timed = null;
+        this._lastStart = null;
+      }
     }
 
     /**

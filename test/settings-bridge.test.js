@@ -122,47 +122,21 @@ test('the demo player answers the popup and hands off the tour with the master s
   assert.deepEqual(load({ ...options, embedUrl: 'https://www.youtube-nocookie.com/embed/abc' }).messages, []);
 });
 
-test('Chrome and Firefox inline the fetched stylesheet', async () => {
-  const css = '#ytsc-overlay{color:#fff}';
-  const root = 'chrome-extension://id/';
-  const { sheet, calls } = load({
-    root,
-    fetch: () => Promise.resolve({ ok: true, text: () => Promise.resolve(css) }),
-  });
-  assert.equal(sheet.tagName, 'style');
-  assert.equal(sheet.textContent, '');
-  await flush();
-  assert.deepEqual(calls, [`${root}src/content/styles.css`]);
-  assert.equal(sheet.textContent, css);
-});
-
-test('a rejected stylesheet fetch still applies saved settings', async () => {
-  const { sheet, documentElement } = load({
-    root: 'moz-extension://id/',
-    stored: { style: 'boring', size: 'large', sizeLadder: 2 },
-    fetch: () => Promise.reject(new Error('network')),
-  });
-  await flush();
-  assert.equal(sheet.tagName, 'style');
-  assert.equal(sheet.textContent, '');
-  assert.equal(documentElement.dataset.ytscStyle, 'boring');
-  assert.equal(documentElement.dataset.ytscSize, 'large');
-  assert.equal(documentElement.dataset.ytscClean, 'true');
-});
-
-test('an unsuccessful stylesheet response is not inlined', async () => {
-  const { sheet, documentElement } = load({
-    root: 'chrome-extension://id/',
-    fetch: () => Promise.resolve({
-      ok: false,
-      status: 404,
-      text() { throw new Error('error body should not be inlined'); },
-    }),
-  });
-  await flush();
-  assert.equal(sheet.textContent, '');
-  assert.equal(documentElement.dataset.ytscStyle, 'frosted');
-  assert.equal(documentElement.dataset.ytscSize, 'medium');
+test('Chrome and Firefox rely on manifest CSS without fetching a duplicate copy', async () => {
+  for (const root of ['chrome-extension://id/', 'moz-extension://id/']) {
+    const { sheet, calls, documentElement } = load({
+      root,
+      stored: { style: 'boring', size: 'large', sizeLadder: 2 },
+      fetch: () => { throw new Error('Chrome/Firefox should not duplicate manifest styles via fetch'); },
+    });
+    await flush();
+    await flush();
+    assert.equal(sheet, undefined, `${root} does not inject a second #ytsc-styles node`);
+    assert.deepEqual(calls, []);
+    assert.equal(documentElement.dataset.ytscStyle, 'boring');
+    assert.equal(documentElement.dataset.ytscSize, 'large');
+    assert.equal(documentElement.dataset.ytscClean, 'true');
+  }
 });
 
 test('the master switch is published only once storage is read', async () => {

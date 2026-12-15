@@ -156,6 +156,14 @@
      * Works on strings, or on any item given textOf/withText accessors.
      */
     static attachPunctuation(items, textOf = (x) => x, withText = (_, text) => text) {
+      let hasStandalone = false;
+      for (let i = 0; i < items.length; i++) {
+        if (TextUtils.punctuationSide(textOf(items[i])) !== null) {
+          hasStandalone = true;
+          break;
+        }
+      }
+      if (!hasStandalone) return items;
       const out = [];
       let lead = null; // opening marks waiting for the next word
       for (const item of items) {

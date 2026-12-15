@@ -506,6 +506,16 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         this.drawn = this.uploaded = null;
         this.kick();
       };
+      // Release GPU textures/contexts while the tab is backgrounded; restore on return.
+      this.onVisibility = () => {
+        if (document.hidden) {
+          this._sleep();
+          this._releaseGpu();
+        } else {
+          this.drawn = this.uploaded = null;
+          this.kick();
+        }
+      };
       this.reduceMotion = media('(prefers-reduced-motion: reduce)');
       this.reduceTransparency = media('(prefers-reduced-transparency: reduce)');
       this.forcedColors = media('(forced-colors: active)');
@@ -541,6 +551,8 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
           mq.removeEventListener?.('change', this.onVideo);
           mq.addEventListener?.('change', this.onVideo);
         }
+        document.removeEventListener?.('visibilitychange', this.onVisibility);
+        document.addEventListener?.('visibilitychange', this.onVisibility);
       }
       this._place();
       this.kick();
@@ -600,24 +612,39 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       this.light = { rgb: [...NEUTRAL_LIGHT], strength: 0, glint: 0, glintPos: -1.15 };
     }
 
+    /**
+     * Releases the WebGL2 context (full-frame video texture + drawing buffer) or WebGPU
+     * device/swapchain when the glass is not wanted or the tab is backgrounded, while
+     * keeping observers attached so switching back re-creates cleanly.
+     */
+    _releaseGpu() {
+      this._setOn(false);
+      this.gpuToken += 1;
+      this.gpuPending = false;
+      this._dropWebGPU(false);
+      const gl = this.gl;
+      const canvas = this.canvas;
+      // Clear refs before loseContext() so webglcontextlost is not treated as a failure.
+      this.canvas = this.gl = this.u = null;
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+        canvas.remove();
+      }
+      gl?.getExtension('WEBGL_lose_context')?.loseContext();
+      this.drawn = this.uploaded = null;
+    }
+
     destroy() {
       this._watch(null);
       for (const mq of [this.hdrDisplay, this.p3Display, this.forcedColors, this.reduceTransparency]) {
         mq.removeEventListener?.('change', this.onVideo);
       }
+      document.removeEventListener?.('visibilitychange', this.onVisibility);
       this._sleep();
       this.observer?.disconnect();
       this.observer = null;
-      this._setOn(false);
-      this.gpuToken += 1;
-      this.gpuPending = false;
-      this._dropWebGPU(false);
-      this.canvas?.remove();
-      // Let the GPU memory go now. Its webglcontextlost comes after this.canvas is cleared,
-      // so it is not taken for a failure.
-      const gl = this.gl;
-      this.canvas = this.gl = null;
-      gl?.getExtension('WEBGL_lose_context')?.loseContext();
+      this._releaseGpu();
       this.player = this.overlayEl = null;
       this.lastFont = 0;
       this.resetSpeaker();
@@ -732,12 +759,26 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       };
       const vs = compile(gl.VERTEX_SHADER, VERTEX);
       const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT);
-      if (!vs || !fs) return this._fail(`shader: ${log}`);
+      if (!vs || !fs) {
+        if (vs) gl.deleteShader?.(vs);
+        if (fs) gl.deleteShader?.(fs);
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return this._fail(`shader: ${log}`);
+      }
       const program = gl.createProgram();
       gl.attachShader(program, vs);
       gl.attachShader(program, fs);
       gl.linkProgram(program);
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return this._fail(`link: ${gl.getProgramInfoLog(program)}`);
+      gl.detachShader?.(program, vs);
+      gl.detachShader?.(program, fs);
+      gl.deleteShader?.(vs);
+      gl.deleteShader?.(fs);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        const err = gl.getProgramInfoLog(program);
+        gl.deleteProgram?.(program);
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return this._fail(`link: ${err}`);
+      }
       gl.useProgram(program);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -876,14 +917,21 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       const lensSelected = html.dataset.ytscStyle === 'frosted'
         && html.dataset.ytscFrostedWindow === LEVEL
         && html.dataset.ytscEnabled !== 'false';
+      if (document.hidden) {
+        this._releaseGpu();
+        return off;
+      }
       if (lensSelected && (this.forcedColors.matches || this.reduceTransparency.matches)) {
         html.dataset.ytscGlass = this.forcedColors.matches ? 'off: forced colors' : 'off: reduced transparency';
-        this._setOn(false);
+        this._releaseGpu();
+        return off;
+      }
+      if (!lensSelected) {
+        this._releaseGpu();
         return off;
       }
       const wanted = Boolean(el?.isConnected && this.player?.isConnected && video?.videoWidth)
-        && (this.on || video.readyState >= 2)
-        && lensSelected;
+        && (this.on || video.readyState >= 2);
       if (!wanted) {
         this._setOn(false);
         return off;
