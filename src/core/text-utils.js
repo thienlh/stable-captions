@@ -11,36 +11,77 @@
   const CLAUSE_PAUSE = /[,;:、，；：،؛]["'»”’)}\]）」』]*$/u;
   const OPENING = /^[(\[{«“‘¿¡（「『]+$/u;
   const QUOTES = /^["']+$/u;
+  const EDGE_NON_ALNUM = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
+  const ZERO_WIDTH = /[\u200b\ufeff]/;
+  const ZERO_WIDTH_G = /[\u200b\ufeff]/g;
+  const MULTI_WS = /\s{2,}|[\t\r\n\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+  const ANY_WS = /\s/;
+
+  const isAsciiAlnum = (code) =>
+    (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57);
 
   /**
    * Pure helpers for caption text and token boundaries. No DOM.
    */
   class TextUtils {
     static normalize(text) {
-      return String(text || '')
-        .replace(/[\u200b\ufeff]/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
+      if (!text) return '';
+      let s = typeof text === 'string' ? text : String(text);
+      if (ZERO_WIDTH.test(s)) s = s.replace(ZERO_WIDTH_G, '');
+      s = s.trim();
+      if (!s) return '';
+      return MULTI_WS.test(s) ? s.replace(/\s+/g, ' ') : s;
     }
 
     static comparableWord(word) {
-      return String(word || '')
-        .toLowerCase()
-        .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+      if (!word) return '';
+      const s = typeof word === 'string' ? word : String(word);
+      const len = s.length;
+      if (!len) return '';
+      // Fast path for ASCII-bounded tokens (avoids Unicode regex in the common case).
+      let start = 0;
+      let end = len;
+      while (start < end) {
+        const c = s.charCodeAt(start);
+        if (c >= 128) return s.toLowerCase().replace(EDGE_NON_ALNUM, '');
+        if (isAsciiAlnum(c)) break;
+        start++;
+      }
+      while (end > start) {
+        const c = s.charCodeAt(end - 1);
+        if (c >= 128) return s.toLowerCase().replace(EDGE_NON_ALNUM, '');
+        if (isAsciiAlnum(c)) break;
+        end--;
+      }
+      if (start >= end) return '';
+      const slice = start === 0 && end === len ? s : s.slice(start, end);
+      return slice.toLowerCase();
     }
 
     static splitWords(text) {
+      if (!text) return [];
       // ASR glues back-to-back sound tags ("[âm nhạc][ca hát]"): two tags, not one
       // word. Only tags that open a word; "matrix[row][column]" stays as written.
-      const n = TextUtils.normalize(text).replace(/(?<=(?:^|\s)(?:\[[^[\]]*\])+)(?=\[)/g, ' ');
-      return n ? TextUtils.attachPunctuation(n.split(/\s+/)) : [];
+      let n = TextUtils.normalize(text);
+      if (!n) return [];
+      if (n.indexOf('[') !== -1) {
+        n = n.replace(/(?<=(?:^|\s)(?:\[[^[\]]*\])+)(?=\[)/g, ' ');
+      }
+      if (!ANY_WS.test(n)) return [n];
+      return TextUtils.attachPunctuation(n.split(' '));
     }
 
     /** Store speaker markers as boundaries; display them beside the next kept word. */
     static withSpeakerBoundaries(words) {
+      let hasMarker = false;
+      for (let i = 0; i < words.length; i++) {
+        if (words[i].text === '>>') { hasMarker = true; break; }
+      }
+      if (!hasMarker) return words;
       const out = [];
       let marker = null;
-      for (const word of words) {
+      for (let i = 0; i < words.length; i++) {
+        const word = words[i];
         if (word.text === '>>') {
           marker = word;
           continue;
@@ -56,15 +97,23 @@
     }
 
     static captionText(words) {
-      return words.map(word => `${word.speakerStart ? '>> ' : ''}${word.text}`).join(' ');
+      const len = words.length;
+      if (!len) return '';
+      let out = (words[0].speakerStart ? '>> ' : '') + words[0].text;
+      for (let i = 1; i < len; i++) {
+        const w = words[i];
+        out += w.speakerStart ? ` >> ${w.text}` : ` ${w.text}`;
+      }
+      return out;
     }
 
     /** End of a bounded sound tag; malformed brackets remain ordinary text. */
     static soundTagEnd(words, i, span = 6) {
-      if (!words[i]?.text.startsWith('[')) return -1;
-      for (let j = i; j < Math.min(words.length, i + span); j++) {
+      if (words[i]?.text.charCodeAt(0) !== 91) return -1;
+      const limit = Math.min(words.length, i + span);
+      for (let j = i; j < limit; j++) {
         const word = words[j];
-        if (j > i && (word.speakerStart || word.cueStart || word.text.startsWith('['))) return -1;
+        if (j > i && (word.speakerStart || word.cueStart || word.text.charCodeAt(0) === 91)) return -1;
         const close = word.text.indexOf(']');
         if (close >= 0) return /^\]\p{P}*$/u.test(word.text.slice(close)) ? j : -1;
       }
@@ -76,19 +125,26 @@
      * `merge(first, last, text)` builds the grouped word.
      */
     static groupSoundTags(words, merge = (first, last, text) => ({ ...first, text, endMs: last.endMs })) {
-      const out = [];
+      let out = null;
       for (let i = 0; i < words.length; i++) {
-        const end = TextUtils.soundTagEnd(words, i);
+        const end = words[i].text.charCodeAt(0) === 91 ? TextUtils.soundTagEnd(words, i) : -1;
         if (end > i) {
-          out.push(merge(words[i], words[end], words.slice(i, end + 1).map(w => w.text).join(' ')));
+          if (!out) out = words.slice(0, i);
+          let joined = words[i].text;
+          for (let k = i + 1; k <= end; k++) joined += ' ' + words[k].text;
+          out.push(merge(words[i], words[end], joined));
           i = end;
-        } else out.push(words[i]);
+        } else if (out) {
+          out.push(words[i]);
+        }
       }
-      return out;
+      return out || words;
     }
 
     /** 'prev' | 'next' for a punctuation-only token, else null. */
     static punctuationSide(token) {
+      if (!token) return null;
+      if (isAsciiAlnum(token.charCodeAt(0))) return null;
       if (OPENING.test(token)) return 'next';
       if (CLOSING.test(token) && !QUOTES.test(token)) return 'prev';
       return null;
@@ -121,12 +177,21 @@
 
     /** 'sentence' | 'clause' when a speaker pauses after this word, else null. */
     static pauseAfter(text) {
+      if (!text) return null;
+      if (isAsciiAlnum(text.charCodeAt(text.length - 1))) return null;
       if (SENTENCE_PAUSE.test(text)) return 'sentence';
       if (CLAUSE_PAUSE.test(text)) return 'clause';
       return null;
     }
 
     static sentenceIsComplete(text) {
+      if (!text) return false;
+      const last = text.charCodeAt(text.length - 1);
+      if (isAsciiAlnum(last)) return false;
+      // Avoid normalizing when there's no trailing whitespace or zero-width char.
+      if (last > 32 && (last < 128 || (last !== 0xfeff && last !== 0x200b && !/\s$/u.test(text)))) {
+        return SENTENCE_PAUSE.test(text);
+      }
       return SENTENCE_PAUSE.test(TextUtils.normalize(text));
     }
 

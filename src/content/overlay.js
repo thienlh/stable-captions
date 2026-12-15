@@ -83,6 +83,8 @@
       this.chunk = null;
       this.spans = [];
       this.activeIndex = -1;
+      this.untimed = null;
+      this._guideFrameKey = '';
       this.hideStyle = null;
       this.resizeObserver = null;
       this.toast = null;
@@ -159,7 +161,11 @@
         return;
       }
       if (chunk !== this.chunk) this._paint(chunk);
-      this.el.classList.toggle('ytsc-untimed', timeMs == null);
+      const nextUntimed = timeMs == null;
+      if (nextUntimed !== this.untimed) {
+        this.untimed = nextUntimed;
+        this.el.classList.toggle('ytsc-untimed', nextUntimed);
+      }
       if (timeMs != null) this._highlight(timeMs);
     }
 
@@ -224,6 +230,8 @@
       this.chunk = null;
       this.spans = [];
       this.activeIndex = -1;
+      this.untimed = null;
+      this._guideFrameKey = '';
       if (this.textEl) this.textEl.textContent = '';
       if (this.el) {
         this.el.classList.remove('ytsc-visible', 'ytsc-fresh');
@@ -263,6 +271,8 @@
       this.guideInner = null;
       this.guideSvg = null;
       this.guideRect = null;
+      this._guideFrameKey = '';
+      this.untimed = null;
       this.el?.remove();
       this.el = null;
       this.textEl = null;
@@ -427,6 +437,9 @@
      */
     _syncGuideFrame(width, height, radiusPx) {
       if (!this.guideSvg || !this.guideRect) return;
+      const frameKey = `${width}|${height}|${radiusPx}`;
+      if (frameKey === this._guideFrameKey) return;
+      this._guideFrameKey = frameKey;
       const pad = GUIDE_STROKE_INSET;
       const rw = Math.max(0, width - pad * 2);
       const rh = Math.max(0, height - pad * 2);
@@ -445,11 +458,19 @@
     }
 
     _highlight(timeMs) {
-      const words = this.chunk?.words || [];
-      let index = -1;
-      for (let i = 0; i < words.length; i++) {
-        if (words[i].startMs <= timeMs) index = i;
-        else break;
+      const words = this.chunk?.words;
+      if (!words || !words.length) return;
+      let index = this.activeIndex;
+      // O(1) fast path for sequential playback: stay on the same word or advance forward.
+      if (index >= 0 && index < words.length && words[index].startMs <= timeMs) {
+        if (index + 1 >= words.length || words[index + 1].startMs > timeMs) return;
+        while (index + 1 < words.length && words[index + 1].startMs <= timeMs) index++;
+      } else {
+        index = -1;
+        for (let i = 0; i < words.length; i++) {
+          if (words[i].startMs <= timeMs) index = i;
+          else break;
+        }
       }
       if (index === this.activeIndex) return;
       this.spans[this.activeIndex]?.classList.remove('ytsc-active');

@@ -281,10 +281,10 @@
       );
     }
 
-    async fetchJson3(track, fmt = 'json3') {
+    async fetchJson3(track, fmt = 'json3', { signal } = {}) {
       if (!track?.baseUrl) throw new Error('caption track has no baseUrl');
       const sep = track.baseUrl.includes('?') ? '&' : '?';
-      return this.fetchUrl(`${track.baseUrl}${sep}fmt=${fmt}`, fmt);
+      return this.fetchUrl(`${track.baseUrl}${sep}fmt=${fmt}`, fmt, { signal });
     }
 
     /** Same signed URL, forced to json3 (the player may request another format). */
@@ -294,9 +294,10 @@
       return u.toString();
     }
 
-    async fetchUrl(url, fmt = 'json3') {
+    async fetchUrl(url, fmt = 'json3', { signal } = {}) {
       // ytscOwn: tells timedtext-tap.js not to re-publish our own requests.
-      const res = await fetch(url, { credentials: 'include', ytscOwn: true });
+      const init = signal ? { credentials: 'include', ytscOwn: true, signal } : { credentials: 'include', ytscOwn: true };
+      const res = await fetch(url, init);
       if (!res.ok) throw new Error(`timedtext fetch failed: HTTP ${res.status} fmt=${fmt}`);
       const text = await res.text();
       if (!text || !text.trim()) {

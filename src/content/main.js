@@ -98,6 +98,11 @@
       this.words = []; // timed words of the loaded track (re-chunked when settings change)
       this.raf = 0;
       this.video = null;
+      this.ccButton = null;
+      this.playerEl = null;
+      this.playerVideo = null;
+      this.fetchAbort = null;
+      this.tapAbort = null;
       this.ccObserver = null;
       this.ccTarget = null;
       this.lastStyle = null;
@@ -397,6 +402,8 @@
     async loadFromTap(entry, payloadPromise = null) {
       const seq = ++this.tapSeq;
       this.tapLoadSeq = seq;
+      this.tapAbort?.abort();
+      this.tapAbort = null;
       let payload = null;
       try {
         if (payloadPromise) {
@@ -411,11 +418,19 @@
           return false;
         }
         // Player asked for another format; the same signed URL works as json3.
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        this.tapAbort = controller;
         try {
-          payload = await this.provider.fetchUrl(globalThis.YTSC.TrackProvider.withJson3(entry.url));
+          payload = await this.provider.fetchUrl(
+            globalThis.YTSC.TrackProvider.withJson3(entry.url),
+            'json3',
+            controller ? { signal: controller.signal } : undefined
+          );
         } catch (err) {
           this.log(`[ytsc] tap refetch failed: ${err?.message || err}`);
           return false;
+        } finally {
+          if (this.tapAbort === controller) this.tapAbort = null;
         }
         // Navigated, switched off, or a newer tap or language switch started while this downloaded.
         if (!this.tapStillWanted(entry, seq)) return false;
@@ -470,6 +485,8 @@
       this.settlePending(false);
       this.pendingSelection = pending;
       this.tapSeq++; // a tap refetch still in flight is for the language we are leaving
+      this.tapAbort?.abort();
+      this.tapAbort = null;
       try {
         this.language.applyTrack(player, selection);
       } catch (err) {
@@ -660,6 +677,8 @@
         this.settlePending(false);
         this.pruneTapCache(videoId);
         this.tapSeq++; // a tap load from an earlier visit must not land on this one
+        this.tapAbort?.abort();
+        this.tapAbort = null;
         this.overlay.armIntro?.();
       }
       this.videoId = videoId;
@@ -686,8 +705,15 @@
         if (tapped && (await this.loadFromTap(tapped))) return;
         if (this.superseded(gen)) return;
         this.log(`[ytsc] loading track ${best.languageCode} kind=${best.kind || 'manual'} source=${found.source} (${tracks.length} tracks)`);
+        this.fetchAbort?.abort();
+        const fetchController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        this.fetchAbort = fetchController;
         try {
-          const payload = await this.provider.fetchJson3(best);
+          const payload = await this.provider.fetchJson3(
+            best,
+            'json3',
+            fetchController ? { signal: fetchController.signal } : undefined
+          );
           if (this.superseded(gen)) return; // navigated, or the player's own download is showing
           if (!this.useTimeline(payload, best.baseUrl, 'fetch mode', 'fetch')) throw new Error('no words in payload');
         } catch (err) {
@@ -696,6 +722,8 @@
           // own download is tapped (turn CC on), then onTap switches to timeline mode.
           this.log(`[ytsc] fetch failed, live mode: ${err?.message || err}`);
           this.startLiveMode();
+        } finally {
+          if (this.fetchAbort === fetchController) this.fetchAbort = null;
         }
       } catch (err) {
         this.log(`[ytsc] load failed: ${err?.message || err}`);
@@ -707,13 +735,25 @@
 
     /** Follows the player's own CC toggle (the `c` key or the CC button). */
     captionsEnabled() {
-      const button = document.querySelector(CC_BUTTON);
+      let button = this.ccButton;
+      if (!button || button.isConnected !== true) {
+        button = document.querySelector(CC_BUTTON);
+        this.ccButton = button?.isConnected === true ? button : null;
+      }
       return !button || button.getAttribute('aria-pressed') !== 'false';
     }
 
     /** YouTube marks its player while an ad plays in the main video element. */
     adShowing() {
-      return Boolean(this.video?.closest?.('.html5-video-player')?.classList.contains('ad-showing'));
+      const video = this.video;
+      if (!video) return false;
+      let player = this.playerVideo === video ? this.playerEl : null;
+      if (!player || player.isConnected !== true) {
+        player = video.closest?.('.html5-video-player') || null;
+        this.playerVideo = video;
+        this.playerEl = player?.isConnected === true ? player : null;
+      }
+      return Boolean(player?.classList.contains('ad-showing'));
     }
 
     attachVideo() {
@@ -811,11 +851,16 @@
     stop() {
       cancelAnimationFrame(this.raf);
       this.raf = 0;
+      this.fetchAbort?.abort();
+      this.fetchAbort = null;
       this.cues = [];
       this.words = [];
       this.loadedUrl = null;
       this.source = null;
       this.video = null;
+      this.ccButton = null;
+      this.playerEl = null;
+      this.playerVideo = null;
       clearTimeout(this.liveHold);
       this.live?.stop();
       this.live = null;
@@ -836,6 +881,8 @@
         this.resumeUrl = this.loadedUrl;
       }
       this.settlePending('cancelled'); // a Shift+L switch in flight: no toast, YouTube's captions show
+      this.tapAbort?.abort();
+      this.tapAbort = null;
       this.stop();
       this.disconnectCcObserver();
       this.mode = 'off';
@@ -845,6 +892,8 @@
 
     /** Nothing of ours to show: remove the overlay and give native captions back. */
     release(mode) {
+      this.tapAbort?.abort();
+      this.tapAbort = null;
       this.stop();
       this.disconnectCcObserver();
       this.clearTapCache();
