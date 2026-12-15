@@ -94,8 +94,7 @@ html[data-ytsc-size="xxlarge"] #ytsc-overlay { --ytsc-size: 0.048; }
 
 /* Window setting. Set on <html> as variables so every overlay rule (incl. the
    controls-visible one) picks them up without specificity fights. */
-/* Glass lens is drawn by liquid-glass.js; until it draws, or where it
-   can't, it looks like Clear. */
+/* Glass lens is drawn by liquid-glass.js; where it can't draw, it falls back to Clear. */
 html[data-ytsc-frosted-window="lens"] { --ytsc-panel-alpha: 0.12; --ytsc-panel-blur: 10px; }
 html[data-ytsc-frosted-window="clear"] { --ytsc-panel-alpha: 0.12; --ytsc-panel-blur: 10px; }
 html[data-ytsc-frosted-window="light"] { --ytsc-panel-alpha: 0.25; --ytsc-panel-blur: 14px; }
@@ -111,8 +110,10 @@ html[data-ytsc-boring-window="50"] { --ytsc-boring-alpha: 0.5; }
 html[data-ytsc-boring-window="100"] { --ytsc-boring-alpha: 1; }
 
 /* Glass lens (Frosted panel level, src/content/liquid-glass.js): WebGL
-   draws the panel as a refracting pill in #ytsc-glass, just under the text. The overlay
-   only wears .ytsc-liquid while the glass draws; otherwise the CSS panel above stays. */
+   draws the panel as a refracting pill in #ytsc-glass, just under the text. While the
+   lens is loading (waiting for a decoded video frame or recreating after a tab switch),
+   keep the pill geometry without flashing the Clear frosted fallback; the CSS fallback
+   applies only when glass is off (unsupported, failed, or accessibility preference). */
 #ytsc-glass {
   position: absolute;
   left: 0;
@@ -139,6 +140,25 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay.ytsc-liq
 }
 /* The festive hoarfrost would hide the rim's bend; the pixel snow still drifts over the glass. */
 html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay.ytsc-liquid::before {
+  display: none;
+}
+/* Pending Glass lens (waiting for the first decoded frame or recreating after a tab switch):
+   keep the transparent pill geometry without flashing Clear. Falls back to Clear whenever
+   data-ytsc-glass="off:..." is set (unsupported, failed, reduced transparency, forced colors). */
+html[data-ytsc-style="frosted"][data-ytsc-frosted-window="lens"]:not([data-ytsc-glass^="off:"]) #ytsc-overlay:not(.ytsc-liquid) {
+  padding: 0.42em 0.85em;
+  border-radius: 999px;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  text-shadow: 0 0.04em 0.22em rgba(0, 0, 0, 0.72), 0 0.02em 0.06em rgba(0, 0, 0, 0.65);
+}
+html[data-ytsc-style="frosted"][data-ytsc-frosted-window="lens"]:not([data-ytsc-glass^="off:"]) #ytsc-overlay:not(.ytsc-liquid) .ytsc-speaker {
+  display: none;
+}
+html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-window="lens"]:not([data-ytsc-glass^="off:"]) #ytsc-overlay:not(.ytsc-liquid)::before,
+html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-window="lens"]:not([data-ytsc-glass^="off:"]) #ytsc-overlay:not(.ytsc-liquid)::after {
   display: none;
 }
 

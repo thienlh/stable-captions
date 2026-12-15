@@ -568,14 +568,37 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 
     /**
      * Something may have moved or changed (a new caption, the controls, a lift, a resize,
-     * a seek): measure and draw on display frames for a little while.
+     * a seek): measure and draw on display frames for a little while. When turning on
+     * with a decoded video frame already ready, draw synchronously in the same turn so
+     * there is no 1-frame gap before the glass appears.
      */
     kick() {
       if (this.failed || !this.player) return;
-      this.awakeUntil = performance.now() + SETTLE_MS;
+      const now = performance.now();
+      this.awakeUntil = now + SETTLE_MS;
       this.geom = null;
       this.hdr = null;
+      if (this._canDrawNow()) {
+        this._sleep();
+        this._frame(now);
+        return;
+      }
       this._wake('display');
+    }
+
+    /** True when the glass is off but can safely draw its first frame synchronously right now. */
+    _canDrawNow() {
+      if (this.on || this.failed || document.hidden) return false;
+      const el = this.overlayEl;
+      const html = document.documentElement;
+      if (!el?.isConnected || !this.player?.isConnected) return false;
+      if (!el.classList.contains('ytsc-visible')) return false;
+      if (html.dataset.ytscStyle !== 'frosted'
+        || html.dataset.ytscFrostedWindow !== LEVEL
+        || html.dataset.ytscEnabled === 'false') return false;
+      if (this.forcedColors.matches || this.reduceTransparency.matches) return false;
+      const video = this._video();
+      return Boolean(video?.videoWidth && video.readyState >= 2);
     }
 
     /** Updates the reflected light colour for the current caption's speaker turn. */
@@ -729,7 +752,16 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         oldCanvas?.remove();
         oldGl?.getExtension('WEBGL_lose_context')?.loseContext();
         this.drawn = null;
-        this.kick();
+        if (this.on && !document.hidden) {
+          const now = performance.now();
+          this.awakeUntil = now + SETTLE_MS;
+          this.geom = null;
+          this.hdr = null;
+          this._sleep();
+          this._frame(now);
+        } else {
+          this.kick();
+        }
       } catch {
         this.gpuFailed = true;
         uniformBuf?.destroy?.();
@@ -869,7 +901,8 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     _frame(now) {
       this.raf = 0;
       this.vfc = null;
-      const dt = this.last ? Math.min((now - this.last) / 1000, 1 / 20) : 1 / 60;
+      const elapsed = this.last && now > this.last ? (now - this.last) / 1000 : 1 / 60;
+      const dt = Math.min(elapsed, 1 / 20);
       this.last = now;
       let state;
       try {
@@ -925,6 +958,9 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         html.dataset.ytscGlass = this.forcedColors.matches ? 'off: forced colors' : 'off: reduced transparency';
         this._releaseGpu();
         return off;
+      }
+      if (!this.forcedColors.matches && !this.reduceTransparency.matches && html.dataset.ytscGlass?.startsWith('off:')) {
+        delete html.dataset.ytscGlass;
       }
       if (!lensSelected) {
         this._releaseGpu();

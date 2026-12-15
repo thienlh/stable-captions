@@ -566,5 +566,7 @@ test('without liquid glass (Chrome, Firefox) the overlay keeps its CSS panel', (
   overlay.mount();
   overlay.render({ text: 'hi', words: [{ text: 'hi', startMs: 0 }] }, 0);
   assert.equal(overlay.glass, null);
+  assert.equal(root.dataset.ytscGlass, 'off: unavailable', 'marks glass off so CSS Clear fallback applies');
   overlay.destroy();
+  delete root.dataset.ytscGlass;
 });
