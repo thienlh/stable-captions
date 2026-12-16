@@ -26,6 +26,7 @@ fs.mkdirSync(path.join(out, 'fonts'), { recursive: true });
 fs.copyFileSync(path.join(root, 'site/index.html'), path.join(out, 'index.html'));
 fs.copyFileSync(path.join(root, 'site/backdrop.js'), path.join(out, 'backdrop.js'));
 fs.copyFileSync(path.join(root, 'site/demo.js'), path.join(out, 'demo.js'));
+fs.copyFileSync(path.join(root, 'site/og.png'), path.join(out, 'og.png'));
 fs.copyFileSync(path.join(root, 'icons/icon-256.png'), path.join(out, 'icon.png'));
 for (const file of ['paper-shaders.js', 'paper-shaders.LICENSE', 'paper-shaders.NOTICE']) {
   fs.copyFileSync(path.join(root, 'src/vendor', file), path.join(out, file));
