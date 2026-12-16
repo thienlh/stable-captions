@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stable Captions — Open Graph Card</title>
+<style>
+  @font-face {
+    font-family: "Instrument Serif";
+    src: url("/fonts/InstrumentSerif-Regular-latin.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+  }
+  @font-face {
+    font-family: "Instrument Serif";
+    src: url("/fonts/InstrumentSerif-Italic-latin.woff2") format("woff2");
+    font-weight: 400;
+    font-style: italic;
+  }
+  @font-face {
+    font-family: "Paper Mono";
+    src: url("/fonts/PaperMono-Regular-latin.woff2") format("woff2");
+    font-weight: 400;
+  }
+  @font-face {
+    font-family: "Paper Mono";
+    src: url("/fonts/PaperMono-Medium-latin.woff2") format("woff2");
+    font-weight: 500;
+  }
+  @font-face {
+    font-family: Inter;
+    src: url("/fonts/InterVariable.woff2") format("woff2");
+    font-weight: 100 900;
+  }
+
+  :root {
+    --navy: #1a2744;
+    --paper: #fbfaf8;
+    --blue: #7e9cd8;
+    --blue-soft: #c5d4ef;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+    background: var(--navy);
+    color: var(--paper);
+    font-family: "Paper Mono", ui-monospace, monospace;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .card {
+    position: relative;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+    background: var(--navy);
+  }
+
+  .backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+  }
+
+  .inner {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+    padding: 58px 70px 56px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .brand img {
+    width: 44px;
+    height: 44px;
+    display: block;
+    filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.32));
+  }
+  .brand-name {
+    font-family: "Instrument Serif", Georgia, serif;
+    font-size: 34px;
+    line-height: 1;
+    letter-spacing: -0.01em;
+    color: var(--blue);
+  }
+  .brand-for {
+    margin-left: 2px;
+    font-size: 16px;
+    line-height: 1;
+    color: rgba(251, 250, 248, 0.78);
+    padding-top: 3px;
+  }
+
+  .main {
+    display: grid;
+    grid-template-columns: minmax(0, 470px) 548px;
+    justify-content: space-between;
+    align-items: center;
+    gap: 40px;
+  }
+
+  .copy {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  h1 {
+    margin: 0;
+    font-family: "Instrument Serif", Georgia, serif;
+    font-weight: 400;
+    font-size: 108px;
+    line-height: 0.90;
+    letter-spacing: -0.03em;
+    color: var(--paper);
+  }
+  h1 em {
+    display: block;
+    margin-top: 6px;
+    font-style: italic;
+    font-weight: 400;
+    color: var(--blue);
+  }
+  .lede {
+    margin: 0;
+    max-width: 430px;
+    font-size: 18px;
+    line-height: 29px;
+    color: rgba(251, 250, 248, 0.86);
+  }
+
+  /* Video preview stage: echoes the icon's still-water-at-dusk motif so the
+     frosted caption panel has real light and color behind its glass. */
+  .stage {
+    position: relative;
+    width: 548px;
+    aspect-ratio: 16 / 9;
+    border-radius: 22px;
+    overflow: hidden;
+    background: #14192c;
+    box-shadow:
+      0 26px 64px rgba(7, 11, 24, 0.56),
+      0 6px 18px rgba(7, 11, 24, 0.36),
+      0 0 0 1px rgba(255, 255, 255, 0.15);
+  }
+  .scene {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* Real extension Frosted panel geometry and typography, scaled for legibility. */
+  .caption-panel {
+    position: absolute;
+    left: 50%;
+    bottom: 34px;
+    transform: translateX(-50%);
+    z-index: 2;
+    width: max-content;
+    max-width: 88%;
+    padding: 13px 24px;
+    border-radius: 18px;
+    background: rgba(24, 26, 36, 0.46);
+    -webkit-backdrop-filter: blur(18px) saturate(1.45);
+    backdrop-filter: blur(18px) saturate(1.45);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.24),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+      0 10px 30px rgba(0, 0, 0, 0.36);
+    font-family: Inter, system-ui, sans-serif;
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.28;
+    letter-spacing: -0.01em;
+    color: #fff;
+    white-space: nowrap;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  }
+  .caption-panel .word {
+    opacity: 0.56;
+  }
+  .caption-panel .word.active {
+    opacity: 1;
+    text-shadow: 0 0 16px rgba(255, 255, 255, 0.65), 0 1px 4px rgba(0, 0, 0, 0.35);
+  }
+
+  /* Subtle YouTube-style timeline bar along the bottom edge of the player. */
+  .scrub {
+    position: absolute;
+    left: 18px;
+    right: 18px;
+    bottom: 13px;
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.22);
+    z-index: 2;
+  }
+  .scrub-fill {
+    position: relative;
+    width: 38%;
+    height: 100%;
+    border-radius: 999px;
+    background: rgba(240, 68, 56, 0.92);
+  }
+  .scrub-fill::after {
+    content: "";
+    position: absolute;
+    right: -4px;
+    top: 50%;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    transform: translateY(-50%);
+    background: #f04438;
+  }
+
+  .meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 16px;
+    line-height: 1;
+    color: rgba(197, 212, 239, 0.86);
+  }
+  .browsers {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .dot {
+    opacity: 0.55;
+  }
+  .domain {
+    color: rgba(251, 250, 248, 0.82);
+    font-weight: 500;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="backdrop"></div>
+    <div class="inner">
+      <div class="brand">
+        <img src="/icons/icon-256.png" width="44" height="44" alt="">
+        <span class="brand-name">Stable Captions</span>
+        <span class="brand-for">for YouTube</span>
+      </div>
+
+      <div class="main">
+        <div class="copy">
+          <h1>Captions<em>that stay.</em></h1>
+          <p class="lede">Short chunks, shown whole. The word being spoken is marked.</p>
+        </div>
+
+        <div class="stage">
+          <svg class="scene" viewBox="0 0 548 308" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#171f39"/>
+                <stop offset="0.34" stop-color="#2e4174"/>
+                <stop offset="0.52" stop-color="#6b89c6"/>
+                <stop offset="0.57" stop-color="#9cb2db"/>
+              </linearGradient>
+              <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#445c96"/>
+                <stop offset="0.45" stop-color="#273761"/>
+                <stop offset="1" stop-color="#12182b"/>
+              </linearGradient>
+              <radialGradient id="sun" cx="0.5" cy="0.45" r="0.55">
+                <stop offset="0" stop-color="#fdf8e6"/>
+                <stop offset="1" stop-color="#e5dbb6"/>
+              </radialGradient>
+              <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0" stop-color="#f5eccb" stop-opacity="0.62"/>
+                <stop offset="0.55" stop-color="#f3e9c6" stop-opacity="0.18"/>
+                <stop offset="1" stop-color="#f3e9c6" stop-opacity="0"/>
+              </radialGradient>
+              <clipPath id="above"><rect x="0" y="0" width="548" height="168"/></clipPath>
+            </defs>
+            <rect width="548" height="308" fill="url(#sky)"/>
+            <ellipse cx="274" cy="148" rx="185" ry="112" fill="url(#glow)"/>
+            <circle cx="274" cy="134" r="48" fill="url(#sun)" clip-path="url(#above)"/>
+            <rect y="168" width="548" height="140" fill="url(#sea)"/>
+            <rect y="167" width="548" height="1.5" fill="#f3e9c6" opacity="0.55"/>
+            <g fill="#f3e9c6">
+              <rect x="218" y="177" width="112" height="3.5" rx="1.75" opacity="0.68"/>
+              <rect x="232" y="187" width="84" height="3" rx="1.5" opacity="0.48"/>
+              <rect x="246" y="196" width="56" height="2.5" rx="1.25" opacity="0.34"/>
+              <rect x="257" y="204" width="34" height="2" rx="1" opacity="0.22"/>
+            </g>
+          </svg>
+
+          <div class="caption-panel">
+            <span class="word">Each</span>
+            <span class="word">chunk</span>
+            <span class="word active">stays</span>
+            <span class="word">put.</span>
+          </div>
+
+          <div class="scrub"><div class="scrub-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="meta">
+        <div class="browsers">
+          <span>Safari</span><span class="dot">·</span>
+          <span>Chrome</span><span class="dot">·</span>
+          <span>Firefox</span><span class="dot">·</span>
+          <span>Edge</span>
+        </div>
+        <span class="domain">stable.monster</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="/src/vendor/paper-shaders.js"></script>
+  <script>
+    const P = globalThis.PaperShaders;
+    const host = document.querySelector('.backdrop');
+    if (P && host) {
+      const color = (c) => P.getShaderColorFromString(c);
+      new P.ShaderMount(host, P.ditheringFragmentShader, {
+        u_fit: 2, u_scale: 1, u_rotation: 0, u_offsetX: 0, u_offsetY: 0,
+        u_originX: 0.5, u_originY: 0.5, u_worldWidth: 0, u_worldHeight: 0,
+        u_colorBack: color('#1a2744'),
+        u_colorFront: color('rgba(126,156,216,0.24)'),
+        u_shape: P.DitheringShapes.warp,
+        u_type: P.DitheringTypes['4x4'],
+        u_pxSize: 2,
+      }, undefined, 0, 12, 1);
+    }
+  </script>
+</body>
+</html>
