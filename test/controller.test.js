@@ -659,13 +659,28 @@ test('no caption is shown while an ad plays, and captions return after it', asyn
   controller.stop();
 });
 
-test('the parser is told whether the loaded track is auto-generated', () => {
+test('the parser and chunker are told whether the loaded track is auto-generated or auto-translated', () => {
   const { controller } = makeController();
-  const seen = [];
-  controller.parser = { parseWords: (p, options) => { seen.push(options?.asr); return p.words || []; } };
+  const parsed = [];
+  const chunked = [];
+  controller.parser = { parseWords: (p, options) => { parsed.push(options); return p.words || []; } };
+  const origBuild = controller.chunker.build.bind(controller.chunker);
+  controller.chunker.build = (words, options) => { chunked.push(options); return origBuild(words, options); };
   controller.useTimeline(payload('asr'), 'https://yt/api/timedtext?v=A&lang=en&kind=asr', 'test', 'tap');
   controller.useTimeline(payload('manual'), 'https://yt/api/timedtext?v=A&lang=en', 'test', 'tap');
-  assert.deepEqual(seen, [true, false]);
+  controller.useTimeline(payload('trans'), 'https://yt/api/timedtext?v=A&lang=vi&kind=asr&tlang=en', 'test', 'tap');
+  controller.rechunk();
+  assert.deepEqual(parsed, [
+    { asr: true, translated: false },
+    { asr: false, translated: false },
+    { asr: true, translated: true },
+  ]);
+  assert.deepEqual(chunked, [
+    { language: 'en', translated: false },
+    { language: 'en', translated: false },
+    { language: 'en', translated: true },
+    { language: 'en', translated: true },
+  ]);
 });
 
 test('restart detection uses the displayed caption language on load and on rechunk', () => {

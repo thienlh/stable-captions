@@ -519,3 +519,63 @@ test('paint-on and mid-word joins preserve rollup repeats, offsets, tokens, punc
   ] });
   assert.ok(lyrics.every((w) => w.estimated && w.preserveLine));
 });
+
+test('auto-translated ASR tracks replace synthetic uniform tOffsetMs steps with weighted spans and keep real pauses', () => {
+  // Real pattern from 1PcNhNgPwhE (vi ASR -> en tlang=en): YouTube spreads [0, lastSrcOffset]
+  // uniformly across fewer translated words (1110 ms and 1380 ms steps), then lingers.
+  const parser = new Json3Parser();
+  const words = parser.parseWords({
+    events: [
+      {
+        tStartMs: 190,
+        dDurationMs: 4380,
+        wWinId: 1,
+        segs: [{ utf8: 'Hello' }, { utf8: ' everyone,', tOffsetMs: 1110 }, { utf8: ' welcome', tOffsetMs: 2220 }],
+      },
+      { tStartMs: 2490, dDurationMs: 2080, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      {
+        tStartMs: 2500,
+        dDurationMs: 3569,
+        wWinId: 1,
+        segs: [
+          { utf8: 'back' },
+          { utf8: ' to', tOffsetMs: 457 },
+          { utf8: ' the', tOffsetMs: 914 },
+          { utf8: ' show!', tOffsetMs: 1371 },
+        ],
+      },
+      // Real 3.3s silence after a short translated cue whose display duration lingers for 3.1s.
+      { tStartMs: 14559, dDurationMs: 5101, wWinId: 1, segs: [{ utf8: 'Standing' }, { utf8: ' in', tOffsetMs: 1380 }, { utf8: ' a', tOffsetMs: 2760 }] },
+      { tStartMs: 17550, dDurationMs: 2000, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      { tStartMs: 17560, dDurationMs: 3570, wWinId: 1, segs: [{ utf8: 'location' }, { utf8: ' here.', tOffsetMs: 300 }] },
+      { tStartMs: 22000, dDurationMs: 6000, wWinId: 1, segs: [{ utf8: 'Later.' }] },
+    ],
+  }, { asr: true, translated: true });
+
+  // Words inside continuous translated events stay seamless (no +1200ms/+2000ms cap gaps)
+  // and follow spoken weight rather than YouTube's uniform 1110ms/1380ms steps.
+  const hello = words.find((w) => w.text === 'Hello');
+  const everyone = words.find((w) => w.text === 'everyone,');
+  const welcome = words.find((w) => w.text === 'welcome');
+  assert.equal(hello.endMs, everyone.startMs);
+  assert.ok(everyone.startMs < 1100, `weighted onset instead of uniform 1300ms: ${everyone.startMs}`);
+  assert.equal(everyone.endMs, welcome.startMs);
+  assert.equal(welcome.endMs, 2500);
+
+  const standing = words.find((w) => w.text === 'Standing');
+  const inWord = words.find((w) => w.text === 'in');
+  const aWord = words.find((w) => w.text === 'a');
+  assert.equal(standing.endMs, inWord.startMs, 'no +1200ms blank gap inside continuous translated speech');
+  assert.equal(inWord.endMs, aWord.startMs);
+  assert.equal(aWord.endMs, 17560);
+
+  // Real silence after "here." (last offset 300ms + 500ms tail = 18360ms) is preserved before 22000ms.
+  const here = words.find((w) => w.text === 'here.');
+  const later = words.find((w) => w.text === 'Later.');
+  assert.equal(here.endMs, 18360);
+  assert.ok(later.startMs - here.endMs >= 3000, 'real inter-event silence survives');
+  // Unclipped lingering untimed event at the end still caps at +2000ms.
+  assert.equal(later.endMs, 24000);
+  // Translated ASR remains eligible for Disfluency cleaning (not marked manual `estimated`).
+  assert.ok(words.every((w) => !w.estimated));
+});
