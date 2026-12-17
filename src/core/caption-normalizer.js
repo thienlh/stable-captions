@@ -366,7 +366,7 @@
           ? word.startMs - prev.endMs
           : 0;
         let gapMs = rawGap;
-        if (prev && !prev.estimated && !word.estimated &&
+        if (!translated && prev && !prev.estimated && !word.estimated &&
           Number.isFinite(prev.startMs) && Number.isFinite(word.startMs) && prev.endMs > prev.startMs) {
           const onsetGap = word.startMs - prev.startMs - estimatedSpokenMs(prevText);
           if (onsetGap > gapMs) gapMs = onsetGap;

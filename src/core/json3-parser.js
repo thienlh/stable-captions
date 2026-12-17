@@ -7,6 +7,10 @@
   // Broadcast CEA-608 / SCC captions paint on 1-2 characters per video frame
   // (~33 ms at 29.97 fps, ~40 ms at 25 fps), slicing words across segs.
   const MAX_PAINT_ON_STEP_MS = 60;
+  // Auto-translated ASR tracks (`tlang=`) preserve the source event's last
+  // word onset, then interpolate interior offsets uniformly. Allow ~1 word
+  // after that last onset so real pauses stay pauses without cutting speech.
+  const TRANSLATED_TAIL_MS = 500;
   // Scripts written without inter-word spaces; adjacent segs there can still be
   // separate word-timed ASR tokens rather than a sliced word.
   const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
@@ -51,8 +55,11 @@
      * short chunks and the same highlight.
      * `asr` says the track is auto-generated (`kind=asr`), so untimed two-line
      * blocks roll up and the previous block's end times the second line.
+     * `translated` says the track is auto-translated (`tlang=`), where YouTube's
+     * intra-event `tOffsetMs` steps are uniformly interpolated rather than real
+     * speech onsets.
      */
-    parseWords(payload, { asr = false } = {}) {
+    parseWords(payload, { asr = false, translated = false } = {}) {
       const rawEvents = payload?.events;
       if (!Array.isArray(rawEvents)) return [];
       // Avoid copying and sorting the event array when YouTube already delivered it in order.
@@ -78,10 +85,11 @@
       // `delete` on words (which transitions them to slow dictionary mode in V8/JSC).
       this._timed = new Set();
       this._lastStart = new Map();
+      this._continuous = new Set();
       try {
       // A plain manual track may contain lyrics or prose. Include one-word
       // cues like "stay", but leave a stream of single-word ASR events alone.
-      const manualLines = !asr && !formatted && this._manualLineTrack(events, paintOnTrack, rollupWindows);
+      const manualLines = !asr && !formatted && this._manualLineTrack(events, paintOnTrack, rollupWindows, translated);
 
       // Pass 1: which words each event adds. Rolling windows repeat the previous
       // window's words; keep only new ones. Untimed captions only count as a
@@ -107,7 +115,7 @@
           endMs = nextStart > startMs ? nextStart : startMs + 1800;
         }
         const carriedSpeaker = pendingSpeakers.has(windowId);
-        const hasOffsets = this._hasWordOffsets(event, paintOnTrack);
+        const hasOffsets = !translated && this._hasWordOffsets(event, paintOnTrack);
         const tokens = this._eventTokens(event, startMs, endMs, null, paintOnTrack, hasOffsets);
         const eventWords = this._withSpeakerBoundaries(tokens);
         if (eventWords.length) {
@@ -182,14 +190,18 @@
         const { event, startMs, hasOffsets, rolling, lastLineMs } = block;
         const windowId = event.wWinId ?? null;
         let endMs = block.endMs;
+        const speechEnd = translated ? this._translatedSpeechEndMs(event, startMs) : null;
+        const boundedByOffsets = Boolean(speechEnd && speechEnd < endMs);
+        if (boundedByOffsets) endMs = speechEnd;
         const cutoff = nextNewWordMs.get(windowId);
         const baseStartMs = hasOffsets ? startMs : startMs + (Number(event.segs?.[0]?.tOffsetMs) || 0);
         const clipped = !hasOffsets && cutoff > baseStartMs && cutoff < endMs;
         if (clipped) endMs = cutoff;
+        const retimed = clipped || boundedByOffsets;
         // Reuse Pass 1 words when timing is unchanged (all timed ASR blocks, and
         // unclipped untimed blocks without two-line rollup timing).
         let rawWords;
-        if (!clipped && !lastLineMs) {
+        if (!retimed && !lastLineMs) {
           rawWords = block.drop ? block.eventWords.slice(block.drop) : block.eventWords;
         } else {
           rawWords = this._eventWords(event, startMs, endMs, lastLineMs, paintOnTrack, hasOffsets);
@@ -204,6 +216,9 @@
         }
         // Grouped only now: window overlap and manual-line detection count real words.
         const eventWords = this._groupSoundTags(rawWords);
+        if (translated && (clipped || speechEnd)) {
+          for (let k = 0; k < eventWords.length; k++) this._continuous.add(eventWords[k]);
+        }
         block.words = eventWords;
         block.event = null;
         block.eventWords = null;
@@ -252,14 +267,15 @@
       words = this._attachPunctuation(words);
       const timedSet = this._timed;
       const lastStartMap = this._lastStart;
+      const continuousSet = this._continuous;
       for (let i = 0; i < words.length; i++) {
         const word = words[i];
         const nextStart = words[i + 1]?.startMs;
         if (nextStart > word.startMs) word.endMs = Math.min(word.endMs, nextStart);
         // ASR events stay on screen long after their last word was spoken.
-        // Manual word intervals span the authored cue continuously. Capping
-        // those would invent silence inside a slow cue when it is chunked.
-        if (!word.estimated) {
+        // Manual word intervals and bounded translated events span their cue
+        // continuously; capping those would invent silence inside slow cues.
+        if (!word.estimated && !continuousSet.has(word)) {
           const base = lastStartMap.has(word) ? lastStartMap.get(word) : word.startMs;
           word.endMs = Math.min(word.endMs, base + (timedSet.has(word) ? 1200 : 2000));
         }
@@ -272,6 +288,7 @@
       } finally {
         this._timed = null;
         this._lastStart = null;
+        this._continuous = null;
       }
     }
 
@@ -279,14 +296,14 @@
      * True when this untimed track has a manual line: two or more words that
      * are not just a rolling window growing ("Was" → "Was bedeutet").
      */
-    _manualLineTrack(events, paintOnTrack = false, rollupWindows = new Set()) {
-      if (events.some((event) => this._hasWordOffsets(event, paintOnTrack))) return false;
+    _manualLineTrack(events, paintOnTrack = false, rollupWindows = new Set(), translated = false) {
+      if (!translated && events.some((event) => this._hasWordOffsets(event, paintOnTrack))) return false;
       let manualLines = 0;
       let prevTexts = [];
       for (const event of events) {
         if (this.text.isRollupBreak(event) || rollupWindows.has(event.wWinId ?? null)) continue;
         // Tokenized exactly as parseWords does, so both agree on what a window is.
-        const texts = this._eventWords(event, 0, 0, null, paintOnTrack).map((w) => w.text);
+        const texts = this._eventWords(event, 0, 0, null, paintOnTrack, translated ? false : null).map((w) => w.text);
         if (!texts.length) continue;
         const grew = this._windowGrew(prevTexts, texts, this.merger.overlapSize(prevTexts, texts));
         prevTexts = texts;
@@ -403,6 +420,20 @@
         return false;
       }
       return true;
+    }
+
+    /**
+     * Speech end inferred from a translated event's last segment offset.
+     * YouTube divides [0, lastSrcOffset] evenly across translated words, so
+     * interior offsets are synthetic while the last offset still tracks speech end.
+     */
+    _translatedSpeechEndMs(event, startMs) {
+      if (!this._rawHasOffsets(event)) return null;
+      const segs = event.segs;
+      const baseOffset = Number(segs[0]?.tOffsetMs) || 0;
+      const lastOffset = Number(segs[segs.length - 1]?.tOffsetMs);
+      if (!Number.isFinite(lastOffset) || lastOffset <= baseOffset) return null;
+      return startMs + lastOffset + TRANSLATED_TAIL_MS;
     }
 
     /**
@@ -578,10 +609,12 @@
     _attachPunctuation(words) {
       const timedSet = this._timed;
       const lastStartMap = this._lastStart;
+      const continuousSet = this._continuous;
       return this.text.attachPunctuation(words, (w) => w.text, (w, text) => {
         const cloned = { ...w, text };
         if (timedSet?.has(w)) timedSet.add(cloned);
         if (lastStartMap?.has(w)) lastStartMap.set(cloned, lastStartMap.get(w));
+        if (continuousSet?.has(w)) continuousSet.add(cloned);
         return cloned;
       });
     }

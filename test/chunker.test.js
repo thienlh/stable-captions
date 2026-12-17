@@ -521,3 +521,52 @@ test('chunks carry deterministic speakerTurn only when speaker markers are prese
   assert.equal(live.push(['Still', 'here.'], 200)[0].speakerTurn, 1);
   assert.equal(live.push(['>>', 'Bye.'], 300)[0].speakerTurn, 2);
 });
+
+test('auto-translated tracks do not break into 1-word chunks on synthetic word spans, while keeping real pauses', () => {
+  // Real opening of 1PcNhNgPwhE (Vietnamese ASR -> English tlang=en).
+  const payload = {
+    events: [
+      { tStartMs: 190, dDurationMs: 4380, wWinId: 1, segs: [{ utf8: 'Hello' }, { utf8: ' everyone,', tOffsetMs: 1110 }, { utf8: ' welcome', tOffsetMs: 2220 }] },
+      { tStartMs: 2490, dDurationMs: 2080, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      { tStartMs: 2500, dDurationMs: 3569, wWinId: 1, segs: [{ utf8: 'back' }, { utf8: ' to', tOffsetMs: 457 }, { utf8: ' the', tOffsetMs: 914 }, { utf8: ' show!', tOffsetMs: 1371 }, { utf8: ' Looking', tOffsetMs: 1828 }] },
+      { tStartMs: 4560, dDurationMs: 1509, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      { tStartMs: 4570, dDurationMs: 3300, wWinId: 1, segs: [{ utf8: 'at' }, { utf8: " today's", tOffsetMs: 264 }, { utf8: ' scene,', tOffsetMs: 528 }] },
+      { tStartMs: 14559, dDurationMs: 5101, wWinId: 1, segs: [{ utf8: 'Standing' }, { utf8: ' in', tOffsetMs: 1380 }, { utf8: ' a', tOffsetMs: 2760 }] },
+      { tStartMs: 17550, dDurationMs: 2000, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      { tStartMs: 17560, dDurationMs: 3570, wWinId: 1, segs: [{ utf8: 'location' }, { utf8: ' with', tOffsetMs: 885 }, { utf8: ' the', tOffsetMs: 1770 }] },
+      { tStartMs: 19650, dDurationMs: 2000, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      { tStartMs: 19660, dDurationMs: 3780, wWinId: 1, segs: [{ utf8: 'best' }, { utf8: ' view.', tOffsetMs: 270 }] },
+    ],
+  };
+  const words = new Json3Parser().parseWords(payload, { asr: true, translated: true });
+  const chunker = new CaptionChunker();
+  const frosted = chunker.build(words, { language: 'en', translated: true }).map((c) => c.text);
+  assert.deepEqual(frosted, [
+    'Hello everyone,',
+    'welcome back to the show!',
+    "Looking at today's scene,",
+    'Standing in a location',
+    'with the best view.',
+  ]);
+  const boring = new CaptionChunker({ style: 'boring' }).build(words, { language: 'en', translated: true }).map((c) => c.text);
+  assert.deepEqual(boring, [
+    'Hello everyone, welcome back to the show!',
+    "Looking at today's scene,",
+    'Standing in a location with the best view.',
+  ]);
+
+  // A subsequent non-translated ASR build on the same chunker still detects onset pauses.
+  const nativeAsr = [
+    { text: 'outside', startMs: 0, endMs: 250 },
+    { text: 'of', startMs: 250, endMs: 400 },
+    { text: 'my', startMs: 400, endMs: 550 },
+    { text: 'father', startMs: 550, endMs: 1750 },
+    { text: 'that', startMs: 1810, endMs: 2050 },
+    { text: 'sounded', startMs: 2050, endMs: 2350 },
+    { text: 'weird', startMs: 2350, endMs: 2700 },
+  ];
+  assert.deepEqual(
+    chunker.build(nativeAsr, { language: 'en', translated: false }).map((c) => c.text),
+    ['outside of my father', 'that sounded weird']
+  );
+});

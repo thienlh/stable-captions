@@ -257,9 +257,11 @@
 
     /**
      * Estimated silence between two timed ASR words whose `endMs` was stretched
-     * to the next onset (or capped at +1200ms). 0 for estimated/live zero-length words.
+     * to the next onset (or capped at +1200ms). 0 for estimated/live zero-length
+     * words and for auto-translated tracks whose per-word timings are synthetic.
      */
     onsetPauseMs(last, next) {
+      if (this.opts.onsetPauses === false) return 0;
       if (!last || !next || last.estimated || next.estimated) return 0;
       if (!Number.isFinite(last.startMs) || !Number.isFinite(next.startMs)) return 0;
       if (last.endMs <= last.startMs) return 0;
@@ -502,8 +504,10 @@
       this.rules = new ChunkRules({ ...this.options, style });
     }
 
-    build(words, { language = '' } = {}) {
-      const r = this.rules;
+    build(words, { language = '', translated = false } = {}) {
+      const r = translated && this.rules.opts.onsetPauses !== false
+        ? new ChunkRules({ ...this.rules.opts, onsetPauses: false }, this.rules.text)
+        : this.rules;
       words = r.text.groupSoundTags(r.text.withSpeakerBoundaries(words));
       const nWords = words.length;
       let punctuated = 0;

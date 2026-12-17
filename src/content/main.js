@@ -274,16 +274,17 @@
     buildChunks(words, url = this.loadedUrl) {
       const { TrackProvider } = globalThis.YTSC;
       const language = TrackProvider?.languageFromUrl(url) || '';
+      const translated = Boolean(TrackProvider?.isAutoTranslatedUrl?.(url));
       if (this.cleanEnabled()) {
         words = this.disfluency.clean(words, this.cleanOptions(language));
         if (TrackProvider.isAutoCaptionUrl(url)) {
           words = this.normalizer.normalize(words, {
             language,
-            translated: TrackProvider.isAutoTranslatedUrl(url),
+            translated,
           });
         }
       }
-      return this.chunker.build(words, { language });
+      return this.chunker.build(words, { language, translated });
     }
 
     rechunk() {
@@ -466,9 +467,13 @@
 
     useTimeline(payload, url, label, source, videoId = null) {
       const prePacked = Boolean(CompactWords && payload instanceof CompactWords);
+      const { TrackProvider } = globalThis.YTSC;
       const rawWords = prePacked
         ? payload.toArray()
-        : this.parser.parseWords(payload, { asr: globalThis.YTSC.TrackProvider.isAsrUrl(url) });
+        : this.parser.parseWords(payload, {
+            asr: TrackProvider.isAsrUrl(url),
+            translated: TrackProvider.isAutoTranslatedUrl(url),
+          });
       const packedWords = prePacked ? payload : (CompactWords && rawWords.length ? CompactWords.from(rawWords) : rawWords);
       payload = null; // allow GC of parsed JSON3 AST before building chunks
       if (!rawWords.length) return false;

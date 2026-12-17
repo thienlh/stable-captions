@@ -267,3 +267,21 @@ test('capitalizes after sound tags and long silences on unpunctuated tracks, wit
   const musicNorm = normalizer.normalize(musicWords, { language: 'en' }).map((w) => w.text).join(' ');
   assert.match(musicNorm, /I went ♪ over to his big table/);
 });
+
+test('auto-translated tracks ignore synthetic word-onset spans when repairing mid-sentence capitals', () => {
+  const slowTranslated = [
+    { text: 'We', startMs: 14000, endMs: 14559 },
+    { text: 'are', startMs: 14559, endMs: 16488 },
+    { text: 'In', startMs: 16488, endMs: 17131 },
+    { text: 'a', startMs: 17131, endMs: 17560 },
+    { text: 'location', startMs: 17560, endMs: 18610 },
+    { text: 'With', startMs: 18610, endMs: 19193 },
+    { text: 'the', startMs: 19193, endMs: 19660 },
+    { text: 'best', startMs: 19660, endMs: 20045 },
+    { text: 'view', startMs: 20045, endMs: 20430 },
+  ];
+  assert.equal(
+    normalizer.normalize(slowTranslated, { language: 'en', translated: true }).map((w) => w.text).join(' '),
+    'We are in a location with the best view'
+  );
+});
