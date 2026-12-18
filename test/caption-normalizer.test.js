@@ -240,7 +240,7 @@ test('real clip: calms mid-sentence ALL-CAPS burst in the clean-verbatim video f
   );
 });
 
-test('capitalizes after sound tags and long silences on unpunctuated tracks, without breaking mid-sentence tags on punctuated tracks', () => {
+test('capitalizes after paused sound tags without inventing capitals from silences or mid-sentence tags', () => {
   const unpunctuated = [
     { text: 'please', startMs: 0, endMs: 300 },
     { text: 'welcome', startMs: 300, endMs: 600 },
@@ -250,17 +250,68 @@ test('capitalizes after sound tags and long silences on unpunctuated tracks, wit
     { text: 'hello', startMs: 8000, endMs: 8300 },
     { text: 'there', startMs: 8300, endMs: 8600 },
     { text: 'everyone', startMs: 8600, endMs: 9000 },
-    { text: 'because', startMs: 10500, endMs: 10800 }, // 1.5s silence
+    { text: 'because', startMs: 10500, endMs: 10800 }, // 1.5s silence must not invent a capital
     { text: 'my', startMs: 10800, endMs: 11000 },
     { text: 'next', startMs: 11000, endMs: 11300 },
     { text: 'question', startMs: 11300, endMs: 11600 },
   ];
   assert.equal(
     normalizer.normalize(unpunctuated, { language: 'en' }).map((w) => w.text).join(' '),
-    'Please welcome everybody [Applause] ♪ Hello there everyone Because my next question'
+    'Please welcome everybody [Applause] ♪ Hello there everyone because my next question'
   );
 
-  // On a punctuated track, a brief mid-sentence [music] tag does not force capitalization.
+  // YouTube ASR often shifts the final word of an unpunctuated sentence onto the next
+  // event (leaving a 1-2s gap before it and 1s after it); never uppercase those words.
+  const asrLoveShift = [
+    { text: 'to', startMs: 1229039, endMs: 1229200 },
+    { text: 'something', startMs: 1229200, endMs: 1229480 },
+    { text: 'that', startMs: 1229480, endMs: 1229600 },
+    { text: 'people', startMs: 1229600, endMs: 1229880 },
+    { text: 'really', startMs: 1229880, endMs: 1231080 },
+    { text: 'love', startMs: 1232159, endMs: 1233159 },
+    { text: 'Pinterest', startMs: 1233159, endMs: 1233559 },
+    { text: 'is', startMs: 1233559, endMs: 1233640 },
+    { text: 'a', startMs: 1233640, endMs: 1233799 },
+    { text: 'network', startMs: 1233799, endMs: 1234720 },
+  ];
+  assert.equal(
+    normalizer.normalize(asrLoveShift, { language: 'en' }).map((w) => w.text).join(' '),
+    'To something that people really love Pinterest is a network'
+  );
+
+  const asrCompanyShift = [
+    { text: 'to', startMs: 1194320, endMs: 1194440 },
+    { text: 'be', startMs: 1194440, endMs: 1194559 },
+    { text: 'right', startMs: 1194559, endMs: 1194679 },
+    { text: 'for', startMs: 1194679, endMs: 1194799 },
+    { text: 'your', startMs: 1194799, endMs: 1195999 },
+    { text: 'company', startMs: 1196480, endMs: 1197480 },
+    { text: 'Pinterest', startMs: 1197480, endMs: 1197919 },
+    { text: 'right', startMs: 1197919, endMs: 1198039 },
+    { text: 'now', startMs: 1198039, endMs: 1198200 },
+    { text: 'is', startMs: 1198200, endMs: 1198280 },
+  ];
+  assert.equal(
+    normalizer.normalize(asrCompanyShift, { language: 'en' }).map((w) => w.text).join(' '),
+    'To be right for your company Pinterest right now is'
+  );
+
+  // Brief mid-sentence sound tags do not force capitalization on either punctuated or unpunctuated tracks.
+  const unpunctuatedMidTag = [
+    { text: 'i', startMs: 0, endMs: 100 },
+    { text: 'went', startMs: 100, endMs: 250 },
+    { text: '♪', startMs: 250, endMs: 350, standalone: true },
+    { text: 'over', startMs: 350, endMs: 500 },
+    { text: 'to', startMs: 500, endMs: 650 },
+    { text: 'his', startMs: 650, endMs: 800 },
+    { text: 'big', startMs: 800, endMs: 950 },
+    { text: 'table', startMs: 950, endMs: 1150 },
+  ];
+  assert.equal(
+    normalizer.normalize(unpunctuatedMidTag, { language: 'en' }).map((w) => w.text).join(' '),
+    'I went ♪ over to his big table'
+  );
+
   const parser = new Json3Parser();
   const cleaner = new Disfluency();
   const musicWords = cleaner.clean(parser.parseWords(clips.music, { asr: true }), { language: 'en' });

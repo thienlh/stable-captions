@@ -9,7 +9,6 @@
 
   const MAX_TAG_WORDS = 6;
   const PAUSE_MS = 600;
-  const UNPUNCTUATED_PAUSE_MS = 1000;
 
   function estimatedSpokenMs(text) {
     if (!text) return 200;
@@ -317,18 +316,11 @@
         }
       }
 
-      // Pass 1: clean malformed/colliding punctuation & count sentence stops.
+      // Pass 1: clean malformed/colliding punctuation.
       const texts = new Array(nWords);
-      let stops = 0;
       for (let i = 0; i < nWords; i++) {
         const w = words[i];
-        if (inTag[i] || w.standalone) {
-          texts[i] = w.text;
-        } else {
-          const cleaned = this._cleanPunctuation(w.text);
-          texts[i] = cleaned;
-          if (this.text.sentenceIsComplete(cleaned)) stops++;
-        }
+        texts[i] = (inTag[i] || w.standalone) ? w.text : this._cleanPunctuation(w.text);
       }
 
       // Pass 2: locate ALL-CAPS shouting runs (preserving acronyms and short pairs like "US FDA").
@@ -345,7 +337,6 @@
 
       // Pass 4: restore casing for shouting runs, repair sentence starts, and clean
       // mid-sentence cue-boundary capitals on auto-translated tracks.
-      const unpunctuated = nWords >= 8 && stops * 50 < nWords;
       const midLower = translated && baseLang !== 'de' ? MID_LOWER_WORDS.get(baseLang) : null;
       const out = new Array(nWords);
       let prev = previousWord || null;
@@ -372,9 +363,8 @@
           if (onsetGap > gapMs) gapMs = onsetGap;
         }
         const afterSpeaker = Boolean(word.speakerStart && (!prev || afterStop || gapMs >= PAUSE_MS));
-        const afterTag = Boolean(sawTag && (unpunctuated || rawGap >= PAUSE_MS));
-        const afterLongPause = Boolean(unpunctuated && prev && gapMs >= UNPUNCTUATED_PAUSE_MS);
-        const startsSentence = !prev || afterStop || afterSpeaker || afterTag || afterLongPause;
+        const afterTag = Boolean(sawTag && rawGap >= PAUSE_MS);
+        const startsSentence = !prev || afterStop || afterSpeaker || afterTag;
         sawTag = false;
 
         if (shouting?.[i]) {
