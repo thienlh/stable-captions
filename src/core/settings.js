@@ -54,9 +54,12 @@
 
   // Glass lens: a Frosted panel below Clear, drawn as refracting liquid glass. A build
   // offers it whenever its manifest loads the glass script; otherwise a saved 'lens'
-  // shows as Clear (styles.css).
+  // shows as Clear (styles.css). Firefox's runtime.getManifest() resolves content_scripts
+  // paths to moz-extension://<uuid>/..., so strip any origin or leading slash before matching.
   const LENS_SCRIPT = 'src/content/liquid-glass.js';
-  const hasLens = (manifest) => Boolean(manifest?.content_scripts?.some((script) => script.js?.includes(LENS_SCRIPT)));
+  const isLensScript = (file) => typeof file === 'string'
+    && file.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+/i, '').replace(/^\/+/, '') === LENS_SCRIPT;
+  const hasLens = (manifest) => Boolean(manifest?.content_scripts?.some((script) => script.js?.some(isLensScript)));
   /** The window levels to offer for a style, the glass lens first when this build has it. */
   const windowLevels = (style, lens = false) => {
     const { levels } = WINDOWS[style] || WINDOWS.frosted;

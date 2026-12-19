@@ -32,10 +32,18 @@ test('the popup and `w` offer Glass lens exactly where the build loads the glass
   require('../src/core/settings.js');
   const { Settings } = globalThis.YTSC;
   assert.equal(Settings.LENS_SCRIPT, LIQUID_GLASS);
-  assert.equal(Settings.hasLens(manifest()), true, 'Chrome and Firefox');
+  assert.equal(Settings.hasLens(manifest()), true, 'Chrome');
+  const firefox = manifest();
+  firefox.content_scripts = firefox.content_scripts.map((script) => ({
+    ...script,
+    js: script.js?.map((file) => `moz-extension://12345678-1234-1234-1234-123456789abc/${file}`),
+  }));
+  assert.equal(Settings.hasLens(firefox), true, 'Firefox resolved manifest URLs');
+  assert.equal(Settings.hasLens({ content_scripts: [{ js: [`/${LIQUID_GLASS}`] }] }), true, 'leading slash');
   const safari = manifest();
   transformManifest(safari);
   assert.equal(Settings.hasLens(safari), true, 'Safari');
+  assert.equal(Settings.hasLens({ content_scripts: [{ js: [`other/${LIQUID_GLASS}`] }] }), false, 'different path');
   assert.equal(Settings.hasLens({ content_scripts: [{ js: ['src/content/overlay.js'] }] }), false, 'manifest without glass');
   assert.equal(Settings.hasLens(undefined), false, 'no manifest (tests, old browsers)');
 });

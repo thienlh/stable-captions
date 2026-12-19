@@ -269,6 +269,16 @@ test('`w` cycles through Glass lens, below Clear, only in a build that has the g
   pressW(safari.keydownHandler);
   assert.equal(safari.documentElement.dataset.ytscFrostedWindow, 'clear');
 
+  const firefox = load({
+    root: 'moz-extension://id/', fetch: okFetch, stored: { frostedWindow: 'solid' },
+    manifest: { content_scripts: [{ js: ['moz-extension://id/src/content/liquid-glass.js', 'moz-extension://id/src/content/overlay.js'] }] },
+  });
+  await flush();
+  await flush();
+  pressW(firefox.keydownHandler);
+  assert.equal(firefox.documentElement.dataset.ytscFrostedWindow, 'lens', 'Firefox resolved manifest URLs');
+  assert.equal(JSON.parse(firefox.dispatched.at(-1).detail).text, 'Frosted panel: Glass lens');
+
   const chrome = load({ root: 'chrome-extension://id/', fetch: okFetch, stored: { frostedWindow: 'solid' } });
   await flush();
   await flush();
