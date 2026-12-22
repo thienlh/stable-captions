@@ -327,6 +327,14 @@
       return !this.activeCaptionLanguage || TrackProvider.sameCaptionLanguage(this.activeCaptionLanguage, visible);
     }
 
+    /** True when `selection` is in the language on screen, on whichever track. zh-Hans is not zh-Hant. */
+    showsLanguageOf(selection) {
+      return globalThis.YTSC.TrackProvider.sameCaptionLanguage(
+        this.activeCaptionLanguage,
+        selection?.translationLanguage || selection?.track?.languageCode
+      );
+    }
+
     /** Computes the next Shift+L target for `found` tracks, or an error / already-showing notice. */
     planToggle(found) {
       const original = this.captureOriginalSelection(found.tracks);
@@ -339,6 +347,60 @@
       const name = this.languageName(selection.translationLanguage || selection.track.languageCode);
       if (this.showingSelection(selection)) return { selection, name, alreadyShowing: true };
       return { selection, name, alreadyShowing: false };
+    }
+
+    /** Stable cache key for a `{ track, translationLanguage }` selection. */
+    static selectionKey(selection) {
+      const { TrackProvider } = globalThis.YTSC;
+      if (!selection?.track) return '';
+      const lang = TrackProvider.normalizeLanguage(selection.track.languageCode);
+      const kind = selection.track.kind || '';
+      const tlang = TrackProvider.normalizeLanguage(selection.translationLanguage || '');
+      return `${lang}|${kind}|${tlang}`;
+    }
+
+    /**
+     * Side-effect-free lookup of the companion language to show in the peeking tray:
+     * the opposite side of the Shift+L pair, or null when only one language applies.
+     * `found.tracks` must all belong to the current video.
+     */
+    planSecondary(found) {
+      const { TrackProvider } = globalThis.YTSC;
+      const tracks = found?.tracks || [];
+      if (!tracks.length) return null;
+      const videoId = this.getVideoId();
+      let original = this.selectionVideoId === videoId ? this.originalSelection : null;
+      if (original && !TrackProvider.sameVideo(original.track, videoId)) {
+        // Noted while the player still listed the previous video's tracks.
+        const { languageCode, kind = '' } = original.track;
+        const track = tracks.find((t) => t.languageCode === languageCode && (t.kind || '') === (kind || ''));
+        original = track ? { ...original, track } : null;
+      }
+      if (!original) {
+        const url = this.getLoadedUrl() || this.getTapFor(videoId)?.url;
+        const observed = url ? TrackProvider.selectionFromUrl(url, tracks) : null;
+        let defaultTrack = found?.defaultTrack || null;
+        if (defaultTrack && !TrackProvider.sameVideo(defaultTrack, videoId)) defaultTrack = null;
+        const preferredLang = this.resolvePreferred(found).language;
+        original = TrackProvider.videoOriginal({ defaultTrack, observed, preferred: preferredLang })
+          || observed
+          || (this.provider.pickBest(tracks) ? { track: this.provider.pickBest(tracks), translationLanguage: null } : null);
+      }
+      if (!original?.track) return null;
+      const preferred = this.preferredSelection(found, original);
+      if (preferred.error || !preferred.selection?.track) return null;
+      const selection = this.showingPreferred(preferred.selection) ? original : preferred.selection;
+      if (!selection?.track || this.showingSelection(selection)) return null;
+      // Another track of the language on screen (manual next to auto-generated) adds nothing.
+      if (this.showsLanguageOf(selection)) return null;
+      const language = TrackProvider.normalizeLanguage(selection.translationLanguage || selection.track.languageCode);
+      if (!language) return null;
+      return {
+        selection,
+        language,
+        name: this.languageName(language),
+        key: CaptionLanguageSwitcher.selectionKey(selection),
+      };
     }
 
     /** Applies `selection` through YouTube's player without mistaking it for a menu click. */

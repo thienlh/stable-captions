@@ -760,3 +760,175 @@ test('multi-line balanced captions shrink the overlay box to the widest rendered
     else document.fonts = prevFonts;
   }
 });
+
+/** A mounted overlay with a 360×68 glass pill resting 40px above the bottom of an 880×500 player. */
+function withTray(run, { scrubBarTop = 62 } = {}) {
+  const overlay = new CaptionOverlay();
+  player.clientHeight = 500;
+  player.clientWidth = 880;
+  player.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500 });
+  player.querySelector = (selector) => (selector === '.ytp-progress-bar-container' && scrubBarTop
+    ? { getBoundingClientRect: () => ({ top: 500 - scrubBarTop, height: 6 }) }
+    : null);
+  try {
+    overlay.mount();
+    overlay.el.offsetWidth = 360;
+    overlay.el.offsetHeight = 68;
+    overlay.el.style.setProperty('--ytsc-bottom-ratio', '0.08');
+    overlay.el.style.setProperty('border-radius', '999px');
+    overlay.trayText.offsetWidth = 200;
+    overlay.traySlot.offsetHeight = 29; // one line of text with its padding
+    run(overlay, {
+      px: (node, name) => parseFloat(node.style.props[name]),
+      // Heights above the player's bottom, following the translate rules in styles.css.
+      captionBottom: () => 40 + Math.max(
+        player.classList.contains('ytp-autohide') ? 0 : 44,
+        parseFloat(overlay.el.style.props['--ytsc-tray-lift']) || 0
+      ),
+      trayBottom: () => 40 + parseFloat(overlay.guide.style.props['--ytsc-tray-rise']),
+    });
+  } finally {
+    player.classList.remove('ytp-autohide');
+    for (const key of ['clientHeight', 'clientWidth', 'getBoundingClientRect', 'querySelector']) delete player[key];
+    overlay.destroy();
+  }
+}
+
+const trayChunk = { text: 'But you can also play this', words: [{ text: 'But', startMs: 0 }, { text: 'also', startMs: 400 }] };
+const vi = (peeking = false) => ({ text: 'Nhưng bạn cũng có thể chơi trò này', lang: 'vi', peeking });
+
+test('peeking tray hugs the translation under the caption, clear of the scrub bar', () => {
+  withTray((overlay, { px, captionBottom, trayBottom }) => {
+    player.classList.remove('ytp-autohide');
+    overlay.render(trayChunk, 0, vi());
+    assert.equal(overlay.guide.classList.contains('ytsc-has-tray'), true);
+    assert.equal(overlay.trayText.textContent, 'Nhưng bạn cũng có thể chơi trò này');
+    assert.equal(overlay.trayText.attributes.lang, 'vi');
+    assert.equal(overlay.guide.attributes['data-ytsc-guide'], 'ready');
+    assert.equal(overlay.guide.style.props.width, '360px', 'keeps the caption silhouette when the text fits inside it');
+    assert.equal(overlay.guide.style.props.height, '65px', '29px lip, coming out from behind the middle of the pill');
+    assert.equal(overlay.guideSvg.attributes.viewBox, '0 0 360 65');
+    assert.equal(trayBottom(), 70, '8px of air above the scrub bar');
+    assert.equal(captionBottom() - trayBottom(), 29, 'exactly the lip is exposed');
+
+    // Two lines: a taller lip still ends at the same place; the caption makes the room.
+    overlay.traySlot.offsetHeight = 45;
+    overlay.render(trayChunk, 200, { text: 'Một câu dịch dài hơn một chút để xuống hai dòng nhỏ gọn', lang: 'vi', peeking: false });
+    assert.equal(trayBottom(), 70);
+    assert.equal(captionBottom(), 115);
+
+    // Resuming playback drops the caption at once and leaves the tray's text for the fade-out.
+    player.classList.add('ytp-autohide');
+    overlay.render(trayChunk, 400, null);
+    assert.ok(!('--ytsc-tray-lift' in overlay.el.style.props));
+    assert.equal(overlay.guide.classList.contains('ytsc-has-tray'), true, 'keeps text during autohide fade-out');
+    assert.ok(!('--ytsc-tray-rise' in overlay.guide.style.props), 'travels back to rest with the caption');
+
+    // Shift+L held with the controls hidden: no scrub bar, so only the lip's height is needed.
+    overlay.traySlot.offsetHeight = 29;
+    overlay.render(trayChunk, 400, vi(true));
+    assert.equal(overlay.guide.classList.contains('ytsc-peeking'), true);
+    assert.equal(overlay.el.classList.contains('ytsc-peeking'), true);
+    assert.equal(px(overlay.el, '--ytsc-tray-lift'), 29);
+    assert.equal(trayBottom(), 40, 'opens at the resting position');
+
+    // Moving the mouse while peeking brings the scrub bar in under the same text.
+    player.classList.remove('ytp-autohide');
+    overlay.render(trayChunk, 400, vi(true));
+    assert.equal(trayBottom(), 70);
+
+    overlay.render(null);
+    assert.equal(overlay.guide.classList.contains('ytsc-has-tray'), false);
+    assert.equal(overlay.guide.classList.contains('ytsc-peeking'), false);
+    assert.equal(overlay.trayText.textContent, '');
+    assert.ok(!('--ytsc-tray-lift' in overlay.el.style.props));
+    assert.ok(!('--ytsc-tray-rise' in overlay.guide.style.props));
+  });
+});
+
+test('peeking tray leaves the caption at its usual height when the scrub bar is out of the way', () => {
+  withTray((overlay, { captionBottom, trayBottom }) => {
+    overlay.render(trayChunk, 0, vi());
+    assert.ok(!('--ytsc-tray-lift' in overlay.el.style.props), 'no lift beyond the 44px controls offset');
+    assert.equal(captionBottom() - trayBottom(), 29, 'the tray comes up to the caption instead');
+  }, { scrubBarTop: 0 });
+});
+
+test('peeking tray steps out around text wider than a short caption', () => {
+  withTray((overlay, { px }) => {
+    overlay.el.offsetWidth = 90;
+    overlay.render({ text: 'Right.', words: [{ text: 'Right.', startMs: 0 }] }, 0, vi());
+    const width = px(overlay.guide, 'width');
+    assert.ok(width > 200 && width < 300, `fits its 200px text rather than a fixed width (${width}px)`);
+    assert.equal(overlay.guide.style.props.height, '65px', 'still comes out from behind the middle of the pill');
+
+    // A few pixels wider than the caption would look like a mistake: make it a clear step.
+    overlay.el.offsetWidth = width - 4;
+    overlay.render(trayChunk, 0, vi());
+    assert.equal(px(overlay.guide, 'width'), width - 4 + 28);
+  });
+});
+
+test('peeking tray text stays smaller than the caption at every caption size', () => {
+  withTray((overlay, { px }) => {
+    for (const [caption, cap] of [[45, 36], [21.6, 17.28], [14, 12], [10, 8.6]]) {
+      overlay.el.style.setProperty('font-size', `${caption}px`);
+      overlay.render({ ...trayChunk }, 0, vi());
+      assert.equal(px(overlay.guide, '--ytsc-tray-font-cap'), cap);
+    }
+  });
+});
+
+test('peeking tray wraps to the caption width before growing wider than it', () => {
+  withTray((overlay, { px }) => {
+    // 400px of text: two lines inside the 360px pill's straight part if limited, else one wide line.
+    const limit = () => parseFloat(overlay.guide.style.props['--ytsc-tray-max']);
+    Object.defineProperties(overlay.trayText, {
+      offsetWidth: { get: () => Math.min(400, limit()) },
+      clientHeight: { get: () => 32 },
+      scrollHeight: { get: () => 16 * Math.ceil(400 / limit()) },
+    });
+    overlay.render(trayChunk, 0, vi());
+    assert.equal(overlay.guide.style.props.width, '360px', 'sides stay in line with the caption');
+
+    // A one-word caption can't hold it in two lines: grow instead of truncating.
+    overlay.el.offsetWidth = 90;
+    overlay.render({ ...trayChunk }, 0, vi());
+    assert.ok(px(overlay.guide, 'width') > 360);
+    assert.ok(overlay.trayText.scrollHeight <= 32, 'nothing is cut off');
+  });
+});
+
+test('peeking tray joins captions without a frosted panel in their own way', () => {
+  withTray((overlay) => {
+    overlay.render(trayChunk, 0, vi());
+    assert.equal(overlay.guide.style.props['--ytsc-tray-lip'], '29px');
+    assert.equal(overlay.guide.style.props['--ytsc-tray-caption-w'], '360px', 'what Boring cuts out behind its caption');
+    assert.equal(overlay.guide.style.props['--ytsc-tray-caption-h'], `${overlay.el.offsetHeight}px`, 'the contact shadow has the caption\'s own shape');
+    assert.match(overlay.guide.style.props['--ytsc-tray-caption-r'], /^\d+(\.\d+)?px$/);
+
+    overlay.guide.style.setProperty('--ytsc-tray-join', 'cradle');
+    overlay.render({ ...trayChunk }, 0, vi());
+    assert.equal(overlay.guide.style.props.width, '388px', 'Short: the sides pass beside the letters');
+  });
+  const css = fs.readFileSync(path.join(__dirname, '../src/content/styles.css'), 'utf8');
+  assert.match(css, /html\[data-ytsc-style="boring"\] #ytsc-guide\.ytsc-has-tray \.ytsc-guide-svg \{[^}]*mask:[^}]*--ytsc-tray-lip/);
+  assert.match(css, /\[data-ytsc-tiktok-window="off"\]\) #ytsc-guide \{\s*--ytsc-tray-join:\s*cradle/);
+  assert.doesNotMatch(css, /#ytsc-guide\.ytsc-has-tray \.ytsc-guide-inner::before[^{]*\{[^}]*background/, 'a translation keeps the guide\'s own light dotted surface');
+  assert.match(css, /#ytsc-guide \.ytsc-tray-slot \{[^}]*z-index:\s*1/, 'the text stays above the caption\'s contact shadow');
+});
+
+test('controls returning after a closed peek show the empty guide, not the old translation', () => {
+  withTray((overlay, { px }) => {
+    player.classList.add('ytp-autohide');
+    overlay.render(trayChunk, 0, vi(true));
+    overlay.render(trayChunk, 0);
+    assert.equal(overlay.guide.classList.contains('ytsc-has-tray'), true, 'keeps its text for the fade');
+
+    player.classList.remove('ytp-autohide');
+    overlay.render(trayChunk, 0);
+    assert.equal(overlay.guide.classList.contains('ytsc-has-tray'), false);
+    assert.equal(overlay.guide.attributes['data-ytsc-guide'], 'ready');
+    assert.equal(px(overlay.guide, 'height'), 68, 'back to the caption\'s own outline');
+  });
+});

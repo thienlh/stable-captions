@@ -9,6 +9,15 @@
   const GUIDE_FALLBACK_RADIUS = 8;
   const GUIDE_DOT_PITCH = 8;
   const GUIDE_STROKE_INSET = 1.5;
+  // Peeking translation tray (sizes in CSS px unless noted).
+  const TRAY_BAR_GAP = 8; // clear air between the tray and YouTube's scrub bar
+  const TRAY_SHOULDER = 14; // a tray wider than the caption steps out by at least this much per side
+  const TRAY_MIN_WRAP = 12; // em: don't wrap a translation narrower than this to match a tiny caption
+  const TRAY_LINE_RATIO = 0.048; // one-line tray's height as a share of the player's (styles.css: 0.02 × 2.38em)
+  const TRAY_FONT_RATIO = 0.8; // the translation never exceeds this share of the caption's font size...
+  const TRAY_FONT_LEGIBLE = 12; // ...except to stay readable under small captions,
+  const TRAY_FONT_RATIO_SMALL = 0.86; // where it may come this close
+  const TRAY_MAX_WIDTH_RATIO = 0.84; // of the player width, for sentences too long for two calm lines
   const SVG_NS = 'http://www.w3.org/2000/svg';
   // One-shot WAAPI keyframes for Shift+K/J feedback: no retained classes, timers, or animationend races.
   const NUDGE_KEYFRAMES = {
@@ -87,6 +96,12 @@
     return { lineCount: lines.length, maxWidth };
   }
 
+  /** How far a rounded corner of radius `r` cuts in from the side, `y` px above the edge. */
+  function cornerInset(r, y) {
+    if (!(r > 0) || y >= r) return 0;
+    return r - Math.sqrt(r * r - (r - y) * (r - y));
+  }
+
   // Keep emoji sequences intact and give only those glyphs the system emoji font.
   // The outer word span still owns timing, highlighting, and line wrapping.
   function paintWord(span, text) {
@@ -122,6 +137,11 @@
       this.guideInner = null;
       this.guideSvg = null;
       this.guideRect = null;
+      this.traySlot = null;
+      this.trayText = null;
+      this.tray = null; // { text, lang, peeking } | null
+      this._trayLiftPx = 0;
+      this._trayControls = false; // control-bar visibility the open tray was laid out for
       this.guideState = 'off'; // 'off' | 'pinned' | 'ready'
       this.nudgeAnims = [];
       this.chunk = null;
@@ -249,20 +269,23 @@
     /**
      * @param chunk  { text, words: [{ text, startMs }] } or null
      * @param timeMs playback time, used to highlight the active word (optional)
+     * @param tray   { text, lang, peeking } | null for the secondary peeking tray (optional)
      */
-    render(chunk, timeMs = null) {
+    render(chunk, timeMs = null, tray = null) {
       if (!this.el?.isConnected || !this.guide?.isConnected) this.mount();
       if (!chunk) {
         if (this.chunk) this.clear();
         return;
       }
-      if (chunk !== this.chunk) this._paint(chunk);
+      const changedChunk = chunk !== this.chunk;
+      if (changedChunk) this._paint(chunk);
       const nextUntimed = timeMs == null;
       if (nextUntimed !== this.untimed) {
         this.untimed = nextUntimed;
         this.el.classList.toggle('ytsc-untimed', nextUntimed);
       }
       if (timeMs != null) this._highlight(timeMs);
+      this._setTray(tray, changedChunk);
     }
 
     /**
@@ -327,11 +350,17 @@
       this.spans = [];
       this.activeIndex = -1;
       this.untimed = null;
+      this.tray = null;
       this._guideFrameKey = '';
       if (this.textEl) this.textEl.textContent = '';
+      if (this.trayText) this.trayText.textContent = '';
       this._clearFittedWidth();
+      this._setOverlayTrayLift(0);
+      this.guide?.style.removeProperty('--ytsc-tray-rise');
+      this.guide?.style.removeProperty('--ytsc-tray-lip');
+      this.guide?.classList.remove('ytsc-has-tray', 'ytsc-peeking');
       if (this.el) {
-        this.el.classList.remove('ytsc-visible', 'ytsc-fresh');
+        this.el.classList.remove('ytsc-visible', 'ytsc-fresh', 'ytsc-peeking');
       }
       this._setGuideState('off');
       this.glass?.kick(); // shrinks away
@@ -372,6 +401,10 @@
       this.guideInner = null;
       this.guideSvg = null;
       this.guideRect = null;
+      this.traySlot = null;
+      this.trayText = null;
+      this.tray = null;
+      this._trayLiftPx = 0;
       this._guideFrameKey = '';
       this.untimed = null;
       this.el?.remove();
@@ -421,11 +454,21 @@
       rect.setAttribute('class', 'ytsc-guide-border');
       svg.appendChild(rect);
 
+      const traySlot = document.createElement('div');
+      traySlot.className = 'ytsc-tray-slot';
+      const trayText = document.createElement('span');
+      trayText.className = 'ytsc-tray-text';
+      trayText.setAttribute('dir', 'auto');
+      traySlot.appendChild(trayText);
+
       inner.appendChild(svg);
+      inner.appendChild(traySlot);
       this.guide.appendChild(inner);
       this.guideInner = inner;
       this.guideSvg = svg;
       this.guideRect = rect;
+      this.traySlot = traySlot;
+      this.trayText = trayText;
     }
 
     _setGuideState(state) {
@@ -434,9 +477,58 @@
       if (state !== 'ready') this._cancelNudge();
     }
 
-    _guideShowing() {
+    _controlsVisible() {
       const player = this.el?.parentNode;
-      return Boolean(player && !player.classList?.contains('ytp-autohide') && this.guideState === 'ready');
+      return Boolean(player && !player.classList?.contains('ytp-autohide'));
+    }
+
+    _guideShowing() {
+      if (!this.el?.parentNode || this.guideState !== 'ready') return false;
+      return this._controlsVisible() || Boolean(this.tray?.peeking);
+    }
+
+    _setOverlayTrayLift(px) {
+      const rounded = Math.max(0, Math.round(px));
+      if (rounded === this._trayLiftPx) return;
+      this._trayLiftPx = rounded;
+      if (!this.el) return;
+      if (rounded > 0) this.el.style.setProperty('--ytsc-tray-lift', `${rounded}px`);
+      else this.el.style.removeProperty('--ytsc-tray-lift');
+      this.glass?.kick();
+    }
+
+    /**
+     * Updates the secondary translation shown inside the peeking tray (#ytsc-guide).
+     * When hiding while controls are autohidden, keeps the previous translation
+     * populated so the close fade tucks smoothly behind the descending caption.
+     */
+    _setTray(tray, forceSync = false) {
+      const nextText = typeof tray?.text === 'string' ? tray.text : '';
+      const nextLang = typeof tray?.lang === 'string' ? tray.lang : '';
+      const nextPeeking = Boolean(tray?.peeking);
+      const prev = this.tray;
+      // Controls sliding in under an already open tray (peeking, then moving the mouse)
+      // bring the scrub bar with them, so the same text needs a new layout. They would also
+      // reveal a closed tray again, which keeps its old text for the fade: empty it then.
+      const holdsText = Boolean(nextText || nextPeeking || this.guide?.classList.contains('ytsc-has-tray'));
+      const controls = holdsText && this._controlsVisible();
+      const unchanged = !forceSync && controls === this._trayControls &&
+        (prev?.text || '') === nextText &&
+        (prev?.lang || '') === nextLang &&
+        Boolean(prev?.peeking) === nextPeeking;
+      if (unchanged) return;
+      this._trayControls = controls;
+      this.tray = (nextText || nextPeeking)
+        ? { text: nextText, lang: nextLang, peeking: nextPeeking }
+        : null;
+      if (this.trayText && nextText) {
+        if (this.trayText.textContent !== nextText) this.trayText.textContent = nextText;
+        if (nextLang) this.trayText.setAttribute('lang', nextLang);
+        else this.trayText.removeAttribute?.('lang');
+      }
+      this.guide?.classList.toggle('ytsc-peeking', nextPeeking);
+      this.el?.classList.toggle('ytsc-peeking', nextPeeking);
+      this._syncGuide();
     }
 
     _cancelNudge() {
@@ -541,39 +633,156 @@
       this._clearFittedWidth();
     }
 
+    /** Height of the scrub bar's top edge above the player's bottom, or 0 when there is none. */
+    _scrubBarTop(player) {
+      const bar = player?.querySelector?.('.ytp-progress-bar-container');
+      if (!bar?.getBoundingClientRect || !player.getBoundingClientRect) return 0;
+      const rect = bar.getBoundingClientRect();
+      if (!rect.height) return 0;
+      const top = player.getBoundingClientRect().bottom - rect.top;
+      // Ignore a bar parked elsewhere (e.g. scrolled away with fullscreen's video grid).
+      return top > 0 && top < player.clientHeight / 2 ? top : 0;
+    }
+
     /**
-     * Sizes the resting-position guide to the current caption box and marks
-     * whether showing the controls actually moves the caption up from rest
-     * (it stays hidden if the caption is already pinned to the top edge).
+     * Wraps the translation to the caption's own width, so the tray continues the pill's
+     * sides. Only a sentence that needs more than two such lines gets a wider tray.
+     */
+    _measureTray(player, captionFont, captionW, captionR) {
+      const { guide, traySlot, trayText } = this;
+      if (captionFont > 0) {
+        const cap = Math.max(captionFont * TRAY_FONT_RATIO, Math.min(TRAY_FONT_LEGIBLE, captionFont * TRAY_FONT_RATIO_SMALL));
+        guide.style.setProperty('--ytsc-tray-font-cap', `${cap.toFixed(2)}px`);
+      }
+      const padBottom = parseFloat(getComputedStyle(traySlot).getPropertyValue('padding-bottom')) || 0;
+      const font = parseFloat(getComputedStyle(trayText).getPropertyValue('font-size')) || 12;
+      // Side padding that keeps the last line out of the tray's corner curves.
+      const padX = Math.max(font, cornerInset(captionR, padBottom) + font * 0.6);
+      const max = Math.round((player.clientWidth || 640) * TRAY_MAX_WIDTH_RATIO);
+      const own = Math.max(Math.floor(captionW - padX * 2), Math.round(font * TRAY_MIN_WRAP));
+      for (const limit of [own, Math.round(font * 30), max]) {
+        guide.style.setProperty('--ytsc-tray-max', `${Math.min(limit, max)}px`);
+        const overflows = trayText.scrollHeight > trayText.clientHeight + 1
+          || trayText.scrollWidth > trayText.clientWidth + 1;
+        if (!overflows) break;
+      }
+      // Balanced lines leave a max-content box at its max-width: use the widest line. Client
+      // rects include the opening spring's scale, offsetWidth doesn't.
+      let textW = trayText.offsetWidth || 0;
+      if (typeof document.createRange === 'function' && textW && trayText.getBoundingClientRect) {
+        const scale = trayText.getBoundingClientRect().width / textW || 1;
+        const { maxWidth } = measureLines(traySlot);
+        if (maxWidth) textW = Math.min(textW, Math.ceil(maxWidth / scale));
+      }
+      return { needed: Math.ceil(textW + padX * 2), lip: traySlot.offsetHeight || 0 };
+    }
+
+    /**
+     * Sizes the resting-position guide to the current caption box and marks whether showing
+     * the controls actually moves the caption up from rest (it stays hidden if the caption is
+     * already pinned to the top edge). With a translation, the guide becomes a tray that hugs
+     * the caption's lower edge, see _syncTray.
      */
     _syncGuide() {
       if (!this.guide || !this.el) return;
       if (!this.chunk || !this.el.classList.contains('ytsc-visible')) {
+        this._setOverlayTrayLift(0);
         this._setGuideState('off');
         return;
       }
       const width = this.el.offsetWidth;
       const height = this.el.offsetHeight;
-      const playerH = this.el.parentNode?.clientHeight || 0;
+      const player = this.el.parentNode;
+      const playerH = player?.clientHeight || 0;
       if (!width || !height || !playerH) {
+        this._setOverlayTrayLift(0);
         this._setGuideState('off');
         return;
       }
+      const trayOpen = this._controlsVisible() || Boolean(this.tray?.peeking);
+      const hasTrayText = Boolean(this.tray?.text);
+      // Closing: send caption and tray back to the resting position together. The tray keeps
+      // its text and shape, so it slides in behind the caption while it fades.
+      if (!hasTrayText && !trayOpen && this.guide.classList.contains('ytsc-has-tray')) {
+        this._setOverlayTrayLift(0);
+        this.guide.style.removeProperty('--ytsc-tray-rise');
+        return;
+      }
+
       const style = getComputedStyle(this.el);
       const ratio = parseFloat(style.getPropertyValue('--ytsc-bottom-ratio')) || 0;
-      const top = height - playerH + EDGE_INSET;
-      const base = -(ratio + this.lift * LIFT_STEP_RATIO) * playerH;
-      const restY = Math.max(top, Math.min(-EDGE_INSET, base));
-      const controlsY = Math.max(top, Math.min(-EDGE_INSET - CONTROLS_OFFSET, base - CONTROLS_OFFSET));
-      const shifted = restY - controlsY > 1;
-      this.guide.style.setProperty('width', `${width}px`);
-      this.guide.style.setProperty('height', `${height}px`);
+      const base = (ratio + this.lift * LIFT_STEP_RATIO) * playerH;
+      // Height of a box's bottom edge above the player's, clamped like styles.css does.
+      const restFor = (boxH) => Math.min(playerH - boxH - EDGE_INSET, Math.max(EDGE_INSET, base));
       const radius = style.getPropertyValue('border-radius');
       const radiusPx = parseFloat(radius) > 0 ? parseFloat(radius) : GUIDE_FALLBACK_RADIUS;
+      const box = { width, height, radiusPx, rest: restFor(height), maxBottom: playerH - height - EDGE_INSET };
+
+      if (hasTrayText && trayOpen) {
+        this._syncTray(player, box, restFor, parseFloat(style.getPropertyValue('font-size')) || 0);
+        return;
+      }
+
+      this.guide.classList.remove('ytsc-has-tray');
+      this.guide.style.removeProperty('--ytsc-tray-rise');
       if (parseFloat(radius) > 0) this.guide.style.setProperty('border-radius', radius);
       else this.guide.style.removeProperty('border-radius');
-      this._syncGuideFrame(width, height, radiusPx);
+      const lifted = Math.min(box.maxBottom, box.rest + CONTROLS_OFFSET);
+      const shifted = lifted - box.rest > 1;
+      // Held Shift+L before the translation arrived: already make room for a line of it.
+      const room = Math.min(57, Math.max(29, playerH * TRAY_LINE_RATIO));
+      this._setOverlayTrayLift(shifted && this.tray?.peeking && !this._controlsVisible() ? room : 0);
+      this._setGuideBox(width, height, radiusPx);
       this._setGuideState(shifted ? 'ready' : 'pinned');
+    }
+
+    /**
+     * Lays out the translation tray: snug around its text, tucked under the caption, and
+     * clear of YouTube's scrub bar, which paints above the captions and would strike the
+     * text through. The caption only rises beyond its usual clearance when that needs it.
+     */
+    _syncTray(player, box, restFor, captionFont) {
+      const { guide } = this;
+      guide.classList.add('ytsc-has-tray');
+      const captionR = Math.min(box.radiusPx, box.height / 2);
+      const { needed, lip } = this._measureTray(player, captionFont, box.width, captionR);
+      // Short without a background cradles its bare letters, with the outline kept clear of
+      // them (set in styles.css).
+      const cradle = getComputedStyle(guide).getPropertyValue('--ytsc-tray-join').trim() === 'cradle';
+
+      // The caption's silhouette, drawn on downwards: same width and corners, starting from
+      // behind its middle. Where the text can't fit inside that, a clear step wider.
+      let { width } = box;
+      if (cradle || needed > width) width = Math.max(needed, width + TRAY_SHOULDER * 2);
+      const tuck = Math.max(captionR + 2, Math.min(box.height / 2, lip));
+      const height = Math.round(lip + tuck);
+      const radius = Math.min(captionR, height / 2);
+
+      const controls = this._controlsVisible();
+      let bottom = box.rest + lip;
+      if (controls) {
+        const floor = Math.max(EDGE_INSET, this._scrubBarTop(player) + TRAY_BAR_GAP);
+        bottom = Math.max(box.rest + CONTROLS_OFFSET, floor + lip);
+      }
+      const lift = Math.ceil(bottom - box.rest);
+      const captionBottom = Math.min(box.maxBottom, box.rest + lift);
+      const trayBottom = captionBottom - lip;
+
+      this._setOverlayTrayLift(controls && lift <= CONTROLS_OFFSET ? 0 : lift);
+      guide.style.setProperty('--ytsc-tray-rise', `${Math.round(trayBottom - restFor(height))}px`);
+      guide.style.setProperty('--ytsc-tray-lip', `${lip}px`);
+      guide.style.setProperty('--ytsc-tray-caption-w', `${box.width}px`);
+      guide.style.setProperty('--ytsc-tray-caption-h', `${box.height}px`);
+      guide.style.setProperty('--ytsc-tray-caption-r', `${captionR}px`);
+      guide.style.setProperty('border-radius', `${radius}px`);
+      this._setGuideBox(width, height, radius);
+      this._setGuideState('ready');
+    }
+
+    _setGuideBox(width, height, radiusPx) {
+      this.guide.style.setProperty('width', `${width}px`);
+      this.guide.style.setProperty('height', `${height}px`);
+      this._syncGuideFrame(width, height, radiusPx);
     }
 
     /**

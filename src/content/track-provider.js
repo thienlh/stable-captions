@@ -340,6 +340,41 @@
       return u.toString();
     }
 
+    /**
+     * Builds a json3 URL for a secondary track, reusing YouTube's live `pot` and
+     * client signing parameters from the player's tapped URL when available so
+     * YouTube's timedtext gate does not return an empty body.
+     */
+    static secondaryUrl(selection, signedUrl = null) {
+      const base = selection?.track?.baseUrl;
+      if (!base) return null;
+      const origin = globalThis.location?.href || 'https://www.youtube.com/';
+      const target = new URL(base, origin);
+      if (signedUrl) {
+        try {
+          const signed = new URL(signedUrl, origin);
+          const sameSource = TrackProvider.normalizeLanguage(signed.searchParams.get('lang')) ===
+              TrackProvider.normalizeLanguage(selection.track.languageCode) &&
+            (signed.searchParams.get('kind') || '') === (selection.track.kind || '') &&
+            (!signed.searchParams.get('v') || signed.searchParams.get('v') === target.searchParams.get('v'));
+          if (sameSource) {
+            if (selection.translationLanguage) signed.searchParams.set('tlang', selection.translationLanguage);
+            else signed.searchParams.delete('tlang');
+            signed.searchParams.set('fmt', 'json3');
+            return signed.toString();
+          }
+          for (const param of TrackProvider.SIGNED_SESSION_PARAMS) {
+            const val = signed.searchParams.get(param);
+            if (val && !target.searchParams.has(param)) target.searchParams.set(param, val);
+          }
+        } catch { /* fall back to track baseUrl */ }
+      }
+      if (selection.translationLanguage) target.searchParams.set('tlang', selection.translationLanguage);
+      else target.searchParams.delete('tlang');
+      target.searchParams.set('fmt', 'json3');
+      return target.toString();
+    }
+
     async fetchUrl(url, fmt = 'json3', { signal } = {}) {
       // ytscOwn: tells timedtext-tap.js not to re-publish our own requests.
       const init = signal ? { credentials: 'include', ytscOwn: true, signal } : { credentials: 'include', ytscOwn: true };
@@ -361,6 +396,10 @@
   TrackProvider.REGION_SCRIPTS = {
     zh: { tw: 'hant', hk: 'hant', mo: 'hant', cn: 'hans', sg: 'hans', my: 'hans' },
   };
+  /** Player session/proof-of-origin params copied from a signed tap onto another track's baseUrl. */
+  TrackProvider.SIGNED_SESSION_PARAMS = [
+    'pot', 'potc', 'c', 'cver', 'cbr', 'cbrver', 'cplayer', 'cos', 'cosver', 'xorb', 'xobt', 'xovt',
+  ];
 
   globalThis.YTSC = Object.assign(globalThis.YTSC || {}, { TrackProvider });
 })();
