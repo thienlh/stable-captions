@@ -11,6 +11,9 @@
   };
   const CompactWords = loadDep('CompactWords', '../core/compact-timeline.js');
   const CompactCues = loadDep('CompactCues', '../core/compact-timeline.js');
+  const SecondaryTimeline = loadDep('SecondaryTimeline', '../core/secondary-timeline.js');
+
+  const SECONDARY_RETRY_MS = 500; // how often to look for this video's tracks while none are listed
 
   /**
    * Composition root: wires provider/tap -> parser -> chunker -> lookup -> overlay,
@@ -40,6 +43,7 @@
       disfluency,
       normalizer,
       lookup,
+      secondaryTimeline,
       overlay,
       tapCache,
       language,
@@ -57,6 +61,7 @@
         ? new NS.CaptionNormalizer()
         : { normalize: (words) => words });
       this.lookup = lookup || new NS.CueLookup();
+      this.secondaryTimeline = secondaryTimeline || (SecondaryTimeline ? new SecondaryTimeline() : null);
       this.overlay = overlay || new NS.CaptionOverlay();
       this.tapCache = tapCache || new TapCache();
       this.language = language || new LanguageSwitcher({
@@ -107,7 +112,25 @@
       this.tapAbort = null;
       this.ccObserver = null;
       this.ccTarget = null;
+      this.controlsObserver = null;
+      this.controlsTarget = null;
       this.lastStyle = null;
+      // Dual-language peeking tray: lazy-loaded per video, shown when controls show
+      // (pause / hover) or while holding Shift+L.
+      this.secondaryCache = new Map();
+      this.secondaryAbort = null;
+      this.secondaryPendingKey = null;
+      this.secondaryVideoId = null; // the video the cache above belongs to
+      this.secondaryTapsChecked = false;
+      this._secondaryPlanKey = '';
+      this._secondaryPlan = null;
+      this._secondaryRetryAt = 0;
+      this.peeking = false;
+      this.peekHoldMs = 220;
+      this.pauseGraceMs = 1500;
+      this.shiftLDown = false;
+      this.shiftLHeld = false;
+      this.shiftLTimer = 0;
       // Caption position (Shift+K up / Shift+J down, vim-style): for the current video only, never stored.
       this.liftVideoId = null;
       this.liftSteps = 0;
@@ -131,7 +154,10 @@
     set captionChoiceAt(value) { this.language.captionChoiceAt = value; }
 
     tapFor(videoId) { return this.tapCache.latestFor(videoId); }
-    rememberTap(entry) { this.tapCache.remember(entry); }
+    rememberTap(entry) {
+      this.tapCache.remember(entry);
+      this.secondaryTapsChecked = false;
+    }
     pruneTapCache(videoId) { this.tapCache.prune(videoId); }
     clearTapCache() { this.tapCache.clear(); }
     cachedTap(selection) {
@@ -166,6 +192,8 @@
         this.onLanguageKey(e);
         this.onPositionKey(e);
       }, true);
+      window.addEventListener('keyup', (e) => this.onLanguageKeyUp(e), true);
+      window.addEventListener('blur', () => this.cancelLanguageHold());
       // Capture runs before YouTube's own menu handler, so a caption click is armed
       // before the player applies the track.
       window.addEventListener('click', (e) => this.onCaptionMenuEvent(e), true);
@@ -188,10 +216,17 @@
           else this.overlay.clearIntro?.();
         }
         if (styleChanged || changed('data-ytsc-clean') || changed('data-ytsc-clean-strict')) this.rechunk();
+        if (changed('data-ytsc-dual-tray') || changed('data-ytsc-learned-language')) {
+          this.invalidateSecondaryPlan();
+          this.renderNow();
+        }
         if (styleChanged && style === 'tiktok') this.overlay.flushIntro?.();
       }).observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ['data-ytsc-enabled', 'data-ytsc-clean', 'data-ytsc-clean-strict', 'data-ytsc-style'],
+        attributeFilter: [
+          'data-ytsc-enabled', 'data-ytsc-clean', 'data-ytsc-clean-strict',
+          'data-ytsc-style', 'data-ytsc-dual-tray', 'data-ytsc-learned-language',
+        ],
       });
       // Settings shortcuts in the isolated world ask overlay.js to show toasts here.
       document.addEventListener('ytsc:toast', (e) => {
@@ -201,6 +236,7 @@
         } catch { /* ignore malformed toast */ }
       });
       this.observeCcButton();
+      this.observePlayerControls();
       this.reload();
     }
 
@@ -228,6 +264,209 @@
     disconnectCcObserver() {
       this.ccObserver?.disconnect();
       this.ccTarget = null;
+      this.controlsObserver?.disconnect();
+      this.controlsTarget = null;
+    }
+
+    /**
+     * Watches YouTube's control-bar visibility (`ytp-autohide`) so showing controls
+     * (on pause or hover) triggers the peeking translation tray and repaints.
+     */
+    observePlayerControls() {
+      if (typeof MutationObserver === 'undefined') return;
+      const target = document.querySelector('.html5-video-player');
+      if (!target || target === this.controlsTarget) return;
+      if (!this.controlsObserver) {
+        this.controlsObserver = new MutationObserver(() => {
+          if (this.mode !== 'timeline') return;
+          this.renderNow();
+        });
+      }
+      this.controlsObserver.disconnect();
+      this.controlsObserver.observe(target, { attributes: true, attributeFilter: ['class'] });
+      this.controlsTarget = target;
+    }
+
+    dualTrayEnabled() {
+      const value = globalThis.document?.documentElement?.dataset?.ytscDualTray;
+      return value !== 'false';
+    }
+
+    controlsVisible() {
+      const player = this.controlsTarget?.isConnected
+        ? this.controlsTarget
+        : (this.playerEl?.isConnected ? this.playerEl : globalThis.document?.querySelector?.('.html5-video-player'));
+      return Boolean(player && !player.classList?.contains('ytp-autohide'));
+    }
+
+    wantsSecondaryTray() {
+      if (this.mode !== 'timeline' || !this.captionsEnabled() || this.adShowing()) return false;
+      if (this.peeking) return true;
+      return this.dualTrayEnabled() && (this.controlsVisible() || Boolean(this.video?.paused));
+    }
+
+    invalidateSecondaryPlan() {
+      this._secondaryPlanKey = '';
+      this._secondaryPlan = null;
+      this._secondaryRetryAt = 0;
+    }
+
+    clearSecondaryCache() {
+      this.secondaryAbort?.abort();
+      this.secondaryAbort = null;
+      this.secondaryPendingKey = null;
+      this.secondaryCache.clear();
+      this.invalidateSecondaryPlan();
+    }
+
+    buildSecondarySegments(words, url) {
+      if (!this.secondaryTimeline || !words?.length) return [];
+      const { TrackProvider } = globalThis.YTSC;
+      const language = TrackProvider?.languageFromUrl(url) || '';
+      const translated = Boolean(TrackProvider?.isAutoTranslatedUrl?.(url));
+      let source = words;
+      if (this.cleanEnabled()) {
+        source = this.disfluency.clean(source, this.cleanOptions(language));
+        if (TrackProvider?.isAutoCaptionUrl?.(url)) {
+          source = this.normalizer.normalize(source, { language, translated });
+        }
+      }
+      return this.secondaryTimeline.build(source);
+    }
+
+    resolveSecondaryPlan() {
+      if (!this.secondaryTimeline || !this.language?.planSecondary) return null;
+      const videoId = this.currentVideoId();
+      // A tap can install the next video's captions before load() resets anything.
+      if (videoId !== this.secondaryVideoId) {
+        this.clearSecondaryCache();
+        this.secondaryVideoId = videoId;
+      }
+      const key = `${videoId || ''}|${this.loadedUrl || ''}|${this.learnedCaptionLanguage()}|${this.activeCaptionLanguage || ''}`;
+      if (key === this._secondaryPlanKey) return this._secondaryPlan;
+      if (Date.now() < this._secondaryRetryAt) return null;
+      const { TrackProvider } = globalThis.YTSC;
+      const found = this.provider.getTracksWithSource
+        ? this.provider.getTracksWithSource()
+        : { tracks: this.provider.getTracks?.() || [], translationLanguages: [] };
+      // While navigating, the player lists no tracks yet, or still the previous video's;
+      // the captions on screen can be the previous video's too. Not an answer to keep.
+      const tracks = (found.tracks || []).filter((track) => TrackProvider.sameVideo(track, videoId));
+      if (!tracks.length || !TrackProvider.sameVideo({ baseUrl: this.loadedUrl }, videoId)) {
+        this._secondaryRetryAt = Date.now() + SECONDARY_RETRY_MS; // renders ask every frame
+        return null;
+      }
+      this._secondaryPlanKey = key;
+      this.secondaryTapsChecked = false;
+      this._secondaryPlan = this.language.planSecondary({ ...found, tracks });
+      return this._secondaryPlan;
+    }
+
+    ensureSecondaryLoaded({ explicit = false } = {}) {
+      if (this.mode !== 'timeline' || !this.switchedOn() || !this.captionsEnabled()) return null;
+      const plan = this.resolveSecondaryPlan();
+      if (!plan) return null;
+      const known = this.secondaryCache.get(plan.key);
+      if (known) return known;
+
+      // Reuse already-tapped words (e.g. after a previous Shift+L toggle) with zero network
+      // cost, also when our own request failed before. Once per plan or new tap, not per frame.
+      if (!this.secondaryTapsChecked) {
+        this.secondaryTapsChecked = true;
+        const cachedTap = this.cachedTap(plan.selection);
+        const loaded = cachedTap && this._loadSecondaryFromTap(plan, cachedTap);
+        if (loaded) return loaded;
+      }
+      if (this.secondaryCache.has(plan.key)) return null; // failed before: don't ask again
+
+      if (this.secondaryPendingKey === plan.key) return null;
+      const { TrackProvider } = globalThis.YTSC;
+      const requestUrl = TrackProvider?.secondaryUrl?.(plan.selection, this.loadedUrl);
+      if (!requestUrl) {
+        this.secondaryCache.set(plan.key, null);
+        return null;
+      }
+
+      const videoId = this.currentVideoId();
+      this.secondaryAbort?.abort();
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      this.secondaryAbort = controller;
+      this.secondaryPendingKey = plan.key;
+
+      void this.provider.fetchUrl(
+        requestUrl,
+        'json3',
+        controller ? { signal: controller.signal } : undefined
+      ).then((payload) => {
+        if (this.secondaryAbort === controller) this.secondaryAbort = null;
+        if (this.secondaryPendingKey !== plan.key || videoId !== this.currentVideoId() || this.mode !== 'timeline') return;
+        this.secondaryPendingKey = null;
+        const rawWords = this.parser.parseWords(payload, {
+          asr: TrackProvider.isAsrUrl(requestUrl),
+          translated: TrackProvider.isAutoTranslatedUrl(requestUrl),
+        });
+        if (!rawWords.length) {
+          this.secondaryCache.set(plan.key, null);
+          return;
+        }
+        const packedWords = CompactWords ? CompactWords.from(rawWords) : rawWords;
+        const segments = this.buildSecondarySegments(rawWords, requestUrl);
+        this.secondaryCache.set(plan.key, {
+          words: packedWords,
+          segments,
+          language: plan.language,
+          url: requestUrl,
+        });
+        this.renderNow();
+      }).catch((err) => {
+        if (this.secondaryAbort === controller) this.secondaryAbort = null;
+        if (controller?.signal?.aborted) return;
+        if (this.secondaryPendingKey === plan.key) this.secondaryPendingKey = null;
+        if (videoId === this.currentVideoId()) this.secondaryCache.set(plan.key, null);
+        this.log(`[ytsc] secondary captions unavailable: ${err?.message || err}`);
+        if (explicit && this.peeking) this.showToast(`${plan.name} captions unavailable`);
+      });
+      return null;
+    }
+
+    _loadSecondaryFromTap(plan, tapEntry) {
+      const { TrackProvider } = globalThis.YTSC;
+      let rawWords = null;
+      let packedWords = null;
+      if (CompactWords && tapEntry.words instanceof CompactWords) {
+        packedWords = tapEntry.words;
+        rawWords = tapEntry.words.toArray();
+      } else if (tapEntry.body) {
+        try {
+          const payload = JSON.parse(tapEntry.body);
+          rawWords = this.parser.parseWords(payload, {
+            asr: TrackProvider.isAsrUrl(tapEntry.url),
+            translated: TrackProvider.isAutoTranslatedUrl(tapEntry.url),
+          });
+          if (rawWords.length) packedWords = CompactWords ? CompactWords.from(rawWords) : rawWords;
+        } catch {
+          return null;
+        }
+      }
+      if (!rawWords?.length) return null;
+      const segments = this.buildSecondarySegments(rawWords, tapEntry.url);
+      const entry = { words: packedWords, segments, language: plan.language, url: tapEntry.url };
+      this.secondaryCache.set(plan.key, entry);
+      return entry;
+    }
+
+    resolveSecondaryTray(cue, timeMs) {
+      if (!cue || !this.wantsSecondaryTray()) return null;
+      const entry = this.ensureSecondaryLoaded();
+      const matched = entry?.segments?.length
+        ? this.secondaryTimeline.match(entry.segments, cue, timeMs)
+        : null;
+      if (matched?.text) {
+        // YouTube also fades its controls out while paused: hold the tray open without them.
+        const pausedAlone = Boolean(this.video?.paused) && !this.controlsVisible();
+        return { text: matched.text, lang: entry.language, peeking: this.peeking || pausedAlone };
+      }
+      return this.peeking ? { text: '', lang: '', peeking: true } : null;
     }
 
     onMediaEvent(e) {
@@ -236,6 +475,7 @@
       this.video = e.target;
       this.overlay.mount(); // re-homes the overlay if YouTube rebuilt the player
       this.observeCcButton();
+      this.observePlayerControls();
       this.live?.observe();
       this.renderNow();
     }
@@ -295,6 +535,14 @@
       this.cues = chunks.length && CompactCues
         ? CompactCues.from(chunks, sourceWords, CompactWords && this.words instanceof CompactWords ? this.words : null)
         : chunks;
+      for (const [key, entry] of this.secondaryCache) {
+        if (!entry?.words) continue;
+        const secWords = typeof entry.words.toArray === 'function' ? entry.words.toArray() : entry.words;
+        this.secondaryCache.set(key, {
+          ...entry,
+          segments: this.buildSecondarySegments(secWords, entry.url),
+        });
+      }
       // Cleaning can leave no cues at all (a "[Music]"-only track): take the last one down.
       if (!this.cues.length) this.overlay.render(null);
       this.renderNow();
@@ -490,6 +738,7 @@
       this.cues = packedCues;
       this.noteLoadedCaption(url, source);
       this.loadedUrl = url;
+      this.invalidateSecondaryPlan();
       this.log(`[ytsc] ${chunks.length} chunks (${label})`);
       this.overlay.mount();
       this.attachVideo();
@@ -589,12 +838,66 @@
     // ---- Keyboard shortcuts & position ----
 
     onLanguageKey(e) {
-      if (e.key !== 'L' || !e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+      if ((e.code !== 'KeyL' && e.key !== 'L') || !e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
       if (this._isTyping(e.target)) return;
       if ((this.mode !== 'timeline' && this.mode !== 'live') || !this.captionsEnabled()) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      void this.toggleCaptionLanguage();
+      if (e.repeat || this.shiftLDown) return;
+      this.shiftLDown = true;
+      this.shiftLHeld = false;
+      clearTimeout(this.shiftLTimer);
+      this.shiftLTimer = setTimeout(() => {
+        if (!this.shiftLDown) return;
+        this.shiftLHeld = true;
+        this.startPeeking();
+      }, this.peekHoldMs);
+    }
+
+    onLanguageKeyUp(e) {
+      if (!this.shiftLDown) return;
+      if (e.code !== 'KeyL' && e.key !== 'L' && e.key !== 'l' && e.key !== 'Shift') return;
+      clearTimeout(this.shiftLTimer);
+      this.shiftLTimer = 0;
+      const wasHeld = this.shiftLHeld;
+      this.shiftLDown = false;
+      this.shiftLHeld = false;
+      if (wasHeld) this.stopPeeking();
+      else void this.toggleCaptionLanguage();
+    }
+
+    cancelLanguageHold() {
+      clearTimeout(this.shiftLTimer);
+      this.shiftLTimer = 0;
+      this.shiftLDown = false;
+      this.shiftLHeld = false;
+      this.stopPeeking();
+    }
+
+    startPeeking() {
+      if (this.peeking || this.mode !== 'timeline' || !this.captionsEnabled()) return;
+      this.peeking = true;
+      this.invalidateSecondaryPlan(); // an explicit ask never waits for the next retry
+      const plan = this.resolveSecondaryPlan();
+      if (!plan) {
+        const found = this.provider.getTracksWithSource
+          ? this.provider.getTracksWithSource()
+          : { tracks: this.provider.getTracks?.() || [], translationLanguages: [] };
+        const toggle = this.language.planToggle?.(found);
+        if (toggle?.error) this.showToast(toggle.error);
+        else if (toggle?.alreadyShowing || this.language.showsLanguageOf(toggle?.selection)) {
+          this.showToast(`Already in ${toggle.name}`);
+        }
+      } else {
+        this.ensureSecondaryLoaded({ explicit: true });
+      }
+      this.renderNow();
+    }
+
+    stopPeeking() {
+      if (!this.peeking) return;
+      this.peeking = false;
+      this.renderNow();
     }
 
     onPositionKey(e) {
@@ -691,6 +994,7 @@
       // Already showing this video, or a Shift+L switch for it brings its own
       // captions (live until they load): a load now would show the language left.
       if (id === this.videoId && (this.mode === 'timeline' || this.pendingSelection?.videoId === id)) {
+        this.invalidateSecondaryPlan(); // the tracks are known now
         this.attachVideo();
         return;
       }
@@ -702,6 +1006,7 @@
       this.mode = 'loading';
       if (this.videoId !== videoId) {
         this.language.resetForVideo();
+        this.clearSecondaryCache();
         this.settlePending(false);
         this.pruneTapCache(videoId);
         this.tapSeq++; // a tap load from an earlier visit must not land on this one
@@ -787,6 +1092,7 @@
     attachVideo() {
       this.video = document.querySelector('video.html5-main-video');
       this.observeCcButton();
+      this.observePlayerControls();
       this.renderNow();
     }
 
@@ -811,8 +1117,20 @@
         if (!this.video) return;
         const timeMs = this.video.currentTime * 1000;
         // An ad plays in the same <video>, so its clock is not the video's.
-        const cue = this.captionsEnabled() && !this.adShowing() ? this.lookup.atTime(this.cues, timeMs) : null;
-        this.overlay.render(cue, timeMs);
+        const show = this.captionsEnabled() && !this.adShowing();
+        let cue = show ? this.lookup.atTime(this.cues, timeMs) : null;
+        let highlightMs = timeMs;
+        // Pausing a beat after a phrase ends holds that phrase + its tray translation.
+        if (!cue && show && this.video.paused && this.pauseGraceMs > 0) {
+          const recent = this.lookup.recentBefore?.(this.cues, timeMs, this.pauseGraceMs) || null;
+          if (recent) {
+            cue = recent;
+            highlightMs = recent.words?.at(-1)?.startMs ?? timeMs;
+          }
+        }
+        const tray = cue ? this.resolveSecondaryTray(cue, highlightMs) : null;
+        if (tray) this.overlay.render(cue, highlightMs, tray);
+        else this.overlay.render(cue, highlightMs);
         if (!this.video.paused) this.raf = requestAnimationFrame(tick);
       };
       tick();
@@ -879,8 +1197,17 @@
     stop() {
       cancelAnimationFrame(this.raf);
       this.raf = 0;
+      clearTimeout(this.shiftLTimer);
+      this.shiftLTimer = 0;
+      this.shiftLDown = false;
+      this.shiftLHeld = false;
+      this.peeking = false;
       this.fetchAbort?.abort();
       this.fetchAbort = null;
+      this.secondaryAbort?.abort();
+      this.secondaryAbort = null;
+      this.secondaryPendingKey = null;
+      this.invalidateSecondaryPlan();
       this.lookup?.reset?.();
       this.cues = [];
       this.words = [];
@@ -913,6 +1240,7 @@
       this.tapAbort?.abort();
       this.tapAbort = null;
       this.stop();
+      this.clearSecondaryCache();
       this.disconnectCcObserver();
       this.mode = 'off';
       this.overlay.destroy();
@@ -924,6 +1252,7 @@
       this.tapAbort?.abort();
       this.tapAbort = null;
       this.stop();
+      this.clearSecondaryCache();
       this.disconnectCcObserver();
       this.clearTapCache();
       this.mode = mode;

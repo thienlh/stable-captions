@@ -17,6 +17,16 @@
   inherits: false;
   initial-value: 0px;
 }
+@property --ytsc-tray-lift {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --ytsc-tray-rise {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
 
 /* Frosted block (visionOS-inspired): one translucent blurred panel per chunk. */
 #ytsc-overlay {
@@ -70,10 +80,10 @@
      cancel their clearance. */
   translate: 0 clamp(
     calc(100% - var(--ytsc-player-h, 500px) + 8px),
-    calc((var(--ytsc-bottom-ratio) + var(--ytsc-lift, 0) * 0.05) * var(--ytsc-player-h, 500px) * -1 - var(--ytsc-controls-offset)),
-    calc(-8px - var(--ytsc-controls-offset))
+    calc((var(--ytsc-bottom-ratio) + var(--ytsc-lift, 0) * 0.05) * var(--ytsc-player-h, 500px) * -1 - max(var(--ytsc-controls-offset), var(--ytsc-tray-lift, 0px))),
+    calc(-8px - max(var(--ytsc-controls-offset), var(--ytsc-tray-lift, 0px)))
   );
-  transition: --ytsc-lift 150ms ease-out, --ytsc-controls-offset 150ms ease-out;
+  transition: --ytsc-lift 150ms ease-out, --ytsc-controls-offset 150ms ease-out, --ytsc-tray-lift 150ms ease-out;
 }
 
 /* Safari/WebKit only: use the real system font (SF Pro). Chrome on Linux maps
@@ -194,14 +204,17 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   visibility: hidden;
   z-index: 29;
   pointer-events: none;
-  translate: 0 clamp(
+  /* --ytsc-tray-rise carries the guide from the resting position up under the lifted
+     caption while it holds a translation (overlay.js), in step with the caption. */
+  translate: 0 calc(clamp(
     calc(100% - var(--ytsc-player-h, 500px) + 8px),
     calc((var(--ytsc-bottom-ratio) + var(--ytsc-lift, 0) * 0.05) * var(--ytsc-player-h, 500px) * -1),
     -8px
-  );
+  ) - var(--ytsc-tray-rise, 0px));
   /* Slightly elastic trailing follow behind the caption during Shift+K/J. */
   transition:
     --ytsc-lift 280ms var(--ytsc-guide-spring),
+    --ytsc-tray-rise 150ms ease-out,
     opacity var(--ytsc-guide-duration) ease-out,
     visibility 0s linear var(--ytsc-guide-duration);
 }
@@ -217,6 +230,12 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   transition-delay: 0s;
 }
 
+#ytsc-guide.ytsc-peeking[data-ytsc-guide="ready"] {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
 .ytsc-guide-inner {
   position: relative;
   width: 100%;
@@ -226,7 +245,8 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   transition: transform 320ms var(--ytsc-guide-spring);
 }
 
-.html5-video-player:not(.ytp-autohide) #ytsc-guide[data-ytsc-guide="ready"] .ytsc-guide-inner {
+.html5-video-player:not(.ytp-autohide) #ytsc-guide[data-ytsc-guide="ready"] .ytsc-guide-inner,
+#ytsc-guide.ytsc-peeking[data-ytsc-guide="ready"] .ytsc-guide-inner {
   transform: translateY(0) scale(1);
 }
 
@@ -266,6 +286,86 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
 
 .html5-video-player.playing-mode:not(.ytp-autohide) #ytsc-guide[data-ytsc-guide="ready"] .ytsc-guide-border {
   animation: ytsc-guide-march 1.1s linear infinite;
+}
+
+/* Peeking dual-language tray: the guide, holding the sentence in the other language.
+   overlay.js fits it around the text and tucks it under the lifted caption. */
+#ytsc-guide.ytsc-has-tray {
+  --ytsc-guide-duration: 140ms; /* gone by the time the caption is back at rest */
+  font-family: "SF Pro Text", "SF Pro Display", "YTSC Inter", system-ui, sans-serif;
+}
+
+@supports (font: -apple-system-body) {
+  #ytsc-guide.ytsc-has-tray {
+    font-family: -apple-system, "SF Pro Text", "YTSC Inter", system-ui, sans-serif;
+  }
+}
+
+/* The slot's own height is the tray's exposed lip. */
+#ytsc-guide .ytsc-tray-slot {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  z-index: 1; /* above the caption's contact shadow */
+  width: max-content;
+  display: none;
+  /* Always small: follows the player only, and stays below the caption's own size
+     (--ytsc-tray-font-cap) when that is set to a small one. */
+  font-size: min(clamp(12px, calc(var(--ytsc-player-h, 500px) * 0.02), 24px), var(--ytsc-tray-font-cap, 24px));
+  padding: 0.42em 0 0.62em;
+}
+
+#ytsc-guide.ytsc-has-tray .ytsc-tray-slot {
+  display: block;
+}
+
+#ytsc-guide .ytsc-tray-text {
+  max-width: var(--ytsc-tray-max, 30em); /* fitted to the caption by overlay.js */
+  text-align: center;
+  text-wrap: balance;
+  word-break: auto-phrase; /* Japanese: wrap between phrases, where supported */
+  font-weight: 500;
+  line-height: 1.34; /* room for stacked Vietnamese diacritics and CJK */
+  letter-spacing: 0.005em;
+  color: rgba(255, 255, 255, 0.95);
+  text-shadow: none;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Only when the text first arrives; later sentences swap in place, without motion. */
+#ytsc-guide.ytsc-has-tray .ytsc-tray-text {
+  animation: ytsc-tray-text-in 200ms ease-out;
+}
+
+/* The tray is the caption's shadow in dots: strongest where it leaves the caption, its
+   outline thinning with distance (the tint behind the text doesn't), and dissolving upwards
+   behind the caption rather than ending in an edge of its own. */
+#ytsc-guide.ytsc-has-tray .ytsc-guide-svg {
+  --ytsc-tray-far: 0.68;
+}
+
+#ytsc-guide.ytsc-has-tray .ytsc-guide-inner::before,
+#ytsc-guide.ytsc-has-tray .ytsc-guide-svg {
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000 var(--ytsc-tray-lip, 100%), transparent);
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000 var(--ytsc-tray-lip, 100%), transparent);
+}
+
+/* The soft contact shadow the caption casts on it, following the caption's own outline.
+   (A box-shadow is never painted under its box, so see-through captions stay clear.) */
+#ytsc-guide.ytsc-has-tray .ytsc-guide-inner::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: var(--ytsc-tray-lip, 100%);
+  width: var(--ytsc-tray-caption-w, 100%);
+  height: var(--ytsc-tray-caption-h, 0px);
+  transform: translateX(-50%);
+  border-radius: var(--ytsc-tray-caption-r, 0px);
+  box-shadow: 0 calc(var(--ytsc-tray-caption-h, 0px) * 0.18) calc(var(--ytsc-tray-caption-h, 0px) * 0.32) calc(var(--ytsc-tray-caption-h, 0px) * -0.08) rgba(0, 0, 0, 0.42);
 }
 
 /* Some text fonts (notably SF Pro Text) include monochrome emoji glyphs.
@@ -398,6 +498,19 @@ html[data-ytsc-style="tiktok"] #ytsc-guide {
   --ytsc-guide-accent: #fff;
 }
 
+/* Without a background, the tray's sides rise around the bare letters. */
+html[data-ytsc-style="tiktok"]:is(:not([data-ytsc-tiktok-window]), [data-ytsc-tiktok-window="off"]) #ytsc-guide {
+  --ytsc-tray-join: cradle;
+}
+
+html[data-ytsc-style="tiktok"]:is(:not([data-ytsc-tiktok-window]), [data-ytsc-tiktok-window="off"]) #ytsc-guide .ytsc-tray-slot {
+  padding-top: 0.7em;
+}
+
+html[data-ytsc-style="tiktok"]:is(:not([data-ytsc-tiktok-window]), [data-ytsc-tiktok-window="off"]) #ytsc-guide.ytsc-has-tray .ytsc-guide-inner::after {
+  display: none; /* no panel to cast it */
+}
+
 html[data-ytsc-style="tiktok"][data-ytsc-tiktok-color="pink"] #ytsc-guide {
   --ytsc-guide-color: #e283a5;
 }
@@ -464,6 +577,25 @@ html[data-ytsc-style="boring"] #ytsc-guide .ytsc-guide-inner {
 html[data-ytsc-style="boring"] #ytsc-guide .ytsc-guide-inner::before,
 html[data-ytsc-style="boring"] #ytsc-guide .ytsc-guide-border {
   animation: none !important;
+}
+
+/* Boring's caption is see-through without a blur, and square: cut the dots out behind it. */
+html[data-ytsc-style="boring"] #ytsc-guide.ytsc-has-tray .ytsc-guide-inner::before,
+html[data-ytsc-style="boring"] #ytsc-guide.ytsc-has-tray .ytsc-guide-svg {
+  --ytsc-tray-side: calc((100% - var(--ytsc-tray-caption-w, 100%)) / 2) calc(100% - var(--ytsc-tray-lip, 100%));
+  -webkit-mask: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000) bottom / 100% var(--ytsc-tray-lip, 100%) no-repeat,
+    linear-gradient(to top, #000, transparent) left top / var(--ytsc-tray-side) no-repeat,
+    linear-gradient(to top, #000, transparent) right top / var(--ytsc-tray-side) no-repeat;
+  mask: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000) bottom / 100% var(--ytsc-tray-lip, 100%) no-repeat,
+    linear-gradient(to top, #000, transparent) left top / var(--ytsc-tray-side) no-repeat,
+    linear-gradient(to top, #000, transparent) right top / var(--ytsc-tray-side) no-repeat;
+}
+
+html[data-ytsc-style="boring"] #ytsc-guide.ytsc-has-tray .ytsc-tray-text {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: normal;
+  color: #fff;
+  animation: none;
 }
 
 /* Every word at full contrast; Frosted's dimming and glow don't apply. */
@@ -608,6 +740,10 @@ html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-guide {
   100% { opacity: 0; transform: translateX(-50%) translateY(-0.38em) scale(1.1); }
 }
 
+@keyframes ytsc-tray-text-in {
+  from { opacity: 0; transform: translateY(-3px); }
+}
+
 @keyframes ytsc-guide-march {
   to { stroke-dashoffset: -16; }
 }
@@ -630,6 +766,7 @@ html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-guide {
   }
   #ytsc-guide .ytsc-guide-inner::before,
   #ytsc-guide .ytsc-guide-border,
+  #ytsc-guide .ytsc-tray-text,
   html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay::after {
     animation: none !important;
   }

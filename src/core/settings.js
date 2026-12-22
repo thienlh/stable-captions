@@ -88,6 +88,7 @@
   const DEFAULTS = {
     enabled: true,
     style: 'frosted', size: 'medium', clean: true, cleanStrict: false, highlight: true, boringHighlight: false,
+    dualTray: true,
     frostedWindow: 'medium', tiktokWindow: 'off', boringWindow: '75', tiktokColor: 'pink', festive: true,
   };
 

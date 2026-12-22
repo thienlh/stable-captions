@@ -63,6 +63,33 @@
       const endMs = compact ? cues.endMsAt(candidateIdx) : cues[candidateIdx].endMs;
       return timeMs < endMs ? (compact ? cues.cueAt(candidateIdx) : cues[candidateIdx]) : null;
     }
+
+    /**
+     * Returns the most recent cue that ended within `maxGapMs` before `timeMs`
+     * (used when pausing just after a spoken phrase finishes).
+     */
+    recentBefore(cues, timeMs, maxGapMs = 1500) {
+      const len = cues?.length || 0;
+      if (!len || maxGapMs <= 0) return null;
+      const compact = typeof cues.cueAt === 'function';
+      let low = 0;
+      let high = len - 1;
+      let idx = -1;
+      while (low <= high) {
+        const mid = (low + high) >> 1;
+        const midStart = compact ? cues.startMsAt(mid) : cues[mid].startMs;
+        if (midStart <= timeMs) {
+          idx = mid;
+          low = mid + 1;
+        } else {
+          high = mid - 1;
+        }
+      }
+      if (idx < 0) return null;
+      const endMs = compact ? cues.endMsAt(idx) : cues[idx].endMs;
+      if (timeMs < endMs || timeMs - endMs > maxGapMs) return null;
+      return compact ? cues.cueAt(idx) : cues[idx];
+    }
   }
 
   function cueAtTime(cues, timeMs) {

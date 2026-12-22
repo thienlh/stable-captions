@@ -1,0 +1,2205 @@
+<!doctype html>
+<html lang="en" data-ytsc-style="frosted" data-ytsc-size="medium" data-ytsc-frosted-window="lens" data-ytsc-tiktok-window="off" data-ytsc-boring-window="75" data-ytsc-highlight="true" data-ytsc-boring-highlight="false" data-ytsc-tiktok-color="pink" data-tray-surface="frosted-dotted" data-dual-badge="off">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dual Captions · Peeking Tray Playground</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@700;800&display=swap" rel="stylesheet">
+<!--
+  Interactive UX playground for Dual Captions inside Stable Captions' Peeking Tray (#ytsc-guide):
+    - Primary caption (#ytsc-overlay, incl. Glass lens) stays single-line and untouched.
+    - Whenever the caption lifts (on pause / controls visible, or when holding Shift+L),
+      the peeking tray underneath (#ytsc-guide) reveals the translated sentence.
+    - Unified Shift+L: quick tap switches language; hold peeks the tray without showing controls.
+    - Works directly via file:// in Safari, Chrome, and Firefox (graceful fallback if ../src/core is blocked).
+-->
+<style>
+  :root {
+    --bg: #f4f4f2;
+    --panel: #ffffff;
+    --ink: #1c1c1e;
+    --muted: #6b6b70;
+    --line: #dcdcd8;
+    --accent: #0a66d8;
+    --ok: #1b8a5a;
+    --warn: #b26a00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111113;
+      --panel: #1b1b1f;
+      --ink: #ececef;
+      --muted: #9a9aa2;
+      --line: #2e2e34;
+      --accent: #7e9cd8;
+      --ok: #5cd6a0;
+      --warn: #f0a640;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    padding: 10px 16px;
+    display: grid;
+    gap: 8px;
+  }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+  h1 { font-size: 15px; margin: 0 auto 0 0; }
+  label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  button, select {
+    font: inherit;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 4px 9px;
+    cursor: pointer;
+  }
+  button:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; min-width: 72px; font-weight: 600; }
+  button.active {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+    font-weight: 600;
+  }
+  input[type=range] { accent-color: var(--accent); }
+  input[type=checkbox] { accent-color: var(--accent); }
+  kbd {
+    font: 11px ui-monospace, SFMono-Regular, monospace;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    padding: 0 4px;
+    color: var(--ink);
+    background: var(--bg);
+  }
+  .hint { color: var(--muted); font-size: 12px; }
+  .time { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 84px; font-size: 12px; }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 336px;
+    gap: 16px;
+    padding: 16px;
+    align-items: start;
+  }
+  @media (max-width: 1000px) { .layout { grid-template-columns: 1fr; } }
+
+  .stage { display: grid; gap: 12px; }
+
+  /* ---------- Simulated YouTube player ---------- */
+  .html5-video-player {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    background: #0d0f12;
+    border-radius: 10px;
+    overflow: hidden;
+    user-select: none;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+  }
+  #scene-canvas, #glass-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  #glass-canvas { pointer-events: none; z-index: 25; }
+
+  /* Fake YouTube control bar, with youtube.com's measurements: the scrub bar sits 56–62px
+     above the player's bottom and paints over the captions and the tray. */
+  .yt-controls {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 59px;
+    padding: 3px 16px 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: rgba(255, 255, 255, 0.9);
+    font-size: 12px;
+    z-index: 59;
+    opacity: 1;
+    transition: opacity 180ms ease-out;
+    pointer-events: none;
+  }
+  .html5-video-player.ytp-autohide .yt-controls { opacity: 0; }
+  .yt-bar-track {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    top: -3px;
+    height: 6px;
+    border-block: 1px solid transparent;
+    background: rgba(255, 255, 255, 0.26) padding-box;
+  }
+  .yt-bar-fill { height: 100%; width: 0%; background: #ff2c2c; }
+  .yt-cc-pill {
+    margin-left: auto;
+    font: 700 10px/1 ui-monospace, monospace;
+    padding: 3px 5px;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    position: relative;
+  }
+  .yt-cc-pill.on::after {
+    content: "";
+    position: absolute;
+    left: 2px; right: 2px; bottom: -4px;
+    height: 2px;
+    background: #ff2c2c;
+    border-radius: 2px;
+  }
+
+  /* Corner HUD */
+  .stage-hud {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    z-index: 35;
+    pointer-events: none;
+  }
+  .hud-pill {
+    font: 600 11px/1.2 ui-monospace, SFMono-Regular, monospace;
+    color: rgba(255, 255, 255, 0.92);
+    background: rgba(0, 0, 0, 0.52);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    padding: 5px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .hud-pill.right { margin-left: auto; }
+  .hud-dot { width: 7px; height: 7px; border-radius: 50%; background: #8e8e93; }
+  .hud-dot.playing { background: #4cd964; }
+  .hud-dot.dual { background: #7e9cd8; box-shadow: 0 0 8px #7e9cd8; }
+  .hud-dot.fetching { background: #f0a640; }
+
+  /* ---------- Scrubber ---------- */
+  .scrub-card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: grid;
+    gap: 8px;
+  }
+  .scrub-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 180px;
+    display: flex;
+    align-items: center;
+    height: 24px;
+  }
+  .scrub-wrap input[type=range] { width: 100%; margin: 0; position: relative; z-index: 2; }
+  .scrub-spans {
+    position: absolute;
+    left: 7px; right: 7px; top: 4px; bottom: 4px;
+    pointer-events: none;
+    z-index: 1;
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .scrub-cue {
+    position: absolute;
+    top: 2px; bottom: 2px;
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+    border-radius: 2px;
+  }
+  .scrub-gap {
+    position: absolute;
+    top: 0; bottom: 0;
+    background: color-mix(in srgb, var(--warn) 26%, transparent);
+    border-left: 1px dashed color-mix(in srgb, var(--warn) 70%, transparent);
+    border-right: 1px dashed color-mix(in srgb, var(--warn) 70%, transparent);
+  }
+  .quick-jumps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .quick-jumps button { font-size: 12px; padding: 3px 8px; }
+
+  /* ---------- Right tuning sidebar ---------- */
+  aside {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: grid;
+    gap: 12px;
+  }
+  .sec {
+    display: grid;
+    gap: 7px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+  }
+  .sec:first-child { padding-top: 0; border-top: 0; }
+  .sec-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .ctrl {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+  }
+  .ctrl > span { color: var(--ink); }
+  .ctrl small { color: var(--muted); font-size: 11px; display: block; }
+  .ctrl select { max-width: 175px; font-size: 12px; padding: 3px 6px; }
+  .seg {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 3px;
+    background: var(--bg);
+    padding: 2px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    padding: 4px 5px;
+    font-size: 11.5px;
+    border-radius: 5px;
+    color: var(--muted);
+  }
+  .seg button.on {
+    background: var(--panel);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  }
+  .slider-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 8px;
+    align-items: center;
+    font-size: 12px;
+  }
+  .slider-row input { grid-column: 1 / -1; width: 100%; }
+  .slider-row output { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+
+  .inspector {
+    font: 11.5px/1.5 ui-monospace, SFMono-Regular, monospace;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 8px 10px;
+    display: grid;
+    gap: 3px;
+    color: var(--muted);
+  }
+  .inspector b { color: var(--ink); font-weight: 600; }
+
+  /* ========================================================================
+     PRIMARY CAPTION OVERLAY (#ytsc-overlay — stays single-language!)
+     ======================================================================== */
+  @property --ytsc-lift { syntax: '<number>'; inherits: false; initial-value: 0; }
+  @property --ytsc-overlay-offset { syntax: '<length>'; inherits: false; initial-value: 0px; }
+  @property --ytsc-tray-rise { syntax: '<length>'; inherits: false; initial-value: 0px; }
+
+  #ytsc-overlay {
+    --ytsc-size: 0.03;
+    --ytsc-font-floor: 14px;
+    --ytsc-font: max(var(--ytsc-font-floor), calc(var(--ytsc-player-h, 500px) * var(--ytsc-size)));
+    --ytsc-highlight-color: #ffe135;
+    --ytsc-pink-highlight-color: #e283a5;
+    --ytsc-bottom-ratio: 0.08;
+    --ytsc-overlay-offset: 0px;
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: min(88%, 42ch);
+    white-space: normal;
+    display: none;
+    z-index: 30;
+    pointer-events: none;
+    text-align: center;
+    text-wrap: balance;
+    font-family: "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
+    font-size: var(--ytsc-font);
+    font-weight: 600;
+    line-height: 1.3;
+    color: #fff;
+    padding: 0.35em 0.7em;
+    border-radius: 0.6em;
+    background: rgba(28, 28, 32, var(--ytsc-panel-alpha, 0.38));
+    -webkit-backdrop-filter: blur(var(--ytsc-panel-blur, 16px)) saturate(1.4);
+    backdrop-filter: blur(var(--ytsc-panel-blur, 16px)) saturate(1.4);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 0.2em 0.8em rgba(0, 0, 0, 0.2);
+    text-shadow: 0 0.03em 0.12em rgba(0, 0, 0, 0.35);
+    translate: 0 clamp(
+      calc(100% - var(--ytsc-player-h, 500px) + 8px),
+      calc((var(--ytsc-bottom-ratio) + var(--ytsc-lift, 0) * 0.05) * var(--ytsc-player-h, 500px) * -1 - var(--ytsc-overlay-offset)),
+      calc(-8px - var(--ytsc-overlay-offset))
+    );
+    transition: --ytsc-lift 150ms ease-out, --ytsc-overlay-offset 150ms ease-out;
+  }
+  @supports (font: -apple-system-body) {
+    #ytsc-overlay, #ytsc-guide { font-family: -apple-system, "SF Pro Text", "Inter", system-ui, sans-serif; }
+  }
+  #ytsc-overlay.ytsc-visible { display: block; }
+
+  html[data-ytsc-size="small"] #ytsc-overlay,
+  html[data-ytsc-size="small"] #ytsc-guide { --ytsc-size: 0.026; }
+  html[data-ytsc-size="medium"] #ytsc-overlay,
+  html[data-ytsc-size="medium"] #ytsc-guide { --ytsc-size: 0.03; }
+  html[data-ytsc-size="large"] #ytsc-overlay,
+  html[data-ytsc-size="large"] #ytsc-guide { --ytsc-size: 0.036; }
+  html[data-ytsc-size="xlarge"] #ytsc-overlay,
+  html[data-ytsc-size="xlarge"] #ytsc-guide { --ytsc-size: 0.042; }
+
+  html[data-ytsc-frosted-window="lens"] { --ytsc-panel-alpha: 0.12; --ytsc-panel-blur: 10px; }
+  html[data-ytsc-frosted-window="clear"] { --ytsc-panel-alpha: 0.12; --ytsc-panel-blur: 10px; }
+  html[data-ytsc-frosted-window="light"] { --ytsc-panel-alpha: 0.25; --ytsc-panel-blur: 14px; }
+  html[data-ytsc-frosted-window="medium"] { --ytsc-panel-alpha: 0.38; --ytsc-panel-blur: 16px; }
+  html[data-ytsc-frosted-window="dark"] { --ytsc-panel-alpha: 0.55; --ytsc-panel-blur: 18px; }
+  html[data-ytsc-frosted-window="solid"] { --ytsc-panel-alpha: 0.78; --ytsc-panel-blur: 20px; }
+  html[data-ytsc-tiktok-window="25"] { --ytsc-tt-alpha: 0.25; }
+  html[data-ytsc-tiktok-window="50"] { --ytsc-tt-alpha: 0.5; }
+  html[data-ytsc-tiktok-window="75"] { --ytsc-tt-alpha: 0.75; }
+  html[data-ytsc-tiktok-window="100"] { --ytsc-tt-alpha: 1; }
+  html[data-ytsc-tiktok-window]:not([data-ytsc-tiktok-window="off"]) { --ytsc-tt-pad: 0.16em 0.48em; --ytsc-tt-radius: 0.34em; }
+  html[data-ytsc-boring-window="25"] { --ytsc-boring-alpha: 0.25; }
+  html[data-ytsc-boring-window="50"] { --ytsc-boring-alpha: 0.5; }
+  html[data-ytsc-boring-window="75"] { --ytsc-boring-alpha: 0.75; }
+  html[data-ytsc-boring-window="100"] { --ytsc-boring-alpha: 1; }
+
+  #ytsc-overlay.ytsc-liquid {
+    padding: 0.42em 0.85em;
+    border-radius: 999px;
+    background: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+    text-shadow: 0 0.04em 0.22em rgba(0, 0, 0, 0.72), 0 0.02em 0.06em rgba(0, 0, 0, 0.65);
+  }
+
+  #ytsc-overlay .ytsc-text { display: block; }
+  #ytsc-overlay .ytsc-word {
+    opacity: 0.68;
+    transition: opacity 90ms linear, text-shadow 90ms linear;
+  }
+  #ytsc-overlay .ytsc-word.ytsc-active {
+    opacity: 1;
+    text-shadow: 0 0 0.4em rgba(255, 255, 255, 0.45), 0 0.03em 0.12em rgba(0, 0, 0, 0.35);
+  }
+
+  /* ---------- Short style ---------- */
+  html[data-ytsc-style="tiktok"] #ytsc-overlay {
+    --ytsc-bottom-ratio: 0.14;
+    --ytsc-font-floor: 10px;
+    max-width: min(80%, 14em);
+    font-family: "Montserrat", "Inter", "Helvetica Neue", Arial, sans-serif;
+    font-size: calc(var(--ytsc-font) * 1.1);
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: 0.01em;
+    word-spacing: 0.12em;
+    padding: var(--ytsc-tt-pad, 0);
+    border-radius: var(--ytsc-tt-radius, 0);
+    background: rgba(0, 0, 0, var(--ytsc-tt-alpha, 0));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+    -webkit-text-stroke: 0.12em #000;
+    paint-order: stroke fill;
+    text-shadow: none;
+  }
+  html[data-ytsc-tiktok-color="pink"] #ytsc-overlay {
+    --ytsc-tiktok-highlight-color: var(--ytsc-pink-highlight-color);
+  }
+  html[data-ytsc-style="tiktok"] #ytsc-overlay .ytsc-word {
+    display: inline-block;
+    opacity: 1;
+    transition: color 80ms linear, transform 80ms ease-out;
+  }
+  html[data-ytsc-style="tiktok"] #ytsc-overlay .ytsc-word.ytsc-active {
+    color: var(--ytsc-tiktok-highlight-color, var(--ytsc-highlight-color));
+    transform: scale(1.08);
+    text-shadow: inherit;
+  }
+
+  /* ---------- Boring style ---------- */
+  html[data-ytsc-style="boring"] #ytsc-overlay {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-weight: 500;
+    line-height: 1.35;
+    padding: 0.24em 0.55em;
+    border-radius: 0.15em;
+    background: rgba(8, 8, 8, var(--ytsc-boring-alpha, 0.75));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+    text-shadow: none;
+    transition: none;
+  }
+  html[data-ytsc-style="boring"] #ytsc-overlay .ytsc-word,
+  html[data-ytsc-style="boring"] #ytsc-overlay .ytsc-word.ytsc-active {
+    opacity: 1;
+    color: inherit;
+    text-shadow: none;
+    transition: none;
+  }
+  html[data-ytsc-style="boring"][data-ytsc-boring-highlight="true"] #ytsc-overlay .ytsc-word.ytsc-active {
+    color: var(--ytsc-highlight-color);
+  }
+  html[data-ytsc-highlight="false"] #ytsc-overlay .ytsc-word,
+  html[data-ytsc-highlight="false"] #ytsc-overlay .ytsc-word.ytsc-active {
+    opacity: 1;
+    color: inherit;
+    transform: none;
+    text-shadow: inherit;
+  }
+
+  /* ========================================================================
+     THE PEEKING TRAY (#ytsc-guide — resting guide + dual translation tray!)
+     ======================================================================== */
+  #ytsc-guide {
+    --ytsc-size: 0.03;
+    --ytsc-font-floor: 14px;
+    --ytsc-font: max(var(--ytsc-font-floor), calc(var(--ytsc-player-h, 500px) * var(--ytsc-size)));
+    --ytsc-bottom-ratio: 0.08;
+    --ytsc-guide-duration: 180ms;
+    --ytsc-guide-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --ytsc-guide-color: rgba(255, 255, 255, 0.82);
+    --ytsc-guide-accent: #7e9cd8;
+    --ytsc-sub-scale: 1;
+    --ytsc-sub-opacity: 0.95;
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+    border-radius: 14px;
+    display: none;
+    opacity: 0;
+    visibility: hidden;
+    z-index: 29;
+    pointer-events: none;
+    text-align: center;
+    text-wrap: balance;
+    font-family: "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
+    font-size: var(--ytsc-font);
+    translate: 0 calc(clamp(
+      calc(100% - var(--ytsc-player-h, 500px) + 8px),
+      calc((var(--ytsc-bottom-ratio) + var(--ytsc-lift, 0) * 0.05) * var(--ytsc-player-h, 500px) * -1),
+      -8px
+    ) - var(--ytsc-tray-rise, 0px));
+    transition:
+      --ytsc-lift 280ms var(--ytsc-guide-spring),
+      --ytsc-tray-rise 150ms ease-out,
+      opacity var(--ytsc-guide-duration) ease-out,
+      visibility 0s linear var(--ytsc-guide-duration);
+  }
+  html[data-ytsc-style="tiktok"] #ytsc-guide {
+    --ytsc-bottom-ratio: 0.14;
+    --ytsc-guide-color: #e283a5;
+    border-radius: 12px;
+  }
+  html[data-ytsc-style="boring"] #ytsc-guide {
+    --ytsc-guide-duration: 0s;
+    border-radius: 0.15em;
+    transition: none;
+  }
+
+  #ytsc-guide[data-ytsc-guide="ready"] { display: block; }
+  #ytsc-guide[data-ytsc-guide="ready"].tray-visible {
+    opacity: 1;
+    visibility: visible;
+    transition-delay: 0s;
+  }
+
+  .ytsc-guide-inner {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    transform: translateY(-8px) scale(0.93);
+    transition: transform 300ms var(--ytsc-guide-spring);
+  }
+  #ytsc-guide.tray-visible .ytsc-guide-inner {
+    transform: translateY(0) scale(1);
+  }
+  html[data-ytsc-style="boring"] .ytsc-guide-inner {
+    transform: none;
+    transition: none;
+  }
+
+  /* Micro-dot backdrop (matches existing #ytsc-guide) */
+  .ytsc-guide-inner::before {
+    content: "";
+    position: absolute;
+    inset: 2px;
+    border-radius: inherit;
+    background-color: rgba(28, 28, 32, 0.14);
+    background-image: radial-gradient(rgba(255, 255, 255, 0.24) 1px, transparent 1px);
+    background-size: 9px 9px;
+    transition: background-color 160ms ease-out;
+  }
+  .html5-video-player.playing-mode #ytsc-guide.tray-visible .ytsc-guide-inner::before {
+    animation: ytsc-guide-drift 3.2s linear infinite;
+  }
+
+  /* SVG marching dotted border (exact match to overlay.js) */
+  .ytsc-guide-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    display: block;
+    color: var(--ytsc-guide-color);
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.72));
+    transition: opacity 150ms ease-out;
+  }
+  .ytsc-guide-border {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-dasharray: 0.5 7.5;
+  }
+  .html5-video-player.playing-mode #ytsc-guide.tray-visible .ytsc-guide-border {
+    animation: ytsc-guide-march 1.1s linear infinite;
+  }
+  html[data-ytsc-style="boring"] .ytsc-guide-inner::before,
+  html[data-ytsc-style="boring"] .ytsc-guide-border {
+    animation: none !important;
+  }
+
+  /* Translation tray, copied from src/content/styles.css (.ytsc-has-tray there). Surface A,
+     the one that ships, is the empty guide's own dotted surface. */
+  /* The slot's own height is the tray's exposed lip. */
+  #ytsc-guide .ytsc-tray-slot {
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+    z-index: 1; /* above the caption's contact shadow */
+    width: max-content;
+    display: none;
+    /* Always small: follows the player only, and stays below the caption's own size
+       (--ytsc-tray-font-cap) when that is set to a small one. */
+    font-size: calc(min(clamp(12px, calc(var(--ytsc-player-h, 500px) * 0.02), 24px), var(--ytsc-tray-font-cap, 24px)) * var(--ytsc-sub-scale));
+    padding: 0.42em 0 0.62em;
+  }
+
+  #ytsc-guide.has-translation .ytsc-tray-slot {
+    display: block;
+  }
+
+  #ytsc-guide .ytsc-tray-text {
+    max-width: var(--ytsc-tray-max, 30em); /* fitted to the caption by overlay.js */
+    text-align: center;
+    text-wrap: balance;
+    word-break: auto-phrase; /* Japanese: wrap between phrases, where supported */
+    font-weight: 500;
+    line-height: 1.34; /* room for stacked Vietnamese diacritics and CJK */
+    letter-spacing: 0.005em;
+    color: rgba(255, 255, 255, var(--ytsc-sub-opacity));
+    text-shadow: none;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* Only when the text first arrives; later sentences swap in place, without motion. */
+  #ytsc-guide.has-translation .ytsc-tray-text {
+    animation: ytsc-tray-text-in 200ms ease-out;
+  }
+
+  /* The tray is the caption's shadow in dots: strongest where it leaves the caption, its
+     outline thinning with distance (the tint behind the text doesn't), and dissolving upwards
+     behind the caption rather than ending in an edge of its own. */
+  #ytsc-guide.has-translation .ytsc-guide-svg {
+    --ytsc-tray-far: 0.68;
+  }
+
+  #ytsc-guide.has-translation .ytsc-guide-inner::before,
+  #ytsc-guide.has-translation .ytsc-guide-svg {
+    -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000 var(--ytsc-tray-lip, 100%), transparent);
+    mask-image: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000 var(--ytsc-tray-lip, 100%), transparent);
+  }
+
+  /* The soft contact shadow the caption casts on it, following the caption's own outline.
+     (A box-shadow is never painted under its box, so see-through captions stay clear.) */
+  #ytsc-guide.has-translation .ytsc-guide-inner::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: var(--ytsc-tray-lip, 100%);
+    width: var(--ytsc-tray-caption-w, 100%);
+    height: var(--ytsc-tray-caption-h, 0px);
+    transform: translateX(-50%);
+    border-radius: var(--ytsc-tray-caption-r, 0px);
+    box-shadow: 0 calc(var(--ytsc-tray-caption-h, 0px) * 0.18) calc(var(--ytsc-tray-caption-h, 0px) * 0.32) calc(var(--ytsc-tray-caption-h, 0px) * -0.08) rgba(0, 0, 0, 0.42);
+  }
+
+  /* Without a background, the tray's sides rise around the bare letters. */
+  html[data-ytsc-style="tiktok"]:is(:not([data-ytsc-tiktok-window]), [data-ytsc-tiktok-window="off"]) #ytsc-guide {
+    --ytsc-tray-join: cradle;
+  }
+
+  html[data-ytsc-style="tiktok"]:is(:not([data-ytsc-tiktok-window]), [data-ytsc-tiktok-window="off"]) #ytsc-guide .ytsc-tray-slot {
+    padding-top: 0.7em;
+  }
+
+  html[data-ytsc-style="tiktok"]:is(:not([data-ytsc-tiktok-window]), [data-ytsc-tiktok-window="off"]) #ytsc-guide.has-translation .ytsc-guide-inner::after {
+    display: none; /* no panel to cast it */
+  }
+
+  /* Surface B: Pure light guide tray (minimal tint, maximum video visibility) */
+  html[data-tray-surface="pure-guide"] #ytsc-guide.has-translation .ytsc-guide-inner::before {
+    background-color: rgba(16, 16, 20, 0.28);
+    background-image: radial-gradient(rgba(255, 255, 255, 0.18) 1px, transparent 1px);
+  }
+  html[data-tray-surface="pure-guide"] #ytsc-guide.has-translation .ytsc-tray-text {
+    text-shadow: 0 0.05em 0.22em rgba(0, 0, 0, 0.9), 0 0 0.45em rgba(0, 0, 0, 0.75);
+  }
+
+  /* Surface C: Clean frosted tray (dotted border fades into soft glass rim once text fills it) */
+  html[data-tray-surface="clean-rim"] #ytsc-guide.has-translation .ytsc-guide-inner::before {
+    inset: 0;
+    background-color: rgba(22, 22, 26, 0.52);
+    -webkit-backdrop-filter: blur(16px) saturate(1.35);
+    backdrop-filter: blur(16px) saturate(1.35);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 0.18em 0.65em rgba(0, 0, 0, 0.26);
+  }
+  html[data-tray-surface="clean-rim"] #ytsc-guide.has-translation .ytsc-guide-svg {
+    opacity: 0;
+  }
+
+  /* Boring's caption is see-through without a blur, and square: cut the dots out behind it. */
+  html[data-ytsc-style="boring"] #ytsc-guide.has-translation .ytsc-guide-inner::before,
+  html[data-ytsc-style="boring"] #ytsc-guide.has-translation .ytsc-guide-svg {
+    --ytsc-tray-side: calc((100% - var(--ytsc-tray-caption-w, 100%)) / 2) calc(100% - var(--ytsc-tray-lip, 100%));
+    -webkit-mask: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000) bottom / 100% var(--ytsc-tray-lip, 100%) no-repeat,
+      linear-gradient(to top, #000, transparent) left top / var(--ytsc-tray-side) no-repeat,
+      linear-gradient(to top, #000, transparent) right top / var(--ytsc-tray-side) no-repeat;
+    mask: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000) bottom / 100% var(--ytsc-tray-lip, 100%) no-repeat,
+      linear-gradient(to top, #000, transparent) left top / var(--ytsc-tray-side) no-repeat,
+      linear-gradient(to top, #000, transparent) right top / var(--ytsc-tray-side) no-repeat;
+  }
+
+  html[data-ytsc-style="boring"] #ytsc-guide.has-translation .ytsc-tray-text {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    letter-spacing: normal;
+    color: #fff;
+    animation: none;
+  }
+
+  .ytsc-lang-badge {
+    display: inline-block;
+    font-size: 0.72em;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 0.08em 0.38em;
+    margin-inline-end: 0.45em;
+    border-radius: 0.35em;
+    background: rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.92);
+    vertical-align: 0.06em;
+  }
+  html[data-dual-badge="off"] .ytsc-lang-badge { display: none; }
+
+  @keyframes ytsc-tray-text-in { from { opacity: 0; transform: translateY(-3px); } }
+  @keyframes ytsc-guide-march { to { stroke-dashoffset: -16; } }
+  @keyframes ytsc-guide-drift { to { background-position: 9px 9px; } }
+
+  /* Toast */
+  #ytsc-toast {
+    position: absolute;
+    top: 12%;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 36;
+    pointer-events: none;
+    padding: 0.45em 0.9em;
+    border-radius: 999px;
+    font: 600 14px/1.2 "SF Pro Text", "Inter", system-ui, sans-serif;
+    color: #fff;
+    background: rgba(28, 28, 32, 0.58);
+    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    backdrop-filter: blur(16px) saturate(1.4);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+    opacity: 0;
+    transition: opacity 160ms ease-out;
+  }
+  #ytsc-toast.visible { opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>Dual Captions · Peeking Tray Playground</h1>
+    <label>Language pair
+      <select id="sample">
+        <option value="en-vi">EN → Tiếng Việt (tech talk + pauses)</option>
+        <option value="en-ja">EN → 日本語 (CJK + SOV word order)</option>
+        <option value="de-en">DE → English (long compounds)</option>
+        <option value="en-ar">EN → العربية (RTL secondary)</option>
+      </select>
+    </label>
+    <label>Scene
+      <select id="scene">
+        <option value="cinema">Cinema (moving gradient)</option>
+        <option value="bright">Bright daylight</option>
+        <option value="busy">Busy street / high contrast</option>
+        <option value="slides">Tech slide / code</option>
+      </select>
+    </label>
+  </div>
+  <div class="row">
+    <button id="play-btn" class="primary">Play</button>
+    <button id="peek-btn" title="Press and hold to lift caption & open the peeking tray while playing">Hold to Peek (⇧L)</button>
+    <button id="switch-btn" title="Quick tap Shift+L">Tap Switch (⇧L)</button>
+    <button id="cc-btn" class="active">CC: On</button>
+    <button id="controls-btn" title="Hovering the video also reveals YouTube controls while playing">Hover Controls: Off</button>
+    <span class="hint">
+      <kbd>Space</kbd>/<kbd>K</kbd> play·pause ·
+      <kbd>⇧L</kbd> tap switch / <b>hold peek</b> ·
+      <kbd>←</kbd><kbd>→</kbd> seek 2s ·
+      <kbd>⇧K</kbd>/<kbd>⇧J</kbd> lift ·
+      <kbd>C</kbd> CC
+    </span>
+  </div>
+</header>
+
+<div class="layout">
+  <section class="stage">
+    <div class="html5-video-player ytp-autohide" id="player">
+      <canvas id="scene-canvas"></canvas>
+      <canvas id="glass-canvas"></canvas>
+
+      <div class="stage-hud">
+        <span class="hud-pill"><span class="hud-dot" id="hud-dot"></span><span id="hud-state">Paused</span></span>
+        <span class="hud-pill right" id="hud-langs">EN · tray VI</span>
+      </div>
+
+      <!-- The peeking tray (#ytsc-guide): empty dotted resting guide when no dual text, or holds the translated sentence! -->
+      <div id="ytsc-guide" data-ytsc-guide="off">
+        <div class="ytsc-guide-inner">
+          <svg class="ytsc-guide-svg" id="guide-svg">
+            <rect class="ytsc-guide-border" id="guide-rect"></rect>
+          </svg>
+          <div class="ytsc-tray-slot"><span class="ytsc-tray-text" id="tray-text"></span></div>
+        </div>
+      </div>
+
+      <!-- Primary caption (#ytsc-overlay): untouched, single-language, lifts cleanly above the tray -->
+      <div id="ytsc-overlay" aria-live="off">
+        <span class="ytsc-text" id="ytsc-text"></span>
+      </div>
+
+      <div id="ytsc-toast"></div>
+
+      <div class="yt-controls">
+        <div class="yt-bar-track"><div class="yt-bar-fill" id="yt-bar-fill"></div></div>
+        <span id="yt-play-glyph">▶</span>
+        <span class="time" id="yt-time" style="color:#fff">0:00 / 0:00</span>
+        <span class="yt-cc-pill on" id="yt-cc-pill">CC</span>
+      </div>
+    </div>
+
+    <div class="scrub-card">
+      <div class="row">
+        <div class="scrub-wrap">
+          <div class="scrub-spans" id="scrub-spans"></div>
+          <input id="seek" type="range" min="0" max="1000" value="180" aria-label="Seek timeline">
+        </div>
+        <span class="time" id="time-label">0:00 / 0:00</span>
+      </div>
+      <div class="quick-jumps">
+        <span class="hint">Jump &amp; pause to test:</span>
+        <button id="jump-mid">Mid-sentence chunk</button>
+        <button id="jump-short">Short 1-word chunk</button>
+        <button id="jump-gap">Silence gap (+0.6s)</button>
+        <button id="jump-deep-gap">Long silence (+2.2s)</button>
+        <button id="reset-cache" style="margin-left:auto" title="Clears cached secondary track so next tray open simulates lazy fetch">Reset lazy cache</button>
+      </div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="sec">
+      <div class="sec-title">Caption Style</div>
+      <div class="seg" id="style-seg">
+        <button data-style="frosted" class="on">Frosted</button>
+        <button data-style="tiktok">Short</button>
+        <button data-style="boring">Boring</button>
+      </div>
+      <div class="ctrl">
+        <span>Background</span>
+        <select id="bg-select"></select>
+      </div>
+      <div class="ctrl">
+        <span>Text size</span>
+        <select id="size-select">
+          <option value="small">Small</option>
+          <option value="medium" selected>Medium</option>
+          <option value="large">Large</option>
+          <option value="xlarge">Extra large</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <span>Word highlight</span>
+        <input type="checkbox" id="hl-toggle" checked>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Peeking Tray Surface</div>
+      <div class="seg" id="surface-seg">
+        <button data-surface="frosted-dotted" class="on">A · Dotted Glass</button>
+        <button data-surface="pure-guide">B · Light Guide</button>
+        <button data-surface="clean-rim">C · Soft Pill</button>
+      </div>
+      <div class="ctrl">
+        <span>When controls show</span>
+        <select id="controls-trigger">
+          <option value="controls" selected>Pause + Hover controls + ⇧L</option>
+          <option value="pause-only">Pause + ⇧L only (hover = empty guide)</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <span>Secondary granularity</span>
+        <select id="granularity">
+          <option value="sentence" selected>Full sentence (calm)</option>
+          <option value="chunk">Short chunk (compare!)</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <span>Language badge (e.g. VI)</span>
+        <select id="badge-mode">
+          <option value="off" selected>Off (cleanest)</option>
+          <option value="on">Subtle badge</option>
+        </select>
+      </div>
+      <div class="slider-row">
+        <span>Tray text size</span>
+        <output id="sub-scale-out">100%</output>
+        <input type="range" id="sub-scale" min="0.8" max="1.4" step="0.05" value="1">
+      </div>
+      <div class="slider-row">
+        <span>Tray text opacity</span>
+        <output id="sub-opacity-out">95%</output>
+        <input type="range" id="sub-opacity" min="0.60" max="1.00" step="0.01" value="0.95">
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Timing &amp; Behavior</div>
+      <div class="ctrl">
+        <span>Dual text in tray<small>Off = empty resting guide only</small></span>
+        <input type="checkbox" id="dual-enabled" checked>
+      </div>
+      <div class="ctrl">
+        <span>Pause debounce</span>
+        <select id="pause-delay">
+          <option value="0">0 ms (instant)</option>
+          <option value="180" selected>180 ms (calm)</option>
+          <option value="300">300 ms</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <span>Silence grace window</span>
+        <select id="grace-ms">
+          <option value="0">Off</option>
+          <option value="1500" selected>1.5 s (recommended)</option>
+          <option value="2500">2.5 s</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <span>⇧L hold threshold</span>
+        <select id="hold-ms">
+          <option value="160">160 ms</option>
+          <option value="220" selected>220 ms</option>
+          <option value="300">300 ms</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <span>Simulated lazy fetch</span>
+        <select id="fetch-ms">
+          <option value="0">0 ms (instant)</option>
+          <option value="220" selected>220 ms (realistic)</option>
+          <option value="650">650 ms (slow net)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Live State</div>
+      <div class="inspector" id="inspector"></div>
+    </div>
+  </aside>
+</div>
+
+<script src="../src/core/text-utils.js"></script>
+<script src="../src/core/rolling-merger.js"></script>
+<script src="../src/core/json3-parser.js"></script>
+<script src="../src/core/cue-lookup.js"></script>
+<script src="../src/core/chunker.js"></script>
+<script>
+(() => {
+  'use strict';
+
+  // Safari blocks ../src/core/*.js over file://; fall back gracefully so double-clicking works everywhere.
+  class FallbackParser {
+    parseWords(payload) {
+      const words = [];
+      for (const ev of payload?.events || []) {
+        if (!Array.isArray(ev.segs) || !ev.segs.length) continue;
+        const base = Number(ev.tStartMs || 0);
+        const evEnd = base + Number(ev.dDurationMs || 1500);
+        for (let i = 0; i < ev.segs.length; i++) {
+          const text = String(ev.segs[i].utf8 || '').trim();
+          if (!text) continue;
+          const startMs = base + Number(ev.segs[i].tOffsetMs || 0);
+          const next = ev.segs[i + 1];
+          const endMs = next ? base + Number(next.tOffsetMs || 0) : Math.min(evEnd, startMs + 450);
+          words.push({ text, startMs, endMs: Math.max(startMs + 80, endMs) });
+        }
+      }
+      return words;
+    }
+  }
+  class FallbackChunker {
+    constructor() { this.setStyle('frosted'); }
+    setStyle(style) {
+      this.maxWords = style === 'boring' ? 7 : 6;
+      this.maxChars = style === 'boring' ? 42 : 30;
+    }
+    build(words) {
+      const chunks = [];
+      let cur = [];
+      const lenOf = (arr) => arr.reduce((n, w, i) => n + w.text.length + (i ? 1 : 0), 0);
+      const flush = () => {
+        if (!cur.length) return;
+        chunks.push({
+          startMs: cur[0].startMs,
+          endMs: cur[cur.length - 1].endMs,
+          text: cur.map((w) => w.text).join(' '),
+          words: cur,
+        });
+        cur = [];
+      };
+      for (const w of words) {
+        const prev = cur[cur.length - 1];
+        if (prev && (w.startMs - prev.endMs >= 600 || cur.length >= this.maxWords || lenOf(cur) + 1 + w.text.length > this.maxChars)) {
+          flush();
+        }
+        cur.push(w);
+        if (/[.?!。？！]$/.test(w.text) || (cur.length >= 3 && /[,，、]$/.test(w.text))) flush();
+      }
+      flush();
+      for (let i = 0; i < chunks.length; i++) {
+        const nextStart = chunks[i + 1]?.startMs ?? Infinity;
+        chunks[i].endMs = Math.min(chunks[i].endMs + 500, nextStart);
+      }
+      return chunks;
+    }
+  }
+  class FallbackLookup {
+    reset() {}
+    atTime(cues, timeMs) {
+      for (const c of cues) if (timeMs >= c.startMs && timeMs < c.endMs) return c;
+      return null;
+    }
+  }
+
+  const YTSC = globalThis.YTSC || {};
+  const Json3Parser = YTSC.Json3Parser || FallbackParser;
+  const CaptionChunker = YTSC.CaptionChunker || FallbackChunker;
+  const CueLookup = YTSC.CueLookup || FallbackLookup;
+  const $ = (id) => document.getElementById(id);
+  const root = document.documentElement;
+
+  // =========================================================================
+  // 1. BILINGUAL SAMPLES
+  // =========================================================================
+  const SAMPLES = {
+    'en-vi': {
+      aCode: 'EN', bCode: 'VI', aLang: 'en', bLang: 'vi',
+      sentences: [
+        {
+          gapBefore: 300,
+          a: "Most people think good captions just need accurate words, nothing else.",
+          b: "Hầu hết mọi người nghĩ phụ đề tốt chỉ cần đúng từng chữ, vậy là đủ.",
+        },
+        {
+          gapBefore: 1100,
+          a: "Wait.",
+          b: "Khoan đã.",
+        },
+        {
+          gapBefore: 700,
+          a: "When text scrolls word by word across the bottom, your eyes never get a moment to rest.",
+          b: "Khi chữ cứ chạy từng từ một ở cạnh dưới, mắt bạn chẳng bao giờ có lấy một nhịp nghỉ.",
+        },
+        {
+          gapBefore: 2600,
+          a: "If you miss an idiom or a fast phrase, you naturally hit pause to catch up.",
+          b: "Khi nghe sót một thành ngữ hay câu nói nhanh, theo phản xạ bạn sẽ bấm tạm dừng để hiểu kịp.",
+        },
+        {
+          gapBefore: 900,
+          a: "Putting the translation inside the peeking tray keeps the whole video calm.",
+          b: "Đặt bản dịch ngay trong khay hiện ra phía dưới giúp cả video luôn gọn gàng, dễ chịu.",
+        },
+      ],
+    },
+    'en-ja': {
+      aCode: 'EN', bCode: 'JA', aLang: 'en', bLang: 'ja',
+      sentences: [
+        {
+          gapBefore: 300,
+          a: "The small coffee shop tucked behind the station has been roasting beans since 1964.",
+          b: "駅の裏手にひっそりと佇む小さな喫茶店は、1964年から豆を焙煎し続けています。",
+        },
+        {
+          gapBefore: 1200,
+          a: "Right here.",
+          b: "まさにここです。",
+        },
+        {
+          gapBefore: 800,
+          a: "Because Japanese puts the verb at the very end, chopping translations into five words breaks the meaning.",
+          b: "日本語は動詞が最後に来るため、翻訳を5語ごとに区切ると意味が途切れてしまいます。",
+        },
+        {
+          gapBefore: 2500,
+          a: "The peeking tray holds the full sentence cleanly underneath without resizing the main pill.",
+          b: "メインの字幕を変形させず、下のトレイに文全体をきれいに収めます。",
+        },
+      ],
+    },
+    'de-en': {
+      aCode: 'DE', bCode: 'EN', aLang: 'de', bLang: 'en',
+      sentences: [
+        {
+          gapBefore: 300,
+          a: "Die Geschwindigkeitsbegrenzung auf der Autobahn wird in Deutschland ständig diskutiert.",
+          b: "The speed limit on the Autobahn is constantly debated in Germany.",
+        },
+        {
+          gapBefore: 1100,
+          a: "Genau deshalb.",
+          b: "That is exactly why.",
+        },
+        {
+          gapBefore: 800,
+          a: "Manchmal reicht ein kurzer Blick auf die Übersetzung, ohne den ganzen Film anzuhalten.",
+          b: "Sometimes a quick glance at the translation is enough, without stopping the whole film.",
+        },
+        {
+          gapBefore: 2500,
+          a: "Sobald du wieder auf Play drückst, verschwindet die zweite Zeile sofort.",
+          b: "As soon as you press play again, the second line disappears immediately.",
+        },
+      ],
+    },
+    'en-ar': {
+      aCode: 'EN', bCode: 'AR', aLang: 'en', bLang: 'ar',
+      sentences: [
+        {
+          gapBefore: 300,
+          a: "Great tools stay quiet until the exact second you actually need them.",
+          b: "الأدوات الرائعة تبقى هادئة حتى اللحظة التي تحتاجها فيها فعلاً.",
+        },
+        {
+          gapBefore: 1100,
+          a: "Simple as that.",
+          b: "بهذه البساطة.",
+        },
+        {
+          gapBefore: 900,
+          a: "Notice how a right-to-left translation sits naturally inside the tray underneath.",
+          b: "لاحظ كيف تظهر الترجمة العربية من اليمين إلى اليسار بشكل طبيعي داخل الدرج السفلي.",
+        },
+        {
+          gapBefore: 2500,
+          a: "Hold Shift+L while playing to lift the caption and peek, or pause anytime.",
+          b: "اضغط مطولاً على Shift+L أثناء التشغيل للمعاينة، أو أوقف الفيديو مؤقتاً في أي وقت.",
+        },
+      ],
+    },
+  };
+
+  function synthesizeJson3(sentences, side) {
+    const events = [{ tStartMs: 0, dDurationMs: 999999, wWinId: 0 }];
+    const sentenceSpans = [];
+    let t = 0;
+    for (const s of sentences) {
+      t += s.gapBefore || 400;
+      const aTokens = s.a.split(/\s+/).filter(Boolean);
+      const start = t;
+      let dur = 0;
+      const aOffsets = aTokens.map((w) => {
+        const off = dur;
+        dur += 140 + Math.min(260, w.length * 36) + (/[.?!]$/.test(w) ? 240 : /,$/.test(w) ? 140 : 0);
+        return off;
+      });
+      const text = s[side];
+      const tokens = text.split(/\s+/).filter(Boolean);
+      const segs = side === 'a'
+        ? tokens.map((w, i) => (i ? { utf8: ` ${w}`, tOffsetMs: aOffsets[i] } : { utf8: w }))
+        : tokens.map((w, i) => {
+            const off = tokens.length > 1 ? Math.round((dur * 0.85 * i) / (tokens.length - 1)) : 0;
+            return i ? { utf8: ` ${w}`, tOffsetMs: off } : { utf8: w };
+          });
+      events.push({ tStartMs: start, dDurationMs: dur + 450, wWinId: 1, segs });
+      sentenceSpans.push({ startMs: start, endMs: start + dur, text });
+      t = start + dur;
+    }
+    return { payload: { events }, sentenceSpans, duration: t + 1800 };
+  }
+
+  // =========================================================================
+  // 2. STATE & TRACKS
+  // =========================================================================
+  const parser = new Json3Parser();
+  const chunker = new CaptionChunker();
+  const lookup = new CueLookup();
+
+  const S = {
+    sampleKey: 'en-vi',
+    scene: 'cinema',
+    style: 'frosted',
+    bg: { frosted: 'lens', tiktok: 'off', boring: '75' },
+    size: 'medium',
+    highlight: true,
+    surface: 'frosted-dotted', // frosted-dotted | pure-guide | clean-rim
+    controlsTrigger: 'controls', // controls (pause+hover+⇧L) | pause-only (pause+⇧L)
+    granularity: 'sentence',
+    badge: 'off',
+    dualEnabled: true,
+    pauseDelayMs: 180,
+    graceMs: 1500,
+    holdMs: 220,
+    fetchMs: 220,
+    hoverControls: false,
+    pointerInsidePlayer: false,
+
+    playing: false,
+    ccOn: true,
+    timeMs: 1200,
+    duration: 15000,
+    swapped: false,
+    lift: 0,
+
+    peeking: false,
+    pauseRevealed: false,
+    pauseTimer: 0,
+    secondaryCached: false,
+    secondaryFetching: false,
+    fetchTimer: 0,
+
+    shiftLDown: false,
+    shiftLHeld: false,
+    shiftLTimer: 0,
+
+    aChunks: [],
+    bChunks: [],
+    aSentences: [],
+    bSentences: [],
+    gaps: [],
+  };
+
+  function buildTracks() {
+    const sample = SAMPLES[S.sampleKey];
+    chunker.setStyle(S.style);
+    const synA = synthesizeJson3(sample.sentences, 'a');
+    const synB = synthesizeJson3(sample.sentences, 'b');
+    const wordsA = parser.parseWords(synA.payload, { asr: true, translated: false });
+    const wordsB = parser.parseWords(synB.payload, { asr: true, translated: true });
+    S.aChunks = chunker.build(wordsA, { language: sample.aLang, translated: false });
+    S.bChunks = chunker.build(wordsB, { language: sample.bLang, translated: true });
+    S.aSentences = synA.sentenceSpans;
+    S.bSentences = synB.sentenceSpans;
+    S.duration = synA.duration;
+    S.gaps = [];
+    for (let i = 1; i < synA.sentenceSpans.length; i++) {
+      const prevEnd = synA.sentenceSpans[i - 1].endMs;
+      const nextStart = synA.sentenceSpans[i].startMs;
+      if (nextStart - prevEnd >= 800) S.gaps.push({ startMs: prevEnd, endMs: nextStart });
+    }
+    lookup.reset();
+    renderScrubSpans();
+    if (S.timeMs > S.duration) S.timeMs = 1200;
+  }
+
+  const primaryChunks = () => (S.swapped ? S.bChunks : S.aChunks);
+  const secondaryChunks = () => (S.swapped ? S.aChunks : S.bChunks);
+  const secondarySentences = () => (S.swapped ? S.aSentences : S.bSentences);
+  function langCodes() {
+    const s = SAMPLES[S.sampleKey];
+    return S.swapped
+      ? { primary: s.bCode, secondary: s.aCode, secLang: s.aLang }
+      : { primary: s.aCode, secondary: s.bCode, secLang: s.bLang };
+  }
+
+  function findSecondaryText(primaryChunk, timeMs) {
+    const list = S.granularity === 'sentence' ? secondarySentences() : secondaryChunks();
+    if (!list.length) return { text: '', overlap: 0 };
+    const pStart = primaryChunk?.words?.[0]?.startMs ?? primaryChunk?.startMs ?? timeMs;
+    const pEnd = primaryChunk?.words?.at(-1)?.endMs ?? primaryChunk?.endMs ?? (timeMs + 1);
+    let best = null;
+    let bestOverlap = 0;
+    for (const item of list) {
+      const ov = Math.min(pEnd, item.endMs) - Math.max(pStart, item.startMs);
+      if (ov > bestOverlap) {
+        bestOverlap = ov;
+        best = item;
+      }
+    }
+    if (!best) best = list.find((c) => timeMs >= c.startMs && timeMs <= c.endMs) || null;
+    return { text: best?.text || '', overlap: Math.max(0, Math.round(bestOverlap)) };
+  }
+
+  function resolvePrimaryCue(timeMs) {
+    const chunks = primaryChunks();
+    const direct = lookup.atTime(chunks, timeMs);
+    if (direct) return { cue: direct, graced: false };
+    if (!S.playing && S.graceMs > 0) {
+      for (let i = chunks.length - 1; i >= 0; i--) {
+        const c = chunks[i];
+        if (c.endMs <= timeMs) {
+          if (timeMs - c.endMs <= S.graceMs) return { cue: c, graced: true };
+          break;
+        }
+      }
+    }
+    return { cue: null, graced: false };
+  }
+
+  // =========================================================================
+  // 3. LAZY FETCH + TRAY TRIGGERS
+  // =========================================================================
+  function ensureSecondaryLoaded() {
+    if (S.secondaryCached || S.secondaryFetching) return;
+    if (S.fetchMs === 0) { S.secondaryCached = true; return; }
+    S.secondaryFetching = true;
+    clearTimeout(S.fetchTimer);
+    S.fetchTimer = setTimeout(() => {
+      S.secondaryFetching = false;
+      S.secondaryCached = true;
+      renderFrame(true);
+    }, S.fetchMs);
+  }
+
+  function controlsAreVisible() {
+    return !S.playing || S.hoverControls || S.pointerInsidePlayer;
+  }
+
+  function wantsTranslationInTray() {
+    if (!S.ccOn || !S.dualEnabled) return false;
+    if (S.peeking) return true;
+    if (!S.playing && S.pauseRevealed) return true;
+    if (S.controlsTrigger === 'controls' && controlsAreVisible() && S.playing) return true;
+    return false;
+  }
+
+  function schedulePauseReveal() {
+    clearTimeout(S.pauseTimer);
+    S.pauseRevealed = false;
+    if (S.playing || !S.ccOn) return;
+    if (!S.dualEnabled) return;
+    if (S.pauseDelayMs === 0) {
+      S.pauseRevealed = true;
+      ensureSecondaryLoaded();
+      renderFrame(true);
+      return;
+    }
+    S.pauseTimer = setTimeout(() => {
+      if (!S.playing && S.ccOn && S.dualEnabled) {
+        S.pauseRevealed = true;
+        ensureSecondaryLoaded();
+        renderFrame(true);
+      }
+    }, S.pauseDelayMs);
+  }
+
+  // =========================================================================
+  // 4. ANIMATED SCENE CANVAS + REAL WEBGL2 GLASS LENS (on #ytsc-overlay only)
+  // =========================================================================
+  const playerEl = $('player');
+  const sceneCanvas = $('scene-canvas');
+  const sceneCtx = sceneCanvas.getContext('2d');
+  const glassCanvas = $('glass-canvas');
+  let gl = null;
+  let glProg = null;
+  let glTex = null;
+  let glUniforms = {};
+
+  function initGlassGL() {
+    gl = glassCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false });
+    if (!gl) return;
+    const vs = `#version 300 es
+      in vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }`;
+    const fs = `#version 300 es
+      precision highp float;
+      uniform sampler2D uTex;
+      uniform vec2 uSize, uCenter, uHalf;
+      uniform float uRadius, uScale;
+      out vec4 o;
+      float sdBox(vec2 p, vec2 b, float r) {
+        r = min(r, min(b.x, b.y));
+        vec2 q = abs(p) - b + r;
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+      }
+      vec3 sampleBg(vec2 p) {
+        vec2 uv = clamp(p / uSize, 0.0, 1.0);
+        return texture(uTex, uv).rgb;
+      }
+      void main() {
+        vec2 p = vec2(gl_FragCoord.x, uSize.y * uScale - gl_FragCoord.y) / uScale;
+        vec2 l = p - uCenter;
+        float d = sdBox(l, uHalf, uRadius);
+        float aa = max(fwidth(d), 1e-4);
+        float mask = 1.0 - smoothstep(-aa, aa, d);
+        if (mask <= 0.0) {
+          float sd = sdBox(l - vec2(0.0, uHalf.y * 0.16), uHalf, uRadius);
+          float sh = 0.28 * (1.0 - smoothstep(-uHalf.y * 0.4, uHalf.y * 0.9, sd));
+          o = vec4(0.0, 0.0, 0.0, sh);
+          return;
+        }
+        float opticH = min(uHalf.y * 2.0, 96.0);
+        float bezel = opticH * 0.30;
+        float t = clamp(-d / bezel, 0.0, 1.0);
+        float edge = pow(1.0 - t, 2.2);
+        vec2 n = normalize(vec2(dFdx(d), dFdy(d)) + 1e-5);
+        float bend = edge * bezel * 0.45;
+        vec2 base = uCenter + (l / 1.04) - n * bend;
+        float split = edge * 2.2;
+        vec3 col;
+        col.r = sampleBg(base + n * split).r;
+        col.g = sampleBg(base).g;
+        col.b = sampleBg(base - n * split).b;
+        float lum = dot(col, vec3(0.299, 0.587, 0.114));
+        col = mix(vec3(lum), col, 1.18);
+        col = mix(col, vec3(0.08, 0.09, 0.12), 0.16);
+        float rim = smoothstep(0.55, 1.0, edge) * 0.55;
+        float topShine = clamp(-n.y * 0.5 + 0.5, 0.0, 1.0) * edge * 0.42;
+        col += vec3(rim + topShine);
+        o = vec4(col * mask, mask);
+      }`;
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      return sh;
+    };
+    glProg = gl.createProgram();
+    gl.attachShader(glProg, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(glProg, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(glProg);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(glProg, 'a');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    glTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, glTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    for (const u of ['uTex', 'uSize', 'uCenter', 'uHalf', 'uRadius', 'uScale']) {
+      glUniforms[u] = gl.getUniformLocation(glProg, u);
+    }
+  }
+
+  function drawScene(tSec) {
+    const w = sceneCanvas.width;
+    const h = sceneCanvas.height;
+    if (!w || !h) return;
+    const ctx = sceneCtx;
+    if (S.scene === 'cinema') {
+      const g = ctx.createLinearGradient(0, 0, w, h);
+      g.addColorStop(0, '#1e2c3a');
+      g.addColorStop(0.55, '#2b2432');
+      g.addColorStop(1, '#12151a');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      const blobs = [
+        [0.25 + Math.sin(tSec * 0.4) * 0.12, 0.38, 0.42, 'rgba(92, 152, 210, 0.42)'],
+        [0.72 + Math.cos(tSec * 0.35) * 0.14, 0.62, 0.46, 'rgba(218, 128, 86, 0.36)'],
+        [0.52 + Math.sin(tSec * 0.25) * 0.16, 0.78, 0.35, 'rgba(130, 200, 175, 0.26)'],
+      ];
+      for (const [bx, by, br, col] of blobs) {
+        const rg = ctx.createRadialGradient(bx * w, by * h, 0, bx * w, by * h, br * w);
+        rg.addColorStop(0, col);
+        rg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = rg;
+        ctx.fillRect(0, 0, w, h);
+      }
+    } else if (S.scene === 'bright') {
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#8cc5f0');
+      g.addColorStop(0.55, '#e7f2fa');
+      g.addColorStop(0.56, '#f2e3c2');
+      g.addColorStop(1, '#dec696');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      const cx = ((tSec * 18) % (w + 200)) - 100;
+      ctx.beginPath();
+      ctx.arc(cx, h * 0.26, h * 0.11, 0, Math.PI * 2);
+      ctx.arc(cx + h * 0.1, h * 0.24, h * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (S.scene === 'busy') {
+      ctx.fillStyle = '#25282c';
+      ctx.fillRect(0, 0, w, h);
+      const stripe = 26;
+      const shift = (tSec * 24) % (stripe * 4);
+      for (let x = -h; x < w + h; x += stripe) {
+        ctx.fillStyle = (Math.floor((x + h) / stripe) % 2) ? '#e5dfd1' : '#323f35';
+        ctx.beginPath();
+        ctx.moveTo(x + shift, 0);
+        ctx.lineTo(x + stripe * 0.55 + shift, 0);
+        ctx.lineTo(x - h * 0.4 + stripe * 0.55 + shift, h);
+        ctx.lineTo(x - h * 0.4 + shift, h);
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(255, 224, 130, 0.85)';
+      ctx.beginPath();
+      ctx.arc(w * 0.32, h * 0.78, h * 0.08, 0, Math.PI * 2);
+      ctx.arc(w * 0.66, h * 0.74, h * 0.06, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (S.scene === 'slides') {
+      ctx.fillStyle = '#181a20';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#222631';
+      ctx.fillRect(w * 0.07, h * 0.1, w * 0.86, h * 0.72);
+      ctx.fillStyle = '#7e9cd8';
+      ctx.font = `700 ${Math.round(h * 0.052)}px Inter, system-ui, sans-serif`;
+      ctx.fillText('peeking-tray.ts — Stable Captions', w * 0.11, h * 0.22);
+      ctx.font = `500 ${Math.round(h * 0.036)}px ui-monospace, monospace`;
+      const lines = [
+        '// Primary pill lifts -> peeking tray opens underneath',
+        'const tray = document.getElementById("ytsc-guide");',
+        'tray.setTranslation(matchByMaxOverlap(chunk, secondary));',
+        'overlay.liftToClear(Math.max(controlsOffset, tray.height + 8));',
+      ];
+      lines.forEach((ln, i) => {
+        ctx.fillStyle = ln.startsWith('//') ? '#7d8597' : '#d7dce8';
+        ctx.fillText(ln, w * 0.11, h * (0.34 + i * 0.1));
+      });
+    }
+  }
+
+  const spring = { cx: 0, cy: 0, hw: 0, hh: 0, vx: 0, vy: 0, vw: 0, vh: 0, init: false };
+  function stepSpring(x, v, target, dt) {
+    const omega = 18;
+    const zeta = 0.88;
+    const a = -2 * zeta * omega * v - omega * omega * (x - target);
+    const nv = v + a * dt;
+    return [x + nv * dt, nv];
+  }
+
+  function drawGlass(dt) {
+    const useGlass = S.style === 'frosted' && S.bg.frosted === 'lens' && gl && overlayEl.classList.contains('ytsc-visible');
+    overlayEl.classList.toggle('ytsc-liquid', useGlass);
+    if (!gl) return;
+    gl.viewport(0, 0, glassCanvas.width, glassCanvas.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!useGlass) { spring.init = false; return; }
+    const pr = playerEl.getBoundingClientRect();
+    const or = overlayEl.getBoundingClientRect();
+    if (!pr.width || !or.width) return;
+    const tx = or.left - pr.left + or.width / 2;
+    const ty = or.top - pr.top + or.height / 2;
+    const thw = or.width / 2;
+    const thh = or.height / 2;
+    if (!spring.init) {
+      spring.cx = tx; spring.cy = ty; spring.hw = thw; spring.hh = thh;
+      spring.vx = spring.vy = spring.vw = spring.vh = 0;
+      spring.init = true;
+    } else {
+      [spring.cx, spring.vx] = stepSpring(spring.cx, spring.vx, tx, dt);
+      [spring.cy, spring.vy] = stepSpring(spring.cy, spring.vy, ty, dt);
+      [spring.hw, spring.vw] = stepSpring(spring.hw, spring.vw, thw, dt);
+      [spring.hh, spring.vh] = stepSpring(spring.hh, spring.vh, thh, dt);
+    }
+    const font = parseFloat(getComputedStyle(overlayEl).fontSize) || 18;
+    const oneLineHH = (font * 1.3 + font * 0.84) / 2;
+    const radius = Math.min(spring.hh, oneLineHH * 1.08);
+    const scale = glassCanvas.width / pr.width;
+
+    gl.useProgram(glProg);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, glTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sceneCanvas);
+    gl.uniform1i(glUniforms.uTex, 0);
+    gl.uniform2f(glUniforms.uSize, pr.width, pr.height);
+    gl.uniform2f(glUniforms.uCenter, spring.cx, spring.cy);
+    gl.uniform2f(glUniforms.uHalf, Math.max(8, spring.hw), Math.max(8, spring.hh));
+    gl.uniform1f(glUniforms.uRadius, radius);
+    gl.uniform1f(glUniforms.uScale, scale);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // =========================================================================
+  // 5. OVERLAY + PEEKING TRAY (#ytsc-guide) GEOMETRY & SVG DOTTED BORDER
+  // =========================================================================
+  const overlayEl = $('ytsc-overlay');
+  const textEl = $('ytsc-text');
+  const guideEl = $('ytsc-guide');
+  const guideSvg = $('guide-svg');
+  const guideRect = $('guide-rect');
+  const trayTextEl = $('tray-text');
+
+  let lastChunk = null;
+  let wordSpans = [];
+  let lastTrayText = '';
+  let lastGuideFrameKey = '';
+
+  function paintPrimary(chunk) {
+    lastChunk = chunk;
+    textEl.textContent = '';
+    if (!chunk) {
+      wordSpans = [];
+      overlayEl.classList.remove('ytsc-visible');
+      return;
+    }
+    wordSpans = chunk.words.map((w, i) => {
+      if (i) textEl.appendChild(document.createTextNode(' '));
+      const span = document.createElement('span');
+      span.className = 'ytsc-word';
+      span.textContent = w.text;
+      textEl.appendChild(span);
+      return span;
+    });
+    overlayEl.classList.add('ytsc-visible');
+  }
+
+  function highlightWords(chunk, timeMs) {
+    if (!chunk || !wordSpans.length) return;
+    let active = -1;
+    for (let i = 0; i < chunk.words.length; i++) {
+      if (chunk.words[i].startMs <= timeMs) active = i;
+      else break;
+    }
+    if (active < 0) active = 0;
+    for (let i = 0; i < wordSpans.length; i++) {
+      wordSpans[i].classList.toggle('ytsc-active', i === active);
+    }
+  }
+
+  function setTrayContent(text, code, lang) {
+    trayTextEl.textContent = '';
+    trayTextEl.setAttribute('dir', 'auto');
+    trayTextEl.setAttribute('lang', lang);
+    if (!text) return;
+    const badge = document.createElement('span');
+    badge.className = 'ytsc-lang-badge';
+    badge.textContent = code;
+    trayTextEl.appendChild(badge);
+    trayTextEl.appendChild(document.createTextNode(text));
+  }
+
+  // Exact SVG dotted border math from src/content/overlay.js (_syncGuideFrame)
+  function syncGuideFrame(width, height, radiusPx) {
+    const key = `${width}|${height}|${radiusPx}`;
+    if (key === lastGuideFrameKey) return;
+    lastGuideFrameKey = key;
+    const pad = 1.5;
+    const pitch = 8;
+    const rw = Math.max(0, width - pad * 2);
+    const rh = Math.max(0, height - pad * 2);
+    const outerR = Math.min(radiusPx, width / 2, height / 2);
+    const rr = Math.max(0, Math.min(outerR - pad, rw / 2, rh / 2));
+    const perimeter = 2 * (rw + rh - 4 * rr) + 2 * Math.PI * rr;
+    const pathLength = Math.max(pitch, Math.round(perimeter / pitch) * pitch);
+    guideSvg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    guideRect.setAttribute('x', String(pad));
+    guideRect.setAttribute('y', String(pad));
+    guideRect.setAttribute('width', String(rw));
+    guideRect.setAttribute('height', String(rh));
+    guideRect.setAttribute('rx', String(rr));
+    guideRect.setAttribute('ry', String(rr));
+    guideRect.setAttribute('pathLength', String(pathLength));
+  }
+
+  function setGuideBox(width, height, radiusPx) {
+    guideEl.style.width = `${width}px`;
+    guideEl.style.height = `${height}px`;
+    guideEl.style.borderRadius = `${radiusPx}px`;
+    if (width && height) syncGuideFrame(width, height, radiusPx);
+  }
+
+  function cornerInset(r, y) {
+    if (!(r > 0) || y >= r) return 0;
+    return r - Math.sqrt(r * r - (r - y) * (r - y));
+  }
+
+  // Tray layout from src/content/overlay.js (_measureTray + _syncTray): the caption's own
+  // silhouette drawn on downwards, clear of the scrub bar. Returns the caption's lift.
+  function syncTray(ow, oh, overlayRadius, overlayStyle, controlsVis) {
+    const playerH = playerEl.clientHeight;
+    const slotEl = trayTextEl.parentNode;
+    const captionR = Math.min(overlayRadius, oh / 2);
+    const captionFont = parseFloat(overlayStyle.fontSize);
+    const cap = Math.max(captionFont * 0.8, Math.min(12, captionFont * 0.86));
+    guideEl.style.setProperty('--ytsc-tray-font-cap', `${cap.toFixed(2)}px`);
+    const slotStyle = getComputedStyle(slotEl);
+    const font = parseFloat(slotStyle.fontSize) || 12;
+    const padX = Math.max(font, cornerInset(captionR, parseFloat(slotStyle.paddingBottom)) + font * 0.6);
+    const max = Math.round(playerEl.clientWidth * 0.84);
+    const own = Math.max(Math.floor(ow - padX * 2), Math.round(font * 12));
+    for (const limit of [own, Math.round(font * 30), max]) {
+      guideEl.style.setProperty('--ytsc-tray-max', `${Math.min(limit, max)}px`);
+      if (trayTextEl.scrollHeight <= trayTextEl.clientHeight + 1 && trayTextEl.scrollWidth <= trayTextEl.clientWidth + 1) break;
+    }
+    const range = document.createRange();
+    range.selectNodeContents(trayTextEl);
+    const scale = trayTextEl.getBoundingClientRect().width / trayTextEl.offsetWidth || 1;
+    const lines = new Map();
+    for (const r of range.getClientRects()) {
+      const key = Math.round((r.top + r.bottom) / 2 / 6);
+      const cur = lines.get(key) || { left: Infinity, right: -Infinity };
+      lines.set(key, { left: Math.min(cur.left, r.left), right: Math.max(cur.right, r.right) });
+    }
+    const widest = Math.max(0, ...[...lines.values()].map((l) => l.right - l.left));
+    const textW = Math.min(trayTextEl.offsetWidth, Math.ceil(widest / scale) || Infinity);
+    const needed = Math.ceil(textW + padX * 2);
+    const lip = slotEl.offsetHeight;
+
+    const join = getComputedStyle(guideEl).getPropertyValue('--ytsc-tray-join').trim();
+    const width = join === 'cradle' || needed > ow ? Math.max(needed, ow + 28) : ow;
+    const tuck = Math.max(captionR + 2, Math.min(oh / 2, lip));
+    const height = Math.round(lip + tuck);
+    const radius = Math.min(captionR, height / 2);
+
+    const ratio = parseFloat(overlayStyle.getPropertyValue('--ytsc-bottom-ratio')) || 0;
+    const restFor = (h) => Math.min(playerH - h - 8, Math.max(8, (ratio + S.lift * 0.05) * playerH));
+    const rest = restFor(oh);
+    let bottom = rest + lip;
+    if (controlsVis) {
+      const barTop = playerEl.getBoundingClientRect().bottom - document.querySelector('.yt-bar-track').getBoundingClientRect().top;
+      bottom = Math.max(rest + 44, barTop + 8 + lip);
+    }
+    const lift = Math.ceil(bottom - rest);
+    const trayBottom = Math.min(playerH - oh - 8, rest + lift) - lip;
+    guideEl.style.setProperty('--ytsc-tray-rise', `${Math.round(trayBottom - restFor(height))}px`);
+    guideEl.style.setProperty('--ytsc-tray-lip', `${lip}px`);
+    guideEl.style.setProperty('--ytsc-tray-caption-w', `${ow}px`);
+    guideEl.style.setProperty('--ytsc-tray-caption-h', `${oh}px`);
+    guideEl.style.setProperty('--ytsc-tray-caption-r', `${captionR}px`);
+    setGuideBox(width, height, radius);
+    return lift;
+  }
+
+  let toastTimer = 0;
+  function showToast(msg) {
+    const t = $('ytsc-toast');
+    t.textContent = msg;
+    t.classList.add('visible');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('visible'), 1300);
+  }
+
+  function formatTime(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const m = Math.floor(s / 60);
+    return `${m}:${String(s % 60).padStart(2, '0')}`;
+  }
+
+  function renderFrame(force = false) {
+    const controlsVis = controlsAreVisible();
+    playerEl.classList.toggle('ytp-autohide', !controlsVis);
+    playerEl.classList.toggle('playing-mode', S.playing);
+
+    const { cue, graced } = S.ccOn ? resolvePrimaryCue(S.timeMs) : { cue: null, graced: false };
+    if (cue !== lastChunk || force) paintPrimary(cue);
+    if (cue) highlightWords(cue, graced ? cue.words.at(-1).startMs : S.timeMs);
+
+    const wantsDual = Boolean(cue && wantsTranslationInTray());
+    if (wantsDual && !S.secondaryCached && !S.secondaryFetching) ensureSecondaryLoaded();
+    const dualReady = wantsDual && S.secondaryCached;
+    const { primary, secondary, secLang } = langCodes();
+    const matched = dualReady ? findSecondaryText(cue, S.timeMs) : { text: '', overlap: 0 };
+    const hasTranslation = Boolean(dualReady && matched.text);
+
+    // Tray is visible whenever controls are showing (as resting guide OR translation)
+    // OR when holding Shift+L to peek while controls are hidden!
+    const trayVisible = Boolean(cue && (controlsVis || S.peeking));
+
+    if (!cue) {
+      guideEl.setAttribute('data-ytsc-guide', 'off');
+      guideEl.classList.remove('tray-visible', 'has-translation');
+      overlayEl.style.setProperty('--ytsc-overlay-offset', '0px');
+      guideEl.style.removeProperty('--ytsc-tray-rise');
+    } else {
+      guideEl.setAttribute('data-ytsc-guide', 'ready');
+      // Keep translation styling/text during fade-out so closing tucks smoothly behind the caption.
+      if (hasTranslation) {
+        if (matched.text !== lastTrayText || force) {
+          lastTrayText = matched.text;
+          setTrayContent(matched.text, secondary, secLang);
+        }
+        guideEl.classList.add('has-translation');
+      } else if (trayVisible) {
+        guideEl.classList.remove('has-translation');
+      }
+
+      const ow = overlayEl.offsetWidth;
+      const oh = overlayEl.offsetHeight;
+      const overlayStyle = getComputedStyle(overlayEl);
+      const overlayRadius = parseFloat(overlayStyle.borderRadius) || 8;
+      let overlayOffset = controlsVis ? 44 : 0;
+
+      if (hasTranslation) {
+        overlayOffset = syncTray(ow, oh, overlayRadius, overlayStyle, controlsVis);
+      } else if (trayVisible) {
+        if (S.peeking && !controlsVis) overlayOffset = Math.min(57, Math.max(29, playerEl.clientHeight * 0.048));
+        guideEl.style.removeProperty('--ytsc-tray-rise');
+        setGuideBox(ow, oh, overlayRadius);
+      } else {
+        guideEl.style.removeProperty('--ytsc-tray-rise'); // closing: travels back with the caption
+      }
+
+      overlayEl.style.setProperty('--ytsc-overlay-offset', `${Math.round(overlayOffset)}px`);
+      guideEl.classList.toggle('tray-visible', trayVisible);
+    }
+
+    // HUD & controls readouts
+    const pct = Math.min(100, Math.max(0, (S.timeMs / S.duration) * 100));
+    $('yt-bar-fill').style.width = `${pct}%`;
+    $('seek').value = Math.round((S.timeMs / S.duration) * 1000);
+    const timeStr = `${formatTime(S.timeMs)} / ${formatTime(S.duration)}`;
+    $('time-label').textContent = timeStr;
+    $('yt-time').textContent = timeStr;
+    $('yt-play-glyph').textContent = S.playing ? '❚❚' : '▶';
+    $('play-btn').textContent = S.playing ? 'Pause' : 'Play';
+    $('yt-cc-pill').classList.toggle('on', S.ccOn);
+    $('cc-btn').classList.toggle('active', S.ccOn);
+    $('cc-btn').textContent = S.ccOn ? 'CC: On' : 'CC: Off';
+    $('hud-langs').textContent = `${primary} · tray ${secondary}`;
+
+    const dot = $('hud-dot');
+    dot.className = 'hud-dot';
+    let stateText = S.playing ? 'Playing (single-line)' : 'Paused';
+    if (!S.ccOn) stateText = 'Captions off';
+    else if (S.peeking && S.secondaryFetching) { stateText = 'Peeking tray (fetching…)'; dot.classList.add('fetching'); }
+    else if (S.peeking && hasTranslation) { stateText = 'Peeking tray (⇧L held)'; dot.classList.add('dual'); }
+    else if (hasTranslation && S.playing) { stateText = 'Hover controls · tray dual'; dot.classList.add('dual'); }
+    else if (hasTranslation && graced) { stateText = 'Paused · tray dual (grace)'; dot.classList.add('dual'); }
+    else if (hasTranslation) { stateText = 'Paused · tray dual'; dot.classList.add('dual'); }
+    else if (!S.playing && S.secondaryFetching) { stateText = 'Paused (fetching…)'; dot.classList.add('fetching'); }
+    else if (trayVisible) { stateText = controlsVis && S.playing ? 'Hover controls (empty guide)' : 'Paused (resting guide)'; }
+    else if (S.playing) { dot.classList.add('playing'); }
+    $('hud-state').textContent = stateText;
+
+    $('inspector').innerHTML = `
+      <div>tray state: <b>${!trayVisible ? 'tucked away' : hasTranslation ? 'open · translation' : 'open · empty guide'}</b></div>
+      <div>primary pill: <b>untouched (${overlayEl.offsetWidth || 0}×${overlayEl.offsetHeight || 0}px)</b></div>
+      <div>tray lift: <b>${overlayEl.style.getPropertyValue('--ytsc-overlay-offset') || '0px'}</b></div>
+      <div>secondary cache: <b>${S.secondaryCached ? 'warm (0ms)' : S.secondaryFetching ? 'fetching…' : 'cold (lazy)'}</b></div>
+      <div>overlap match: <b>${hasTranslation ? `${matched.overlap} ms` : '—'}</b></div>
+    `;
+  }
+
+  // =========================================================================
+  // 6. RESIZE & ANIMATION LOOP
+  // =========================================================================
+  function resizeCanvases() {
+    const pr = playerEl.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(1, Math.round(pr.width * dpr));
+    const h = Math.max(1, Math.round(pr.height * dpr));
+    if (sceneCanvas.width !== w || sceneCanvas.height !== h) {
+      sceneCanvas.width = w;
+      sceneCanvas.height = h;
+      glassCanvas.width = w;
+      glassCanvas.height = h;
+    }
+    const cssH = `${pr.height}px`;
+    overlayEl.style.setProperty('--ytsc-player-h', cssH);
+    guideEl.style.setProperty('--ytsc-player-h', cssH);
+  }
+  new ResizeObserver(() => { resizeCanvases(); renderFrame(true); }).observe(playerEl);
+
+  let lastTs = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+    lastTs = now;
+    if (S.playing) {
+      S.timeMs += dt * 1000;
+      if (S.timeMs >= S.duration) S.timeMs = 0;
+    }
+    drawScene(now / 1000);
+    renderFrame(false);
+    drawGlass(dt);
+    requestAnimationFrame(loop);
+  }
+
+  // =========================================================================
+  // 7. PLAYBACK, PEEK & UNIFIED Shift+L
+  // =========================================================================
+  function togglePlay(forcePlay = null) {
+    const next = forcePlay !== null ? forcePlay : !S.playing;
+    if (next === S.playing) return;
+    S.playing = next;
+    if (S.playing) {
+      clearTimeout(S.pauseTimer);
+      S.pauseRevealed = false;
+    } else {
+      schedulePauseReveal();
+    }
+    renderFrame(true);
+  }
+
+  function switchLanguage() {
+    S.swapped = !S.swapped;
+    lastTrayText = '';
+    lookup.reset();
+    const { primary } = langCodes();
+    showToast(`Captions: ${primary}`);
+    renderFrame(true);
+  }
+
+  function startPeek() {
+    if (!S.ccOn || S.peeking) return;
+    S.peeking = true;
+    $('peek-btn').classList.add('active');
+    if (S.dualEnabled) ensureSecondaryLoaded();
+    renderFrame(true);
+  }
+
+  function endPeek() {
+    if (!S.peeking) return;
+    S.peeking = false;
+    $('peek-btn').classList.remove('active');
+    renderFrame(true);
+  }
+
+  function setLift(delta) {
+    S.lift = Math.max(-2, Math.min(10, S.lift + delta));
+    for (const node of [overlayEl, guideEl]) {
+      if (S.lift) node.style.setProperty('--ytsc-lift', String(S.lift));
+      else node.style.removeProperty('--ytsc-lift');
+    }
+    showToast(S.lift === 0 ? 'Caption position: default' : `Caption position: ${S.lift > 0 ? 'up' : 'down'} ${Math.abs(S.lift)}`);
+    renderFrame(true);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target.closest('input, select, textarea')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    if (e.code === 'KeyL' && e.shiftKey) {
+      e.preventDefault();
+      if (e.repeat || S.shiftLDown) return;
+      S.shiftLDown = true;
+      S.shiftLHeld = false;
+      clearTimeout(S.shiftLTimer);
+      S.shiftLTimer = setTimeout(() => {
+        if (!S.shiftLDown) return;
+        S.shiftLHeld = true;
+        startPeek();
+      }, S.holdMs);
+      return;
+    }
+
+    if (e.repeat && e.key !== 'K' && e.key !== 'J') return;
+    if (e.key === ' ' || (e.key === 'k' && !e.shiftKey)) {
+      e.preventDefault();
+      togglePlay();
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      S.timeMs = Math.max(0, S.timeMs - 2000);
+      renderFrame(true);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      S.timeMs = Math.min(S.duration - 10, S.timeMs + 2000);
+      renderFrame(true);
+    } else if (e.key === 'c' && !e.shiftKey) {
+      e.preventDefault();
+      S.ccOn = !S.ccOn;
+      if (!S.ccOn) endPeek();
+      else if (!S.playing) schedulePauseReveal();
+      renderFrame(true);
+    } else if (e.key === 'K' && e.shiftKey) {
+      e.preventDefault();
+      setLift(1);
+    } else if (e.key === 'J' && e.shiftKey) {
+      e.preventDefault();
+      setLift(-1);
+    }
+  });
+
+  function releaseShiftL() {
+    if (!S.shiftLDown) return;
+    clearTimeout(S.shiftLTimer);
+    const wasHeld = S.shiftLHeld;
+    S.shiftLDown = false;
+    S.shiftLHeld = false;
+    if (wasHeld) endPeek();
+    else switchLanguage();
+  }
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'KeyL' || e.key === 'Shift') releaseShiftL();
+  });
+  window.addEventListener('blur', () => {
+    if (S.shiftLDown) {
+      clearTimeout(S.shiftLTimer);
+      S.shiftLDown = false;
+      S.shiftLHeld = false;
+      endPeek();
+    }
+  });
+
+  // =========================================================================
+  // 8. UI WIRING
+  // =========================================================================
+  const BG_OPTIONS = {
+    frosted: [['lens', 'Glass lens'], ['clear', 'Clear'], ['light', 'Light'], ['medium', 'Medium'], ['dark', 'Dark'], ['solid', 'Solid']],
+    tiktok: [['off', 'Off'], ['25', '25%'], ['50', '50%'], ['75', '75%'], ['100', '100%']],
+    boring: [['25', '25%'], ['50', '50%'], ['75', '75%'], ['100', '100%']],
+  };
+
+  function syncStyleAttrs() {
+    root.dataset.ytscStyle = S.style;
+    root.dataset.ytscSize = S.size;
+    root.dataset.ytscFrostedWindow = S.bg.frosted;
+    root.dataset.ytscTiktokWindow = S.bg.tiktok;
+    root.dataset.ytscBoringWindow = S.bg.boring;
+    root.dataset.ytscHighlight = String(S.highlight);
+    root.dataset.ytscBoringHighlight = String(S.style === 'boring' && S.highlight);
+    root.dataset.traySurface = S.surface;
+    root.dataset.dualBadge = S.badge;
+    const sel = $('bg-select');
+    sel.textContent = '';
+    for (const [val, label] of BG_OPTIONS[S.style]) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      opt.selected = S.bg[S.style] === val;
+      sel.appendChild(opt);
+    }
+  }
+
+  function renderScrubSpans() {
+    const el = $('scrub-spans');
+    el.textContent = '';
+    for (const c of primaryChunks()) {
+      const d = document.createElement('span');
+      d.className = 'scrub-cue';
+      d.style.left = `${(c.startMs / S.duration) * 100}%`;
+      d.style.width = `${Math.max(0.4, ((c.endMs - c.startMs) / S.duration) * 100)}%`;
+      el.appendChild(d);
+    }
+    for (const g of S.gaps) {
+      const d = document.createElement('span');
+      d.className = 'scrub-gap';
+      d.style.left = `${(g.startMs / S.duration) * 100}%`;
+      d.style.width = `${((g.endMs - g.startMs) / S.duration) * 100}%`;
+      el.appendChild(d);
+    }
+  }
+
+  $('play-btn').addEventListener('click', () => togglePlay());
+  playerEl.addEventListener('click', () => togglePlay());
+  playerEl.addEventListener('pointerenter', () => { S.pointerInsidePlayer = true; renderFrame(true); });
+  playerEl.addEventListener('pointerleave', () => { S.pointerInsidePlayer = false; renderFrame(true); });
+  $('switch-btn').addEventListener('click', () => switchLanguage());
+  $('cc-btn').addEventListener('click', () => {
+    S.ccOn = !S.ccOn;
+    if (!S.ccOn) endPeek();
+    else if (!S.playing) schedulePauseReveal();
+    renderFrame(true);
+  });
+  $('controls-btn').addEventListener('click', () => {
+    S.hoverControls = !S.hoverControls;
+    $('controls-btn').classList.toggle('active', S.hoverControls);
+    $('controls-btn').textContent = S.hoverControls ? 'Hover Controls: On' : 'Hover Controls: Off';
+    renderFrame(true);
+  });
+
+  const peekBtn = $('peek-btn');
+  peekBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); startPeek(); });
+  window.addEventListener('pointerup', () => { if (!S.shiftLHeld) endPeek(); });
+  peekBtn.addEventListener('pointercancel', () => { if (!S.shiftLHeld) endPeek(); });
+
+  $('sample').addEventListener('change', (e) => {
+    S.sampleKey = e.target.value;
+    S.swapped = false;
+    lastTrayText = '';
+    S.secondaryCached = false;
+    S.secondaryFetching = false;
+    clearTimeout(S.fetchTimer);
+    buildTracks();
+    S.timeMs = (primaryChunks()[0]?.startMs ?? 300) + 500;
+    if (!S.playing) schedulePauseReveal();
+    renderFrame(true);
+  });
+
+  $('scene').addEventListener('change', (e) => { S.scene = e.target.value; });
+
+  $('style-seg').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-style]');
+    if (!b) return;
+    S.style = b.dataset.style;
+    for (const x of $('style-seg').children) x.classList.toggle('on', x === b);
+    syncStyleAttrs();
+    buildTracks();
+    renderFrame(true);
+  });
+
+  $('bg-select').addEventListener('change', (e) => {
+    S.bg[S.style] = e.target.value;
+    syncStyleAttrs();
+    renderFrame(true);
+  });
+
+  $('size-select').addEventListener('change', (e) => {
+    S.size = e.target.value;
+    syncStyleAttrs();
+    renderFrame(true);
+  });
+
+  $('hl-toggle').addEventListener('change', (e) => {
+    S.highlight = e.target.checked;
+    syncStyleAttrs();
+    renderFrame(true);
+  });
+
+  $('surface-seg').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-surface]');
+    if (!b) return;
+    S.surface = b.dataset.surface;
+    for (const x of $('surface-seg').children) x.classList.toggle('on', x === b);
+    syncStyleAttrs();
+    renderFrame(true);
+  });
+
+  $('controls-trigger').addEventListener('change', (e) => {
+    S.controlsTrigger = e.target.value;
+    renderFrame(true);
+  });
+
+  $('granularity').addEventListener('change', (e) => {
+    S.granularity = e.target.value;
+    lastTrayText = '';
+    renderFrame(true);
+  });
+
+  $('badge-mode').addEventListener('change', (e) => {
+    S.badge = e.target.value;
+    syncStyleAttrs();
+    renderFrame(true);
+  });
+
+  $('sub-scale').addEventListener('input', (e) => {
+    const v = Number(e.target.value).toFixed(2);
+    $('sub-scale-out').textContent = `${Math.round(v * 100)}%`;
+    guideEl.style.setProperty('--ytsc-sub-scale', v);
+    renderFrame(true);
+  });
+
+  $('sub-opacity').addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    $('sub-opacity-out').textContent = `${Math.round(v * 100)}%`;
+    guideEl.style.setProperty('--ytsc-sub-opacity', String(v));
+  });
+
+  $('dual-enabled').addEventListener('change', (e) => {
+    S.dualEnabled = e.target.checked;
+    if (!S.playing && S.dualEnabled) schedulePauseReveal();
+    renderFrame(true);
+  });
+  $('pause-delay').addEventListener('change', (e) => { S.pauseDelayMs = Number(e.target.value); });
+  $('grace-ms').addEventListener('change', (e) => { S.graceMs = Number(e.target.value); renderFrame(true); });
+  $('hold-ms').addEventListener('change', (e) => { S.holdMs = Number(e.target.value); });
+  $('fetch-ms').addEventListener('change', (e) => { S.fetchMs = Number(e.target.value); });
+
+  $('seek').addEventListener('input', (e) => {
+    S.timeMs = (Number(e.target.value) / 1000) * S.duration;
+    renderFrame(true);
+  });
+
+  $('jump-mid').addEventListener('click', () => {
+    const c = primaryChunks()[2] || primaryChunks()[0];
+    if (c) S.timeMs = c.startMs + Math.round((c.endMs - c.startMs) * 0.45);
+    togglePlay(false);
+    schedulePauseReveal();
+    renderFrame(true);
+  });
+  $('jump-short').addEventListener('click', () => {
+    const short = primaryChunks().find((c) => c.words.length <= 2) || primaryChunks()[1];
+    if (short) S.timeMs = short.startMs + 200;
+    togglePlay(false);
+    schedulePauseReveal();
+    renderFrame(true);
+  });
+  $('jump-gap').addEventListener('click', () => {
+    const g = S.gaps.find((x) => x.endMs - x.startMs < 2000) || S.gaps[0];
+    if (g) S.timeMs = g.startMs + 600;
+    togglePlay(false);
+    schedulePauseReveal();
+    renderFrame(true);
+  });
+  $('jump-deep-gap').addEventListener('click', () => {
+    const g = S.gaps.find((x) => x.endMs - x.startMs >= 2000) || S.gaps.at(-1);
+    if (g) S.timeMs = g.startMs + 2200;
+    togglePlay(false);
+    schedulePauseReveal();
+    renderFrame(true);
+  });
+  $('reset-cache').addEventListener('click', () => {
+    clearTimeout(S.fetchTimer);
+    S.secondaryCached = false;
+    S.secondaryFetching = false;
+    showToast('Lazy cache cleared');
+    renderFrame(true);
+  });
+
+  // =========================================================================
+  // 9. BOOT
+  // =========================================================================
+  initGlassGL();
+  syncStyleAttrs();
+  buildTracks();
+  resizeCanvases();
+  S.timeMs = (primaryChunks()[0]?.startMs ?? 300) + 600;
+  schedulePauseReveal();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

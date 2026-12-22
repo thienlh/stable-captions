@@ -130,6 +130,9 @@
     $('clean').setAttribute('aria-checked', String(state.clean));
     $('clean-hint').textContent = state.clean && state.cleanStrict
       ? 'Also hide sound tags like [Applause]' : 'Hide fillers and false starts';
+    $('dual-tray').setAttribute('aria-checked', String(state.dualTray));
+    $('dual-hint').textContent = state.dualTray
+      ? 'Show second language on pause or controls' : 'Hold ⇧L to peek translation';
     $('clean-level').hidden = !state.clean;
     const cleanLevel = state.cleanStrict ? 'strict' : 'light';
     for (const b of levels) {
@@ -192,6 +195,7 @@
     else if (t.dataset.cleanLevel) update({ cleanStrict: t.dataset.cleanLevel === 'strict' });
     else if (t.id === 'highlight') toggleHighlight();
     else if (t.id === 'clean') update({ clean: !state.clean });
+    else if (t.id === 'dual-tray') update({ dualTray: !state.dualTray });
     else if (t.id === 'festive') update({ festive: !state.festive });
     else if (t.id === 'status') {
       $('status').classList.add('switching'); // plays the set turning off or on (popup.css)

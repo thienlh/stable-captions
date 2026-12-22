@@ -95,6 +95,7 @@
     cleanStrict: 'ytscCleanStrict',
     highlight: 'ytscHighlight',
     boringHighlight: 'ytscBoringHighlight',
+    dualTray: 'ytscDualTray',
     frostedWindow: 'ytscFrostedWindow',
     tiktokWindow: 'ytscTiktokWindow',
     boringWindow: 'ytscBoringWindow',
