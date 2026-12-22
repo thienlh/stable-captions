@@ -156,6 +156,18 @@ test('manual lyric lines stay whole, wrap, and do not swallow a repeated line', 
   assert.ok(chunks[0].words.every((w) => w.estimated));
 });
 
+test('manual line balancing skips lopsided splits that would strand a trailing emoji after unspaced CJK text', () => {
+  const unspacedWithEmoji = new Json3Parser().parseWords({
+    events: [
+      { tStartMs: 0, dDurationMs: 4000, segs: [{ utf8: 'いつかやろうと思って後回しにしているものたちの、ちょっとした休憩場所になっています 🥲' }] },
+      { tStartMs: 4000, dDurationMs: 3000, segs: [{ utf8: 'いつかやろうと思って後回しにしている ものたちの休憩場所になっています' }] },
+    ],
+  });
+  const chunks = new CaptionChunker().build(unspacedWithEmoji);
+  assert.equal(chunks[0].words.some((w) => w.lineBreak), false, 'does not strand trailing emoji on its own line');
+  assert.equal(chunks[1].words.find((w) => w.lineBreak)?.text, 'ものたちの休憩場所になっています', 'still splits near the midpoint when balanced');
+});
+
 test('a one-word lyric cue stays on its own line and is not cleaned away', () => {
   const words = new Json3Parser().parseWords({
     events: [

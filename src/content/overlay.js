@@ -43,6 +43,50 @@
     ? document.createElementNS(SVG_NS, tag)
     : document.createElement(tag));
 
+  /**
+   * Measures the widest rendered visual line inside `textEl` (in CSS px).
+   * Walks each child element via a Range so inline-block words that wrap
+   * internally (e.g. CJK in Short style) still report per-line fragments,
+   * and inter-word whitespace text nodes cannot skew line bounds.
+   */
+  function measureLines(textEl) {
+    const range = document.createRange();
+    const lines = [];
+    for (const child of textEl.children) {
+      if (String(child.tagName).toUpperCase() === 'BR') continue;
+      range.selectNodeContents(child);
+      const rects = range.getClientRects();
+      for (let i = 0; i < rects.length; i++) {
+        const r = rects[i];
+        if (r.width <= 0.5 || r.height <= 0.5) continue;
+        const mid = (r.top + r.bottom) / 2;
+        let line = null;
+        for (let j = 0; j < lines.length; j++) {
+          const cur = lines[j];
+          const curMid = (cur.top + cur.bottom) / 2;
+          if ((mid >= cur.top && mid <= cur.bottom) || (curMid >= r.top && curMid <= r.bottom)) {
+            line = cur;
+            break;
+          }
+        }
+        if (!line) {
+          lines.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
+        } else {
+          if (r.top < line.top) line.top = r.top;
+          if (r.bottom > line.bottom) line.bottom = r.bottom;
+          if (r.left < line.left) line.left = r.left;
+          if (r.right > line.right) line.right = r.right;
+        }
+      }
+    }
+    let maxWidth = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const w = lines[i].right - lines[i].left;
+      if (w > maxWidth) maxWidth = w;
+    }
+    return { lineCount: lines.length, maxWidth };
+  }
+
   // Keep emoji sequences intact and give only those glyphs the system emoji font.
   // The outer word span still owns timing, highlighting, and line wrapping.
   function paintWord(span, text) {
@@ -87,6 +131,15 @@
       this._guideFrameKey = '';
       this.hideStyle = null;
       this.resizeObserver = null;
+      this.styleObserver = null;
+      this.fittedWidth = false;
+      this.wasLiquid = false;
+      this.onFontsLoaded = () => {
+        if (!this.chunk || !this.el?.classList.contains('ytsc-visible')) return;
+        this._fitWidth();
+        this._syncGuide();
+        this.glass?.kick();
+      };
       this.toast = null;
       this.toastTimer = 0;
       this.lift = 0; // steps up (+) or down (-) from the style's own position
@@ -118,15 +171,57 @@
         // Scale text with the player (theater, fullscreen, mini player); styles.css
         // turns this into a font size using the size setting.
         this.resizeObserver = new ResizeObserver((entries) => {
+          let playerResized = false;
           for (const entry of entries) {
             if (entry.target === this.el) continue;
+            playerResized = true;
             const height = `${entry.target.clientHeight}px`;
             this.el.style.setProperty('--ytsc-player-h', height);
             this.guide?.style.setProperty('--ytsc-player-h', height);
           }
+          if (playerResized) this._fitWidth();
           this._syncGuide();
           this.glass?.kick();
         });
+        if (typeof MutationObserver !== 'undefined') {
+          this.styleObserver = new MutationObserver((records) => {
+            const isLiquid = Boolean(this.el?.classList.contains('ytsc-liquid'));
+            const liquidChanged = isLiquid !== this.wasLiquid;
+            this.wasLiquid = isLiquid;
+            let htmlChanged = false;
+            let kickGlass = false;
+            if (Array.isArray(records)) {
+              for (const r of records) {
+                if (r.target !== document.documentElement) continue;
+                htmlChanged = true;
+                if (r.attributeName !== 'data-ytsc-glass') kickGlass = true;
+              }
+            } else {
+              htmlChanged = kickGlass = true;
+            }
+            if (!htmlChanged && !liquidChanged) return;
+            if (!this.chunk || !this.el?.classList.contains('ytsc-visible')) return;
+            this._fitWidth();
+            this._syncGuide();
+            if (kickGlass) this.glass?.kick();
+          });
+          this.styleObserver.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: [
+              'data-ytsc-size',
+              'data-ytsc-style',
+              'data-ytsc-frosted-window',
+              'data-ytsc-tiktok-window',
+              'data-ytsc-boring-window',
+              'data-ytsc-glass',
+            ],
+          });
+          this.styleObserver.observe(this.el, {
+            attributes: true,
+            attributeFilter: ['class'],
+          });
+        }
+        document.fonts?.addEventListener?.('loadingdone', this.onFontsLoaded);
         this.setLift(this.lift);
       }
       // First mount, or YouTube rebuilt the player (e.g. after a long sleep) and
@@ -143,6 +238,7 @@
         this.resizeObserver.observe(player);
         // Observe the border box so padding changes (e.g. Short's background toggle) resize the guide.
         this.resizeObserver.observe(this.el, { box: 'border-box' });
+        this._fitWidth();
         this._syncGuide();
       }
       this._attachGlass(player);
@@ -233,6 +329,7 @@
       this.untimed = null;
       this._guideFrameKey = '';
       if (this.textEl) this.textEl.textContent = '';
+      this._clearFittedWidth();
       if (this.el) {
         this.el.classList.remove('ytsc-visible', 'ytsc-fresh');
       }
@@ -260,6 +357,10 @@
       this.clear();
       this.resizeObserver?.disconnect();
       this.resizeObserver = null;
+      this.styleObserver?.disconnect();
+      this.styleObserver = null;
+      this.wasLiquid = false;
+      document.fonts?.removeEventListener?.('loadingdone', this.onFontsLoaded);
       clearTimeout(this.toastTimer);
       this.toastTimer = 0;
       this.toast?.remove();
@@ -288,9 +389,12 @@
     _attachGlass(player) {
       const LiquidGlass = globalThis.YTSC?.LiquidGlass;
       if (!this.glass && (!LiquidGlass || !LiquidGlass.supported())) {
-        document.documentElement.dataset.ytscGlass = LiquidGlass
+        const status = LiquidGlass
           ? 'off: unsupported (no WebGL2, or Reduce Transparency is on)'
           : 'off: unavailable';
+        if (document.documentElement.dataset.ytscGlass !== status) {
+          document.documentElement.dataset.ytscGlass = status;
+        }
       }
       if (!this.glass && LiquidGlass?.supported()) {
         if (document.documentElement.dataset.ytscGlass?.startsWith('off:')) {
@@ -390,6 +494,7 @@
         return span;
       });
       this.el.classList.add('ytsc-visible');
+      this._fitWidth();
       this.glass?.setSpeaker?.(chunk.speakerTurn ?? null, Boolean(words[0]?.speakerStart));
       this.glass?.kick(); // a new caption: the glass springs to its size
       // Short's entrance glow plays once when the style is switched to or first
@@ -400,6 +505,40 @@
         this._playIntro();
       }
       this._syncGuide();
+    }
+
+    _clearFittedWidth() {
+      if (!this.fittedWidth) return;
+      this.fittedWidth = false;
+      this.el?.style.removeProperty('width');
+    }
+
+    /**
+     * CSS `text-wrap: balance` narrows wrapped lines without shrinking a
+     * `max-content` box clamped at `max-width`, leaving wide empty side margins.
+     * Shrink the box to the widest balanced line without increasing line count.
+     */
+    _fitWidth() {
+      this._clearFittedWidth();
+      if (!this.el || !this.textEl || !this.chunk || !this.el.classList.contains('ytsc-visible')) return;
+      if (typeof document.createRange !== 'function'
+        || typeof this.el.getBoundingClientRect !== 'function'
+        || typeof this.textEl.getBoundingClientRect !== 'function') return;
+      const box = this.el.getBoundingClientRect();
+      const content = this.textEl.getBoundingClientRect();
+      if (!box.width || !content.width) return;
+      const { lineCount, maxWidth } = measureLines(this.textEl);
+      if (lineCount < 2 || !maxWidth || maxWidth >= content.width - 1) return;
+      const padX = Math.max(0, box.width - content.width);
+      const isBorderBox = typeof getComputedStyle === 'function'
+        && getComputedStyle(this.el)?.boxSizing === 'border-box';
+      for (const slack of [1, 4]) {
+        const target = Math.ceil(maxWidth) + slack;
+        this.el.style.setProperty('width', `${isBorderBox ? target + padX : target}px`);
+        this.fittedWidth = true;
+        if (this.el.getBoundingClientRect().height <= box.height + 1) return;
+      }
+      this._clearFittedWidth();
     }
 
     /**
