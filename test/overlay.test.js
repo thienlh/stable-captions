@@ -570,3 +570,193 @@ test('without liquid glass (Chrome, Firefox) the overlay keeps its CSS panel', (
   overlay.destroy();
   delete root.dataset.ytscGlass;
 });
+
+test('multi-line balanced captions shrink the overlay box to the widest rendered line', () => {
+  const prevCreateRange = document.createRange;
+  const prevGetComputedStyle = globalThis.getComputedStyle;
+  const prevMO = globalThis.MutationObserver;
+  const prevFonts = document.fonts;
+
+  let styleObserverCb = null;
+  let styleObserverDisconnected = false;
+  const observedTargets = [];
+  const fontListeners = new Set();
+  globalThis.MutationObserver = class {
+    constructor(cb) { styleObserverCb = cb; }
+    observe(target, opts) { observedTargets.push([target, opts]); }
+    disconnect() { styleObserverDisconnected = true; }
+  };
+  document.fonts = {
+    addEventListener(type, fn) { if (type === 'loadingdone') fontListeners.add(fn); },
+    removeEventListener(type, fn) { if (type === 'loadingdone') fontListeners.delete(fn); },
+  };
+
+  let boxSizing = 'content-box';
+  let padX = 37.4; // e.g. 0.85em * 2 at 22px font
+  let naturalContentW = 614;
+  let naturalH = 75.7;
+  let minSafeContentW = 460;
+  let rectsByNode = new Map();
+
+  globalThis.getComputedStyle = (el) => ({
+    position: 'relative',
+    boxSizing,
+    getPropertyValue: (name) => el.style.props[name] || '',
+  });
+  document.createRange = () => {
+    let target = null;
+    return {
+      selectNodeContents(node) { target = node; },
+      getClientRects() { return rectsByNode.get(target) || []; },
+    };
+  };
+
+  const overlay = new CaptionOverlay();
+  const attachLayout = () => {
+    overlay.el.getBoundingClientRect = () => {
+      const inline = parseFloat(overlay.el.style.props.width);
+      const contentW = Number.isFinite(inline)
+        ? (boxSizing === 'border-box' ? inline - padX : inline)
+        : naturalContentW;
+      const wrappedExtraLine = contentW < minSafeContentW;
+      return {
+        width: contentW + padX,
+        height: wrappedExtraLine ? naturalH + 28 : naturalH,
+      };
+    };
+    overlay.textEl.getBoundingClientRect = () => {
+      const inline = parseFloat(overlay.el.style.props.width);
+      const contentW = Number.isFinite(inline)
+        ? (boxSizing === 'border-box' ? inline - padX : inline)
+        : naturalContentW;
+      return { width: contentW, height: naturalH - 18 };
+    };
+  };
+
+  try {
+    overlay.mount();
+    attachLayout();
+
+    // 2-line balanced Japanese caption inside a 614px max-width box: widest line is 459.38px.
+    const jaChunk = {
+      text: 'いつかやろうと思って後回しにしているものたちの、ちょっとした休憩場所になっています',
+      words: [{ text: 'いつかやろうと思って後回しにしているものたちの、ちょっとした休憩場所になっています', startMs: 0 }],
+    };
+    overlay.render(jaChunk, 0);
+    // Re-attach rects after spans exist and trigger refit via styleObserver (and verify _paint path too).
+    rectsByNode = new Map([[overlay.spans[0], [
+      { top: 100, bottom: 126, left: 100, right: 559.38, width: 459.38, height: 26 },
+      { top: 129, bottom: 155, left: 110, right: 548.47, width: 438.47, height: 26 },
+    ]]]);
+    styleObserverCb();
+    assert.equal(overlay.el.style.props.width, '461px', 'content-box width shrinks to ceil(459.38) + 1');
+
+    // border-box includes horizontal padding in inline width.
+    boxSizing = 'border-box';
+    styleObserverCb();
+    assert.equal(overlay.el.style.props.width, `${461 + padX}px`, 'border-box accounts for horizontal padding');
+    boxSizing = 'content-box';
+
+    // Re-wrapping guard: if +1px adds a line, tries +4px slack; if still too tall, reverts to natural width.
+    minSafeContentW = 463;
+    styleObserverCb();
+    assert.equal(overlay.el.style.props.width, '464px', 'falls back to +4px slack when +1px wraps');
+    minSafeContentW = 500;
+    styleObserverCb();
+    assert.equal('width' in overlay.el.style.props, false, 'reverts cleanly if shrinking would add a line');
+    minSafeContentW = 460;
+
+    // Multi-word line grouping: words on the same visual line combine left..right, and hidden speaker markers are ignored.
+    const multiWord = {
+      text: '>> Sometimes two balanced lines',
+      words: [
+        { text: 'Sometimes', startMs: 0, speakerStart: true },
+        { text: 'two', startMs: 200 },
+        { text: 'balanced', startMs: 400 },
+        { text: 'lines', startMs: 600 },
+      ],
+    };
+    overlay.render(multiWord, 0);
+    rectsByNode = new Map([
+      // Speaker marker hidden (e.g. Glass lens): empty client rects.
+      [overlay.textEl.children[0], []],
+      [overlay.spans[0], [{ top: 100, bottom: 126, left: 200, right: 320, width: 120, height: 26 }]],
+      [overlay.spans[1], [{ top: 100, bottom: 126, left: 328, right: 372, width: 44, height: 26 }]],
+      [overlay.spans[2], [{ top: 129, bottom: 155, left: 210, right: 315, width: 105, height: 26 }]],
+      [overlay.spans[3], [{ top: 129, bottom: 155, left: 323, right: 380, width: 57, height: 26 }]],
+    ]);
+    minSafeContentW = 170;
+    // Font loading triggers refit too.
+    assert.equal(fontListeners.size, 1);
+    for (const fn of fontListeners) fn();
+    assert.equal(overlay.el.style.props.width, '173px', 'measures span union across words on line 1 (372 - 200 = 172)');
+
+    // Player resize re-fits the width to new layout bounds.
+    rectsByNode.set(overlay.spans[1], [{ top: 100, bottom: 126, left: 328, right: 410, width: 82, height: 26 }]);
+    player.clientHeight = 720;
+    resizeCallback([{ target: player }]);
+    assert.equal(overlay.el.style.props.width, '211px', 'player resize recalculates fitted width');
+
+    // Single-line caption leaves inline width cleared.
+    rectsByNode = new Map([
+      [overlay.spans[0], [{ top: 100, bottom: 126, left: 200, right: 320, width: 120, height: 26 }]],
+      [overlay.spans[1], [{ top: 100, bottom: 126, left: 328, right: 372, width: 44, height: 26 }]],
+      [overlay.spans[2], [{ top: 100, bottom: 126, left: 380, right: 485, width: 105, height: 26 }]],
+      [overlay.spans[3], [{ top: 100, bottom: 126, left: 493, right: 550, width: 57, height: 26 }]],
+    ]);
+    styleObserverCb();
+    assert.equal('width' in overlay.el.style.props, false, 'single-line caption keeps CSS max-content width');
+
+    // Clearing removes any inline width; destroy disconnects observers and font listener.
+    rectsByNode.set(overlay.spans[2], [{ top: 129, bottom: 155, left: 210, right: 315, width: 105, height: 26 }]);
+    rectsByNode.set(overlay.spans[3], [{ top: 129, bottom: 155, left: 323, right: 380, width: 57, height: 26 }]);
+    styleObserverCb([{ target: root, attributeName: 'data-ytsc-size' }]);
+    assert.ok('width' in overlay.el.style.props);
+
+    // Status-only data-ytsc-glass mutations refit without kicking glass; toggling ytsc-liquid refits for the >> marker.
+    let glassKicks = 0;
+    overlay.glass = { kick: () => { glassKicks += 1; }, destroy() {} };
+    assert.ok(observedTargets.some(([t, o]) => t === overlay.el && o.attributeFilter?.includes('class')), 'observes overlay class for ytsc-liquid');
+    overlay.el.classList.add('ytsc-liquid');
+    styleObserverCb([{ target: overlay.el, attributeName: 'class' }]);
+    assert.equal(overlay.el.style.props.width, '173px');
+    assert.equal(glassKicks, 0, 'ytsc-liquid toggle does not re-kick glass');
+
+    // Leaving Glass lens: data-ytsc-frosted-window fires before ytsc-liquid is removed, then ytsc-liquid comes off and >> reappears.
+    styleObserverCb([{ target: root, attributeName: 'data-ytsc-frosted-window' }]);
+    assert.equal(glassKicks, 1, 'non-glass html attribute change kicks glass');
+    rectsByNode.set(overlay.textEl.children[0], [{ top: 100, bottom: 126, left: 164, right: 200, width: 36, height: 26 }]);
+    overlay.el.classList.remove('ytsc-liquid');
+    styleObserverCb([{ target: overlay.el, attributeName: 'class' }]);
+    assert.equal(overlay.el.style.props.width, '209px', 'refits once ytsc-liquid is removed and >> speaker marker reappears (372 - 164 = 208)');
+    assert.equal(glassKicks, 1, 'removing ytsc-liquid does not re-kick glass');
+
+    // data-ytsc-glass mutation alone never kicks glass (prevents rAF loop under forced-colors / reduced-transparency).
+    styleObserverCb([{ target: root, attributeName: 'data-ytsc-glass' }]);
+    assert.equal(glassKicks, 1, 'data-ytsc-glass mutation skips glass.kick()');
+
+    // Unrelated class changes on overlay.el (e.g. ytsc-fresh) do not refit or kick glass.
+    rectsByNode.set(overlay.spans[1], [{ top: 100, bottom: 126, left: 328, right: 450, width: 122, height: 26 }]);
+    overlay.el.classList.add('ytsc-fresh');
+    styleObserverCb([{ target: overlay.el, attributeName: 'class' }]);
+    assert.equal(overlay.el.style.props.width, '209px', 'non-liquid class toggle is ignored');
+    assert.equal(glassKicks, 1);
+
+    overlay.render(null);
+    assert.equal('width' in overlay.el.style.props, false, 'clear removes fitted width');
+
+    overlay.destroy();
+    assert.equal(styleObserverDisconnected, true, 'destroy disconnects style MutationObserver');
+    assert.equal(fontListeners.size, 0, 'destroy removes font loading listener');
+  } finally {
+    delete player.clientHeight;
+    overlay.destroy();
+    if (prevCreateRange === undefined) delete document.createRange;
+    else document.createRange = prevCreateRange;
+    globalThis.getComputedStyle = prevGetComputedStyle;
+    if (prevMO === undefined) delete globalThis.MutationObserver;
+    else globalThis.MutationObserver = prevMO;
+    if (prevFonts === undefined) delete document.fonts;
+    else document.fonts = prevFonts;
+  }
+});

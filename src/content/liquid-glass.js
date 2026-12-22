@@ -955,7 +955,8 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         return off;
       }
       if (lensSelected && (this.forcedColors.matches || this.reduceTransparency.matches)) {
-        html.dataset.ytscGlass = this.forcedColors.matches ? 'off: forced colors' : 'off: reduced transparency';
+        const status = this.forcedColors.matches ? 'off: forced colors' : 'off: reduced transparency';
+        if (html.dataset.ytscGlass !== status) html.dataset.ytscGlass = status;
         this._releaseGpu();
         return off;
       }

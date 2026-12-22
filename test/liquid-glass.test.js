@@ -669,6 +669,33 @@ test('disabling forced colors while no caption is visible clears stale off state
   glass.destroy();
 });
 
+test('forced colors does not repeatedly rewrite data-ytsc-glass when already off', () => {
+  const env = fakeEnv();
+  let writes = 0;
+  let stored;
+  Object.defineProperty(env.html.dataset, 'ytscGlass', {
+    configurable: true,
+    enumerable: true,
+    get: () => stored,
+    set: (v) => { writes += 1; stored = v; },
+  });
+  const glass = new LiquidGlass();
+  glass.attach(env.player, env.overlayEl);
+  assert.equal(stored, 'on');
+
+  writes = 0;
+  env.forcedColorsMedia.matches = true;
+  env.forcedColorsMedia.fire('change');
+  env.run(1);
+  assert.equal(stored, 'off: forced colors');
+  assert.equal(writes, 1, 'writes off status once');
+
+  glass.kick();
+  env.run(5);
+  assert.equal(writes, 1, 'subsequent kicks do not rewrite the identical off status');
+  glass.destroy();
+});
+
 test('styles.css suppresses the Clear frosted fallback while Glass lens is loading without relying on prefers-reduced-transparency', () => {
   const css = fs.readFileSync(path.join(root, 'src/content/styles.css'), 'utf8');
   assert.doesNotMatch(

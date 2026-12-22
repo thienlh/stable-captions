@@ -461,6 +461,7 @@
       const total = ends[ends.length - 1];
       const lineCount = Math.ceil(total / this.opts.lineChars);
       if (lineCount < 2) return words;
+      const maxDist = (total / lineCount) * 0.5;
       const breaks = new Set();
       for (let line = 1; line < lineCount; line++) {
         const goal = (total * line) / lineCount;
@@ -468,8 +469,12 @@
         let bestDist = Infinity;
         for (let i = 1; i < words.length; i++) {
           if (breaks.has(i)) continue;
+          // Skip lopsided splits (e.g. an unspaced CJK line followed by a trailing emoji)
+          // where CSS `text-wrap: balance` wraps far better than stranding an orphan.
+          const rawDist = Math.abs(ends[i - 1] - goal);
+          if (rawDist > maxDist) continue;
           // Don't split an echo pair ("lang thang") just because it sits on the midpoint.
-          const dist = Math.abs(ends[i - 1] - goal) + this._echoPenalty(words[i - 1].text, words[i].text);
+          const dist = rawDist + this._echoPenalty(words[i - 1].text, words[i].text);
           if (dist < bestDist) {
             bestDist = dist;
             best = i;
