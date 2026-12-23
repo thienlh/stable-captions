@@ -534,6 +534,59 @@ test('chunks carry deterministic speakerTurn only when speaker markers are prese
   assert.equal(live.push(['>>', 'Bye.'], 300)[0].speakerTurn, 2);
 });
 
+test('speakerMarkers: false omits >> from chunk text and width budgets while keeping speaker breaks and turns', () => {
+  const dialogue = [
+    { text: 'Welcome', startMs: 0, endMs: 300, speakerStart: true },
+    { text: 'back', startMs: 300, endMs: 600 },
+    { text: 'to', startMs: 600, endMs: 800 },
+    { text: 'the', startMs: 800, endMs: 1000 },
+    { text: 'show', startMs: 1000, endMs: 1300 },
+    { text: 'pal', startMs: 1300, endMs: 1600 }, // 28 chars without ">> ", 31 chars with ">> "
+    { text: 'Thanks!', startMs: 1700, endMs: 2100, speakerStart: true },
+  ];
+  const chunker = new CaptionChunker();
+  const withMarkers = chunker.build(dialogue, { speakerMarkers: true });
+  assert.deepEqual(withMarkers.map((c) => c.text), ['>> Welcome back', 'to the show pal', '>> Thanks!']);
+
+  const withoutMarkers = chunker.build(dialogue, { speakerMarkers: false });
+  assert.deepEqual(withoutMarkers.map((c) => c.text), ['Welcome back to the show pal', 'Thanks!']);
+  assert.deepEqual(withoutMarkers.map((c) => c.speakerTurn), [0, 1], 'speakerTurn still increments');
+  assert.equal(withoutMarkers[0].words[0].speakerStart, true);
+  assert.equal(withoutMarkers[1].words[0].speakerStart, true);
+});
+
+test('LiveChunker respects speakerMarkers in width budgets and updates rules without dropping pending words', () => {
+  // "Welcome back everyone today." is 28 chars without ">> ", 31 chars with ">> ".
+  const withMarkers = new LiveChunker({ speakerMarkers: true });
+  assert.deepEqual(
+    withMarkers.push(['>>', 'Welcome', 'back', 'everyone', 'today.'], 0).map((c) => c.text),
+    ['>> Welcome back everyone', 'today.']
+  );
+
+  const withoutMarkers = new LiveChunker({ speakerMarkers: false });
+  const single = withoutMarkers.push(['>>', 'Welcome', 'back', 'everyone', 'today.'], 0);
+  assert.deepEqual(single.map((c) => c.text), ['Welcome back everyone today.']);
+  assert.equal(single[0].words[0].speakerStart, true);
+  assert.equal(single[0].speakerTurn, 0);
+
+  // Toggling speakerMarkers mid-utterance keeps pending words intact and preserves style.
+  const toggled = new LiveChunker({ style: 'frosted', speakerMarkers: true });
+  assert.deepEqual(toggled.push(['>>', 'Welcome', 'back', 'everyone'], 0), []);
+  toggled.setSpeakerMarkers(false);
+  assert.deepEqual(
+    toggled.push(['today.'], 100).map((c) => c.text),
+    ['Welcome back everyone today.']
+  );
+
+  // setStyle preserves speakerMarkers, and setSpeakerMarkers preserves style.
+  toggled.setStyle('boring');
+  assert.equal(toggled.rules.opts.speakerMarkers, false);
+  assert.equal(toggled.rules.opts.maxChars, 42);
+  toggled.setSpeakerMarkers(true);
+  assert.equal(toggled.rules.opts.speakerMarkers, true);
+  assert.equal(toggled.rules.opts.maxChars, 42);
+});
+
 test('auto-translated tracks do not break into 1-word chunks on synthetic word spans, while keeping real pauses', () => {
   // Real opening of 1PcNhNgPwhE (Vietnamese ASR -> English tlang=en).
   const payload = {

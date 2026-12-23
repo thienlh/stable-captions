@@ -129,7 +129,7 @@
     $('highlight-hint').textContent = highlight ? 'Mark the spoken word' : 'Show each caption plainly';
     $('clean').setAttribute('aria-checked', String(state.clean));
     $('clean-hint').textContent = state.clean && state.cleanStrict
-      ? 'Also hide sound tags like [Applause]' : 'Hide fillers and false starts';
+      ? 'Also hide [sound tags] and >>' : 'Hide fillers and false starts';
     $('dual-tray').setAttribute('aria-checked', String(state.dualTray));
     $('dual-hint').textContent = state.dualTray
       ? 'Show second language on pause or controls' : 'Hold ⇧L to peek translation';

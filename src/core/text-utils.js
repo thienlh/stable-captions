@@ -96,13 +96,13 @@
       return out;
     }
 
-    static captionText(words) {
+    static captionText(words, { speakerMarkers = true } = {}) {
       const len = words.length;
       if (!len) return '';
-      let out = (words[0].speakerStart ? '>> ' : '') + words[0].text;
+      let out = (speakerMarkers && words[0].speakerStart ? '>> ' : '') + words[0].text;
       for (let i = 1; i < len; i++) {
         const w = words[i];
-        out += w.speakerStart ? ` >> ${w.text}` : ` ${w.text}`;
+        out += speakerMarkers && w.speakerStart ? ` >> ${w.text}` : ` ${w.text}`;
       }
       return out;
     }

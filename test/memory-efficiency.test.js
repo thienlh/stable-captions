@@ -49,6 +49,35 @@ test('CompactWords and CompactCues round-trip flags, Unicode, speaker turns, and
   assert.deepEqual(packedCues.toArray(), chunks);
   assert.deepEqual(packedCues[0], chunks[0]);
 
+  // Strict clean verbatim omits ">> " in materialized cue.text while preserving speakerStart and speakerTurn.
+  const noMarkerChunks = [
+    { startMs: 100, endMs: 1400, text: 'Xin chào!', words: words.slice(0, 2), index: 0, speakerTurn: 0 },
+    { startMs: 1500, endMs: 2500, text: '♪', words: words.slice(2), index: 1, speakerTurn: 0 },
+  ];
+  const strictPacked = CompactCues.from(noMarkerChunks, words, packedWords, { speakerMarkers: false });
+  assert.equal(strictPacked._words, packedWords);
+  assert.deepEqual(strictPacked.toArray(), noMarkerChunks);
+  assert.equal(strictPacked[0].words[0].speakerStart, true);
+
+  const deltaRaw = [
+    { text: 'um', startMs: 0, endMs: 100, speakerStart: true },
+    { text: 'xin', startMs: 100, endMs: 400 },
+    { text: 'chào!', startMs: 400, endMs: 900 },
+    { text: 'bạn', startMs: 900, endMs: 1200 },
+  ];
+  const packedDeltaRaw = CompactWords.from(deltaRaw);
+  const deltaStrictChunks = [{
+    startMs: 100,
+    endMs: 1700,
+    text: 'Xin chào! bạn',
+    words: [{ ...deltaRaw[1], text: 'Xin', speakerStart: true }, deltaRaw[2], deltaRaw[3]],
+    index: 0,
+    speakerTurn: 0,
+  }];
+  const deltaStrict = CompactCues.from(deltaStrictChunks, deltaRaw, packedDeltaRaw, { speakerMarkers: false });
+  assert.ok(deltaStrict._wordMap instanceof Uint16Array);
+  assert.deepEqual(deltaStrict.toArray(), deltaStrictChunks);
+
   const lookup = new CueLookup();
   const firstHit = lookup.atTime(packedCues, 250);
   const secondHit = lookup.atTime(packedCues, 600);

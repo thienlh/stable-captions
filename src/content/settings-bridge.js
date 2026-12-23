@@ -200,7 +200,7 @@
       if (cleanKey) {
         const on = !current.clean;
         const message = !on ? 'Clean captions: off'
-          : current.cleanStrict ? 'Clean captions: strict (hides fillers, false starts and sound tags)'
+          : current.cleanStrict ? 'Clean captions: strict (hides fillers, false starts, sound tags and >>)'
             : 'Clean captions: on (hides fillers and false starts)';
         setting('clean', on, message);
         return;
