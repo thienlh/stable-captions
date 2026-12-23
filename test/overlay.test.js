@@ -961,18 +961,15 @@ test('peeking tray steps out around text wider than a short caption', () => {
   withTray((overlay, { px, trayBottom }) => {
     overlay.el.offsetWidth = 90;
     overlay.render({ text: 'Right.', words: [{ text: 'Right.', startMs: 0 }] }, 0, vi());
-    const width = px(overlay.guide, '--ytsc-tray-frame-w');
+    const width = px(overlay.guide, 'width');
     assert.ok(width > 200 && width < 300, `fits its 200px text rather than a fixed width (${width}px)`);
-    assert.equal(overlay.trayRect.parentNode.attributes.viewBox, `0 0 ${width} 65`, 'comes out from behind the middle of the pill');
-    assert.equal(overlay.guide.classList.contains('ytsc-tray-wide'), true);
-    assert.equal(overlay.guide.style.props.width, '90px', 'the end below it keeps the width of the landing caption');
-    assert.equal(trayBottom(), 40);
-    assert.ok(px(overlay.guide, '--ytsc-tray-lip') - 29 >= 14, 'with enough of it showing');
+    assert.equal(trayBottom(), 40, 'still ends where the caption lands');
+    assert.equal(overlay.guide.style.props.height, '95px', 'in one piece');
 
     // A few pixels wider than the caption would look like a mistake: make it a clear step.
     overlay.el.offsetWidth = width - 4;
     overlay.render(trayChunk, 0, vi());
-    assert.equal(px(overlay.guide, '--ytsc-tray-frame-w'), width - 4 + 28);
+    assert.equal(px(overlay.guide, 'width'), width - 4 + 28);
   });
 });
 
@@ -988,21 +985,41 @@ test('peeking tray text stays smaller than the caption at every caption size', (
 
 test('peeking tray wraps to the caption width before growing wider than it', () => {
   withTray((overlay, { px }) => {
-    // 400px of text: two lines inside the 360px pill's straight part if limited, else one wide line.
+    // Text that wraps into 16px lines at any width, e.g. 400px of it on one line.
+    let text = 400;
     const limit = () => parseFloat(overlay.guide.style.props['--ytsc-tray-max']);
+    const lines = () => Number(overlay.guide.style.props['--ytsc-tray-lines']);
     Object.defineProperties(overlay.trayText, {
-      offsetWidth: { get: () => Math.min(400, limit()) },
-      clientHeight: { get: () => 32 },
-      scrollHeight: { get: () => 16 * Math.ceil(400 / limit()) },
+      offsetWidth: { get: () => Math.min(text, limit()) },
+      clientHeight: { get: () => 16 * lines() },
+      scrollHeight: { get: () => 16 * Math.ceil(text / limit()) },
     });
+    const whole = () => overlay.trayText.scrollHeight <= overlay.trayText.clientHeight;
     overlay.render(trayChunk, 0, vi());
-    assert.equal(overlay.guide.classList.contains('ytsc-tray-wide'), false, 'sides stay in line with the caption');
+    assert.equal(overlay.guide.style.props.width, '360px', 'sides stay in line with the caption');
+    assert.equal(lines(), 2);
 
-    // A one-word caption can't hold it in two lines: grow instead of truncating.
-    overlay.el.offsetWidth = 90;
+    // A little too long for two such lines: a third one, not a tray twice as wide.
+    text = 800;
     overlay.render({ ...trayChunk }, 0, vi());
-    assert.ok(px(overlay.guide, '--ytsc-tray-frame-w') > 360);
-    assert.ok(overlay.trayText.scrollHeight <= 32, 'nothing is cut off');
+    assert.equal(overlay.guide.style.props.width, '360px');
+    assert.equal(lines(), 3);
+    assert.ok(whole());
+
+    // A one-word caption can't hold it: as narrow as the lines allow, instead of truncating.
+    overlay.el.offsetWidth = 90;
+    const narrowest = (count) => {
+      overlay.render({ ...trayChunk }, 0, vi());
+      assert.equal(lines(), count);
+      assert.ok(whole(), 'nothing is cut off');
+      const least = text / count;
+      assert.ok(limit() >= least && limit() <= least + 24, `narrowest ${count} lines (${limit()}px)`);
+    };
+    text = 400;
+    narrowest(2);
+    // Two lines of this would stick out far on both sides: three shorter ones.
+    text = 800;
+    narrowest(3);
   });
 });
 
@@ -1015,11 +1032,10 @@ test('peeking tray joins captions without a frosted panel in their own way', () 
 
     overlay.guide.style.setProperty('--ytsc-tray-join', 'cradle');
     overlay.render({ ...trayChunk }, 0, vi());
-    assert.equal(overlay.guide.style.props['--ytsc-tray-frame-w'], '388px', 'Short: the sides pass beside the letters');
+    assert.equal(overlay.guide.style.props.width, '388px', 'Short: the sides pass beside the letters');
   });
   const css = fs.readFileSync(path.join(__dirname, '../src/content/styles.css'), 'utf8');
-  assert.match(css, /html\[data-ytsc-style="boring"\] #ytsc-guide\.ytsc-has-tray:not\(\.ytsc-tray-wide\)[^{]*\.ytsc-guide-svg \{[^}]*mask:[^}]*transparent var\(--ytsc-tray-lip\)/);
-  assert.match(css, /html\[data-ytsc-style="boring"\] #ytsc-guide \.ytsc-tray-frame \{[^}]*mask:[^}]*--ytsc-tray-side/);
+  assert.match(css, /html\[data-ytsc-style="boring"\] #ytsc-guide\.ytsc-has-tray \.ytsc-guide-svg \{[^}]*mask:[^}]*--ytsc-tray-side/);
   assert.match(css, /\[data-ytsc-tiktok-window="off"\]\) #ytsc-guide \{\s*--ytsc-tray-join:\s*cradle/);
   assert.doesNotMatch(css, /#ytsc-guide\.ytsc-has-tray \.ytsc-guide-inner::before[^{]*\{[^}]*background/, 'a translation keeps the guide\'s own light dotted surface');
   assert.match(css, /#ytsc-guide \.ytsc-tray-slot \{[^}]*z-index:\s*1/, 'the text stays above the caption\'s contact shadow');
@@ -1050,7 +1066,6 @@ test('the tray always ends where the caption lands, whatever the text and player
         overlay.render({ ...trayChunk }, 0, vi());
         const label = `${width}px caption, ${textH}px text, bar ${scrubBarTop}`;
         assert.equal(trayBottom(), 40, label);
-        assert.equal(px(overlay.guide, 'width'), width, label);
         assert.ok(captionBottom() - textH >= 40, `${label}: the text fits above the end`);
 
         player.classList.add('ytp-autohide'); // paused: the tray stays open without the controls
