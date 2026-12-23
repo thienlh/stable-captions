@@ -135,14 +135,14 @@
       return out;
     }
 
-    captionTextRange(start, end) {
+    captionTextRange(start, end, speakerMarkers = true) {
       if (start >= end) return '';
       const f0 = this.flags[start];
-      let out = (f0 & FLAG_SPEAKER_START ? '>> ' : '') +
+      let out = (speakerMarkers && (f0 & FLAG_SPEAKER_START) ? '>> ' : '') +
         this.text.slice(this.textOff[start], this.textOff[start + 1]);
       for (let i = start + 1; i < end; i++) {
         const wText = this.text.slice(this.textOff[i], this.textOff[i + 1]);
-        out += (this.flags[i] & FLAG_SPEAKER_START) ? ` >> ${wText}` : ` ${wText}`;
+        out += speakerMarkers && (this.flags[i] & FLAG_SPEAKER_START) ? ` >> ${wText}` : ` ${wText}`;
       }
       return out;
     }
@@ -177,7 +177,7 @@
    * Single responsibility: compact cue timeline storage & lookup accessors. No DOM.
    */
   class CompactCues {
-    constructor(length, startMs, endOrDur, endIsDur, wordStart, speakerTurn, words, overrides = null, wordMap = null) {
+    constructor(length, startMs, endOrDur, endIsDur, wordStart, speakerTurn, words, overrides = null, wordMap = null, speakerMarkers = true) {
       this.length = length;
       this.startMs = startMs;
       this._endOrDur = endOrDur;
@@ -187,11 +187,12 @@
       this._words = words; // CompactWords (shared source or standalone)
       this._overrides = overrides; // CompactWords | null (only modified words)
       this._wordMap = wordMap; // Uint16Array | Uint32Array | null
+      this._speakerMarkers = speakerMarkers !== false;
       this._cachedIndex = -1;
       this._cachedCue = null;
     }
 
-    static from(chunks, sourceWords = null, packedSourceWords = null) {
+    static from(chunks, sourceWords = null, packedSourceWords = null, { speakerMarkers = true } = {}) {
       if (chunks instanceof CompactCues) return chunks;
       const n = Array.isArray(chunks) ? chunks.length : 0;
       if (!n) {
@@ -202,7 +203,10 @@
           true,
           new Uint16Array(1),
           null,
-          CompactWords.from([])
+          CompactWords.from([]),
+          null,
+          null,
+          speakerMarkers
         );
       }
       const { u32Start, u32End, u16Dur } = analyzeTimeRanges(chunks, n);
@@ -296,13 +300,13 @@
           }
         }
         if (exactIdentity) {
-          return new CompactCues(n, startMs, endOrDur, u16Dur, wordStart, speakerTurn, packedSourceWords);
+          return new CompactCues(n, startMs, endOrDur, u16Dur, wordStart, speakerTurn, packedSourceWords, null, null, speakerMarkers);
         }
         if (sharedCount * 2 >= totalWords) {
           const maxRef = srcLen + overrides.length;
           const wordMap = maxRef <= MAX_UINT16 ? new Uint16Array(refs) : refs;
           const packedOverrides = overrides.length ? CompactWords.from(overrides) : null;
-          return new CompactCues(n, startMs, endOrDur, u16Dur, wordStart, speakerTurn, packedSourceWords, packedOverrides, wordMap);
+          return new CompactCues(n, startMs, endOrDur, u16Dur, wordStart, speakerTurn, packedSourceWords, packedOverrides, wordMap, speakerMarkers);
         }
       }
 
@@ -318,7 +322,7 @@
         }
       }
       const words = CompactWords.from(flatWords);
-      return new CompactCues(n, startMs, endOrDur, u16Dur, wordStart, speakerTurn, words);
+      return new CompactCues(n, startMs, endOrDur, u16Dur, wordStart, speakerTurn, words, null, null, speakerMarkers);
     }
 
     get byteLength() {
@@ -357,7 +361,7 @@
       let text;
       if (!this._wordMap) {
         words = this._words.sliceRange(from, to);
-        text = this._words.captionTextRange(from, to);
+        text = this._words.captionTextRange(from, to, this._speakerMarkers);
       } else {
         const len = to - from;
         const srcLen = this._words.length;
@@ -367,8 +371,9 @@
           const ref = this._wordMap[from + k];
           const w = ref < srcLen ? this._words.wordAt(ref) : this._overrides.wordAt(ref - srcLen);
           words[k] = w;
-          if (k === 0) text = (w.speakerStart ? '>> ' : '') + w.text;
-          else text += w.speakerStart ? ` >> ${w.text}` : ` ${w.text}`;
+          const mark = this._speakerMarkers && w.speakerStart;
+          if (k === 0) text = (mark ? '>> ' : '') + w.text;
+          else text += mark ? ` >> ${w.text}` : ` ${w.text}`;
         }
       }
       const start = this.startMs[i];

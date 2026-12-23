@@ -484,6 +484,10 @@
       return globalThis.document?.documentElement?.dataset?.ytscClean === 'true';
     }
 
+    strictCleanEnabled() {
+      return this.cleanEnabled() && globalThis.document?.documentElement?.dataset?.ytscCleanStrict === 'true';
+    }
+
     /** Options for Disfluency.clean: strict also drops "[Applause]"-style sound tags. */
     cleanOptions(language = this.activeCaptionLanguage) {
       return { strict: globalThis.document?.documentElement?.dataset?.ytscCleanStrict === 'true', language };
@@ -515,6 +519,7 @@
       const { TrackProvider } = globalThis.YTSC;
       const language = TrackProvider?.languageFromUrl(url) || '';
       const translated = Boolean(TrackProvider?.isAutoTranslatedUrl?.(url));
+      const speakerMarkers = !this.strictCleanEnabled();
       if (this.cleanEnabled()) {
         words = this.disfluency.clean(words, this.cleanOptions(language));
         if (TrackProvider.isAutoCaptionUrl(url)) {
@@ -524,16 +529,21 @@
           });
         }
       }
-      return this.chunker.build(words, { language, translated });
+      return this.chunker.build(
+        words,
+        speakerMarkers ? { language, translated } : { language, translated, speakerMarkers: false }
+      );
     }
 
     rechunk() {
+      this.live?.chunker.setSpeakerMarkers?.(!this.strictCleanEnabled());
       if (!this.words.length) return;
       const sourceWords = typeof this.words.toArray === 'function' ? this.words.toArray() : this.words;
+      const speakerMarkers = !this.strictCleanEnabled();
       const chunks = this.buildChunks(sourceWords);
       this.lookup.reset?.();
       this.cues = chunks.length && CompactCues
-        ? CompactCues.from(chunks, sourceWords, CompactWords && this.words instanceof CompactWords ? this.words : null)
+        ? CompactCues.from(chunks, sourceWords, CompactWords && this.words instanceof CompactWords ? this.words : null, { speakerMarkers })
         : chunks;
       for (const [key, entry] of this.secondaryCache) {
         if (!entry?.words) continue;
@@ -728,9 +738,10 @@
       if (videoId && videoId !== this.videoId) this.overlay.armIntro?.();
       // Drop the previous timeline before building the new chunks to lower peak heap.
       this.stop();
+      const speakerMarkers = !this.strictCleanEnabled();
       const chunks = this.buildChunks(rawWords, url);
       const packedCues = chunks.length && CompactCues
-        ? CompactCues.from(chunks, rawWords, CompactWords && packedWords instanceof CompactWords ? packedWords : null)
+        ? CompactCues.from(chunks, rawWords, CompactWords && packedWords instanceof CompactWords ? packedWords : null, { speakerMarkers })
         : chunks;
       this.mode = 'timeline';
       this.source = source;
@@ -1151,7 +1162,10 @@
       this.log('[ytsc] live mode: stabilizing native captions (enable CC in player)');
       let previousWord = null;
       this.live = new DomSource({
-        chunker: new NS.LiveChunker({ style: document.documentElement.dataset.ytscStyle }),
+        chunker: new NS.LiveChunker({
+          style: document.documentElement.dataset.ytscStyle,
+          speakerMarkers: !this.strictCleanEnabled(),
+        }),
         onChunk: (chunk) => {
           if (!this.captionsEnabled()) {
             previousWord = null;
@@ -1163,7 +1177,8 @@
           const preceding = previousWord;
           previousWord = chunk.words.at(-1);
           if (this.cleanEnabled()) {
-            let words = this.disfluency.clean(chunk.words, { ...this.cleanOptions(), previousWord: preceding });
+            const opts = this.cleanOptions();
+            let words = this.disfluency.clean(chunk.words, { ...opts, previousWord: preceding });
             if (!words.length) {
               this.hideLiveChunk();
               return;
@@ -1178,7 +1193,7 @@
               });
             }
             previousWord = words.at(-1);
-            chunk = { ...chunk, words, text: NS.TextUtils.captionText(words) };
+            chunk = { ...chunk, words, text: NS.TextUtils.captionText(words, { speakerMarkers: !opts.strict }) };
           }
           this.overlay.render(chunk);
           clearTimeout(this.liveHold);

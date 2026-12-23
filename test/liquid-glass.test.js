@@ -526,9 +526,10 @@ test('reduced motion snaps speaker light immediately with no glint', () => {
   glass.destroy();
 });
 
-test('styles.css hides the >> speaker marker only while the Glass lens is active', () => {
+test('styles.css hides the >> speaker marker for Glass lens and for strict clean verbatim across all styles', () => {
   const css = fs.readFileSync(path.join(root, 'src/content/styles.css'), 'utf8');
   assert.match(css, /#ytsc-overlay\.ytsc-liquid \.ytsc-speaker \{[^}]*display:\s*none/);
+  assert.match(css, /html\[data-ytsc-clean="true"\]\[data-ytsc-clean-strict="true"\] #ytsc-overlay \.ytsc-speaker \{[^}]*display:\s*none/);
 });
 
 test('resetSpeaker clears turn history between videos so the next video opens cleanly', () => {

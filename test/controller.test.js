@@ -777,12 +777,124 @@ test('a fully cleaned live chunk clears the previous caption immediately', () =>
     assert.equal(overlay.calls.at(-1), 'render:null');
     emit({ words: [{ text: 'something', speakerStart: true }] });
     assert.equal(overlay.calls.at(-1), 'render:>> something');
+
+    // Strict mode removes >> in live mode too.
+    dataset.ytscCleanStrict = 'true';
+    emit({ words: [{ text: 'clean', speakerStart: true }] });
+    assert.equal(overlay.calls.at(-1), 'render:clean');
   } finally {
     controller.stop();
     globalThis.YTSC.LiveDomSource = LiveDomSource;
     globalThis.YTSC.LiveChunker = LiveChunker;
     if (oldClean === undefined) delete dataset.ytscClean;
     else dataset.ytscClean = oldClean;
+    delete dataset.ytscCleanStrict;
+  }
+});
+
+test('strict clean verbatim removes >> in timeline mode across all styles and restores them when off', () => {
+  const { Json3Parser } = require('../src/core/json3-parser.js');
+  const { Disfluency } = require('../src/core/disfluency.js');
+  const { CaptionChunker } = require('../src/core/chunker.js');
+  const { controller } = makeController();
+  controller.parser = new Json3Parser();
+  controller.disfluency = new Disfluency();
+  controller.chunker = new CaptionChunker();
+  const dataset = document.documentElement.dataset;
+  const prevClean = dataset.ytscClean;
+  const prevStrict = dataset.ytscCleanStrict;
+  const prevStyle = dataset.ytscStyle;
+  const payload = {
+    events: [
+      { tStartMs: 0, dDurationMs: 1000, segs: [{ utf8: '>> First speaker.', isSpeakerChange: 1 }] },
+      { tStartMs: 1000, dDurationMs: 1000, segs: [{ utf8: '>> [Laughter]', isSpeakerChange: 1 }] },
+      { tStartMs: 2000, dDurationMs: 1000, segs: [{ utf8: '>> Second speaker.', isSpeakerChange: 1 }] },
+    ],
+  };
+  try {
+    dataset.ytscClean = 'true';
+    dataset.ytscCleanStrict = 'true';
+    for (const style of ['frosted', 'tiktok', 'boring']) {
+      dataset.ytscStyle = style;
+      controller.followStyle();
+      controller.useTimeline(payload, 'https://yt/api/timedtext?v=A&lang=en&kind=asr', 'test', 'tap', 'A');
+      assert.deepEqual(controller.cues.map((c) => c.text), ['First speaker.', 'Second speaker.'], `${style} strips >>`);
+      assert.deepEqual(controller.cues.map((c) => c.speakerTurn), [0, 1], `${style} keeps speaker turns`);
+    }
+
+    // Turning strict off restores >> on rechunk.
+    dataset.ytscCleanStrict = 'false';
+    controller.rechunk();
+    assert.deepEqual(controller.cues.map((c) => c.text), ['>> First speaker.', '>> [Laughter]', '>> Second speaker.']);
+
+    // Turning clean off with cleanStrict still true keeps >> (strict does nothing while clean is off).
+    dataset.ytscClean = 'false';
+    dataset.ytscCleanStrict = 'true';
+    controller.rechunk();
+    assert.deepEqual(controller.cues.map((c) => c.text), ['>> First speaker.', '>> [Laughter]', '>> Second speaker.']);
+  } finally {
+    controller.stop();
+    if (prevClean === undefined) delete dataset.ytscClean; else dataset.ytscClean = prevClean;
+    if (prevStrict === undefined) delete dataset.ytscCleanStrict; else dataset.ytscCleanStrict = prevStrict;
+    if (prevStyle === undefined) delete dataset.ytscStyle; else dataset.ytscStyle = prevStyle;
+  }
+});
+
+test('strict live mode passes speakerMarkers: false to LiveChunker and refreshes its rules on clean changes', () => {
+  const { LiveChunker } = require('../src/core/chunker.js');
+  const { Disfluency } = require('../src/core/disfluency.js');
+  const { controller, overlay } = makeController();
+  controller.disfluency = new Disfluency();
+  const { LiveDomSource, LiveChunker: origLiveChunker } = globalThis.YTSC;
+  const dataset = document.documentElement.dataset;
+  const prevClean = dataset.ytscClean;
+  const prevStrict = dataset.ytscCleanStrict;
+  let activeSource;
+  globalThis.YTSC.LiveChunker = LiveChunker;
+  globalThis.YTSC.LiveDomSource = class {
+    constructor({ chunker, onChunk }) {
+      this.chunker = chunker;
+      this.onChunk = onChunk;
+      activeSource = this;
+    }
+    start() {}
+    stop() {}
+    push(words, nowMs = 0) {
+      for (const chunk of this.chunker.push(words, nowMs)) this.onChunk(chunk);
+    }
+  };
+  try {
+    // Strict on from startup: 28-char turn stays one chunk instead of splitting at 30 chars.
+    dataset.ytscClean = 'true';
+    dataset.ytscCleanStrict = 'true';
+    controller.startLiveMode();
+    overlay.calls.length = 0;
+    activeSource.push(['>>', 'Welcome', 'back', 'everyone', 'today.']);
+    assert.deepEqual(overlay.calls, ['render:Welcome back everyone today.']);
+
+    // Toggling strict on mid-utterance updates LiveChunker rules while keeping pending words.
+    dataset.ytscCleanStrict = 'false';
+    controller.rechunk();
+    overlay.calls.length = 0;
+    activeSource.push(['>>', 'Welcome', 'back', 'everyone']);
+    assert.deepEqual(overlay.calls, []);
+    dataset.ytscCleanStrict = 'true';
+    controller.rechunk();
+    activeSource.push(['today.']);
+    assert.deepEqual(overlay.calls, ['render:Welcome back everyone today.']);
+
+    // Turning clean off while cleanStrict stays true restores >> counting and rendering.
+    dataset.ytscClean = 'false';
+    controller.rechunk();
+    overlay.calls.length = 0;
+    activeSource.push(['>>', 'Welcome', 'back', 'everyone', 'today.']);
+    assert.deepEqual(overlay.calls, ['render:>> Welcome back everyone', 'render:today.']);
+  } finally {
+    controller.stop();
+    globalThis.YTSC.LiveDomSource = LiveDomSource;
+    globalThis.YTSC.LiveChunker = origLiveChunker;
+    if (prevClean === undefined) delete dataset.ytscClean; else dataset.ytscClean = prevClean;
+    if (prevStrict === undefined) delete dataset.ytscCleanStrict; else dataset.ytscCleanStrict = prevStrict;
   }
 });
 

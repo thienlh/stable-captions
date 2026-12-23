@@ -17,6 +17,7 @@
     minCommaWords: 3, // break after a comma once the chunk has this many words
     strandWords: 3, // a sentence end this close to a full chunk is not left on its own
     lineChars: 32, // wrap a manual caption line once it is longer than this
+    speakerMarkers: true, // render ">> " before speaker turns; false in strict clean verbatim
   };
   // Per caption style (the `style` option). Boring, for accessibility, fills one
   // line of its 42ch panel, so captions change less often.
@@ -224,6 +225,7 @@
     constructor(options = {}, textUtils = null) {
       this.opts = { ...DEFAULTS, ...STYLE_OPTIONS[options.style], ...options };
       this.text = textUtils || loadDep('TextUtils', './text-utils.js');
+      this._markerWidth = this.opts.speakerMarkers === false ? 0 : 3;
     }
 
     breakBefore(current, next) {
@@ -289,7 +291,7 @@
      */
     unpunctuatedCut(current, next, sentenceStarts = null) {
       if (current.length < 3) return 0;
-      const nextLen = next.text.length + (next.speakerStart ? 3 : 0);
+      const nextLen = next.text.length + (next.speakerStart ? this._markerWidth : 0);
       // 1. Cut at the strongest internal speech pause when the moved tail fits with `next`.
       let bestPause = this.opts.softPauseMs;
       let pauseCut = 0;
@@ -334,7 +336,7 @@
       if (current.length < 3) return 0;
       let cut = current.length;
       const minCut = Math.max(2, current.length - 2);
-      const nextLen = next.text.length + (next.speakerStart ? 3 : 0);
+      const nextLen = next.text.length + (next.speakerStart ? this._markerWidth : 0);
       while (cut > minCut) {
         const trailing = current[cut - 1];
         const following = current[cut] || next;
@@ -352,7 +354,7 @@
       if (!len) return false;
       if (next.preserveLine && current[len - 1].preserveLine) return false;
       if (len >= this.opts.maxWords) return true;
-      const nextLen = next.text.length + (next.speakerStart ? 3 : 0);
+      const nextLen = next.text.length + (next.speakerStart ? this._markerWidth : 0);
       return this._sliceLength(current, 0, len) + 1 + nextLen > this.opts.maxChars;
     }
 
@@ -420,9 +422,10 @@
     _sliceLength(words, start, end) {
       if (start >= end) return -1;
       let n = -1;
+      const mw = this._markerWidth;
       for (let i = start; i < end; i++) {
         const w = words[i];
-        n += w.text.length + (w.speakerStart ? 3 : 0) + 1;
+        n += w.text.length + (w.speakerStart ? mw : 0) + 1;
       }
       return n;
     }
@@ -440,7 +443,7 @@
       return {
         startMs: balanced[0].startMs,
         endMs: balanced[balanced.length - 1].endMs,
-        text: this.text.captionText(balanced),
+        text: this.text.captionText(balanced, { speakerMarkers: this._markerWidth > 0 }),
         words: balanced,
       };
     }
@@ -454,8 +457,9 @@
       if (words.length < 2 || words.some((w) => !w.preserveLine || w.lineBreak)) return words;
       const ends = [];
       let used = 0;
+      const mw = this._markerWidth;
       words.forEach((word, i) => {
-        used += word.text.length + (word.speakerStart ? 3 : 0) + (i ? 1 : 0);
+        used += word.text.length + (word.speakerStart ? mw : 0) + (i ? 1 : 0);
         ends.push(used);
       });
       const total = ends[ends.length - 1];
@@ -509,9 +513,16 @@
       this.rules = new ChunkRules({ ...this.options, style });
     }
 
-    build(words, { language = '', translated = false } = {}) {
-      const r = translated && this.rules.opts.onsetPauses !== false
-        ? new ChunkRules({ ...this.rules.opts, onsetPauses: false }, this.rules.text)
+    build(words, { language = '', translated = false, speakerMarkers = true } = {}) {
+      const wantMarkers = speakerMarkers && this.rules.opts.speakerMarkers !== false;
+      const disableOnset = translated && this.rules.opts.onsetPauses !== false;
+      const changeMarkers = wantMarkers !== (this.rules.opts.speakerMarkers !== false);
+      const r = disableOnset || changeMarkers
+        ? new ChunkRules({
+          ...this.rules.opts,
+          ...(disableOnset ? { onsetPauses: false } : null),
+          speakerMarkers: wantMarkers,
+        }, this.rules.text)
         : this.rules;
       words = r.text.groupSoundTags(r.text.withSpeakerBoundaries(words));
       const nWords = words.length;
@@ -586,7 +597,9 @@
   class LiveChunker {
     constructor(options = {}) {
       this.options = options;
-      this.setStyle(options.style);
+      this.style = options.style;
+      this.speakerMarkers = options.speakerMarkers !== false;
+      this._rebuildRules();
       this.pending = [];
       this.count = 0;
       this.openTag = 0; // words into a "[…]" tag that has not closed yet
@@ -596,8 +609,24 @@
 
     /** Chunk for this caption style from now on; words already pending stay. */
     setStyle(style) {
-      const maxWords = LIVE_MAX_WORDS[style] ?? LIVE_MAX_WORDS.default;
-      this.rules = new ChunkRules({ maxWords, ...this.options, style });
+      this.style = style;
+      this._rebuildRules();
+    }
+
+    /** Toggle ">> " counting/rendering from now on; words already pending stay. */
+    setSpeakerMarkers(speakerMarkers) {
+      this.speakerMarkers = speakerMarkers !== false;
+      this._rebuildRules();
+    }
+
+    _rebuildRules() {
+      const maxWords = LIVE_MAX_WORDS[this.style] ?? LIVE_MAX_WORDS.default;
+      this.rules = new ChunkRules({
+        maxWords,
+        ...this.options,
+        style: this.style,
+        speakerMarkers: this.speakerMarkers,
+      });
     }
 
     /** Returns the chunks completed by these words (possibly none). */
