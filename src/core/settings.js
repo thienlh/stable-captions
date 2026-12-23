@@ -82,7 +82,7 @@
   const festiveActive = (festive, date) => festive !== false && isFestiveSeason(date);
 
   // Clean verbatim hides fillers and false starts. Its stricter level, cleanStrict, also
-  // hides YouTube's sound tags ("[Applause]", "[Music]"…); it does nothing while clean is off.
+  // hides YouTube's sound tags ("[Applause]", "[Music]"…) and ">>" speaker markers; it does nothing while clean is off.
   // enabled: the popup's master switch. Off leaves YouTube's own captions alone
   // everywhere and dims the toolbar icon (background.js).
   const DEFAULTS = {

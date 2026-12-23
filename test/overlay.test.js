@@ -185,7 +185,7 @@ test('emoji keep their full sequences and the surrounding word timing', () => {
   overlay.destroy();
 });
 
-test('strict cleaning renders one speaker marker after removing empty laughter turns', () => {
+test('strict cleaning removes >> speaker markers across all styles while preserving speaker turns', () => {
   const { Json3Parser } = require('../src/core/json3-parser.js');
   const { Disfluency } = require('../src/core/disfluency.js');
   const { CaptionChunker } = require('../src/core/chunker.js');
@@ -195,20 +195,119 @@ test('strict cleaning renders one speaker marker after removing empty laughter t
   ] };
   const words = new Json3Parser().parseWords(payload, { asr: true });
   const cleaned = new Disfluency().clean(words, { strict: true });
-  for (const style of ['frosted', 'tiktok', 'boring']) {
-    const overlay = new CaptionOverlay();
-    try {
-      const chunks = new CaptionChunker({ style }).build(cleaned);
-      assert.equal(chunks.length, 1);
-      assert.equal(chunks[0].text, '>> something');
-      overlay.render(chunks[0], chunks[0].startMs);
-      assert.equal(overlay.el.textContent, '>> something');
-      assert.equal(overlay.spans.length, 1, 'a marker does not become an extra timed word');
-      assert.equal(overlay.spans[0].textContent, 'something');
-      assert.ok(overlay.spans[0].classList.contains('ytsc-active'));
-    } finally {
-      overlay.destroy();
+  const prevClean = root.dataset.ytscClean;
+  const prevStrict = root.dataset.ytscCleanStrict;
+  const prevStyle = root.dataset.ytscStyle;
+  try {
+    root.dataset.ytscClean = 'true';
+    root.dataset.ytscCleanStrict = 'true';
+    for (const style of ['frosted', 'tiktok', 'boring']) {
+      root.dataset.ytscStyle = style;
+      const overlay = new CaptionOverlay();
+      try {
+        const chunks = new CaptionChunker({ style }).build(cleaned, { speakerMarkers: false });
+        assert.equal(chunks.length, 1);
+        assert.equal(chunks[0].text, 'something');
+        assert.equal(chunks[0].words[0].speakerStart, true, 'speaker boundary metadata stays for chunking and Glass lens');
+        assert.equal(chunks[0].speakerTurn, 0);
+        overlay.render(chunks[0], chunks[0].startMs);
+        assert.equal(overlay.el.textContent, 'something');
+        assert.equal(overlay.textEl.children.length, 1, 'no .ytsc-speaker span rendered in strict mode');
+        assert.equal(overlay.spans.length, 1);
+        assert.equal(overlay.spans[0].textContent, 'something');
+        assert.ok(overlay.spans[0].classList.contains('ytsc-active'));
+      } finally {
+        overlay.destroy();
+      }
     }
+
+    // cleanStrict does nothing when clean verbatim is off: >> stays visible.
+    root.dataset.ytscClean = 'false';
+    const overlayOff = new CaptionOverlay();
+    try {
+      const chunks = new CaptionChunker().build(cleaned);
+      overlayOff.render(chunks[0], chunks[0].startMs);
+      assert.equal(overlayOff.el.textContent, '>> something');
+      assert.equal(overlayOff.textEl.children[0].className, 'ytsc-speaker');
+    } finally {
+      overlayOff.destroy();
+    }
+  } finally {
+    if (prevClean === undefined) delete root.dataset.ytscClean; else root.dataset.ytscClean = prevClean;
+    if (prevStrict === undefined) delete root.dataset.ytscCleanStrict; else root.dataset.ytscCleanStrict = prevStrict;
+    if (prevStyle === undefined) delete root.dataset.ytscStyle; else root.dataset.ytscStyle = prevStyle;
+  }
+});
+
+test('toggling strict clean verbatim updates an active caption and preserves Glass lens speaker turns', () => {
+  const prevMO = globalThis.MutationObserver;
+  const prevClean = root.dataset.ytscClean;
+  const prevStrict = root.dataset.ytscCleanStrict;
+  let styleObserverCb = null;
+  const observed = [];
+  globalThis.MutationObserver = class {
+    constructor(cb) { styleObserverCb = cb; }
+    observe(target, opts) { observed.push([target, opts]); }
+    disconnect() {}
+  };
+  const calls = [];
+  class FakeGlass {
+    static supported() { return true; }
+    attach() {}
+    setSpeaker(turn, isSwitch) { calls.push(['speaker', turn, isSwitch]); }
+    kick() { calls.push(['kick']); }
+    destroy() {}
+  }
+  globalThis.YTSC.LiquidGlass = FakeGlass;
+  const overlay = new CaptionOverlay();
+  try {
+    root.dataset.ytscClean = 'true';
+    root.dataset.ytscCleanStrict = 'false';
+    const chunk = {
+      text: '>> hello world',
+      speakerTurn: 1,
+      words: [
+        { text: 'hello', startMs: 1000, speakerStart: true },
+        { text: 'world', startMs: 1500 },
+      ],
+    };
+    overlay.render(chunk, 1500);
+    assert.ok(observed.some(([t, o]) => t === root && o.attributeFilter?.includes('data-ytsc-clean') && o.attributeFilter?.includes('data-ytsc-clean-strict')));
+    assert.equal(overlay.el.textContent, '>> hello world');
+    assert.ok(overlay.spans[1].classList.contains('ytsc-active'));
+    assert.deepEqual(calls.find(([c]) => c === 'speaker'), ['speaker', 1, true]);
+
+    // Turning strict on repaints without >>, keeps active word highlight, and does not replay setSpeaker.
+    calls.length = 0;
+    root.dataset.ytscCleanStrict = 'true';
+    styleObserverCb([{ target: root, attributeName: 'data-ytsc-clean-strict' }]);
+    assert.equal(overlay.el.textContent, 'hello world');
+    assert.ok(overlay.spans[1].classList.contains('ytsc-active'), 'active word highlight survives strict repaint');
+    assert.ok(!calls.some(([c]) => c === 'speaker'), 'strict repaint does not re-trigger speaker glint');
+
+    // A brand-new speaker chunk painted under strict mode omits >> yet still updates Glass lens speaker light.
+    calls.length = 0;
+    overlay.render({
+      text: 'next speaker',
+      speakerTurn: 2,
+      words: [
+        { text: 'next', startMs: 2000, speakerStart: true },
+        { text: 'speaker', startMs: 2300 },
+      ],
+    }, 2000);
+    assert.equal(overlay.el.textContent, 'next speaker');
+    assert.deepEqual(calls.find(([c]) => c === 'speaker'), ['speaker', 2, true]);
+
+    // Turning clean verbatim off restores >> immediately on the visible chunk.
+    root.dataset.ytscClean = 'false';
+    styleObserverCb([{ target: root, attributeName: 'data-ytsc-clean' }]);
+    assert.equal(overlay.el.textContent, '>> next speaker');
+  } finally {
+    overlay.destroy();
+    delete globalThis.YTSC.LiquidGlass;
+    globalThis.MutationObserver = prevMO;
+    if (prevClean === undefined) delete root.dataset.ytscClean; else root.dataset.ytscClean = prevClean;
+    if (prevStrict === undefined) delete root.dataset.ytscCleanStrict; else root.dataset.ytscCleanStrict = prevStrict;
   }
 });
 

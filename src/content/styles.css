@@ -153,6 +153,10 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay.ytsc-liq
 #ytsc-overlay.ytsc-liquid .ytsc-speaker {
   display: none;
 }
+/* Strict clean verbatim removes ">>" speaker markers across every style and panel level. */
+html[data-ytsc-clean="true"][data-ytsc-clean-strict="true"] #ytsc-overlay .ytsc-speaker {
+  display: none;
+}
 /* The festive hoarfrost would hide the rim's bend; the pixel snow still drifts over the glass. */
 html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay.ytsc-liquid::before {
   display: none;

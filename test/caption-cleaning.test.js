@@ -66,21 +66,26 @@ test('video: repeated speech retains its own timestamps before the clean switch 
   assert.equal(text(parse('restart')), 'I had a I had a really big crush on you.');
 });
 
-test('video: every style and cleaning level keeps sound tags and single speaker markers with their content', () => {
+test('video: every style and cleaning level keeps sound tags and speaker boundaries with their content', () => {
   for (const name of Object.keys(clips)) {
     const words = parse(name);
     const original = structuredClone(words);
     for (const style of ['frosted', 'tiktok', 'boring']) {
       for (const strict of [null, false, true]) {
-        const chunks = new CaptionChunker({ style }).build(strict === null ? words : cleaner.clean(words, { strict }));
+        const cleaned = strict === null ? words : cleaner.clean(words, { strict });
+        const chunks = new CaptionChunker({ style }).build(cleaned, { speakerMarkers: strict !== true });
         for (const [i, chunk] of chunks.entries()) {
-          assert.equal(chunk.text.startsWith('>> '), Boolean(chunk.words[0].speakerStart), `${name}: ${chunk.text}`);
-          assert.doesNotMatch(chunk.text, />>\s*>>|^>>[.\s]*$/, `${name}: ${chunk.text}`);
+          if (strict === true) {
+            assert.doesNotMatch(chunk.text, />>/, `${name}: ${chunk.text}`);
+            assert.doesNotMatch(chunk.text, /\[/);
+          } else {
+            assert.equal(chunk.text.startsWith('>> '), Boolean(chunk.words[0].speakerStart), `${name}: ${chunk.text}`);
+            assert.doesNotMatch(chunk.text, />>\s*>>|^>>[.\s]*$/, `${name}: ${chunk.text}`);
+          }
           assert.equal(chunk.text.includes('['), chunk.text.includes(']'), `${name}: ${chunk.text}`);
           assert.ok(chunk.endMs > chunk.startMs);
           if (chunks[i + 1]) assert.ok(chunk.endMs <= chunks[i + 1].startMs);
           assert.ok(chunk.words.slice(1).every(w => !w.speakerStart), 'speaker changes begin a new caption');
-          if (strict) assert.doesNotMatch(chunk.text, /\[/);
         }
       }
     }

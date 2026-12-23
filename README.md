@@ -115,8 +115,8 @@ The cleaner also recognizes unfinished phrases up to four words long, such as
 Matching stops at sentence ends, speaker changes, caption cues and pauses.
 Punctuation, opening quotes and capitals move onto neighbouring words. Short
 hesitations can extend the previous word, but new sentences, speaker turns and long pauses
-do not. YouTube's `>>` speaker markers stay visible beside the next surviving word:
-removing an empty turn collapses `>> [laughter] >> something` to `>> something` in Strict mode.
+do not. In normal Clean verbatim, YouTube's `>>` speaker markers stay visible beside the
+next surviving word (except on Glass lens, which signals speaker turns with reflected light).
 
 YouTube's `[Music]` tags (`[Musik]`, `[âm nhạc]`, …) become a standalone ♪ chunk, merged when
 adjacent, including brief music cues. Other tags like `[Applause]` and `[Laughter]` stay whole in their own chunk (while `[ __ ]` stays inline). In live mode cleaning works per chunk,
@@ -126,9 +126,10 @@ On auto-generated (`kind=asr`) and auto-translated (`tlang`) tracks, Clean verba
 
 **Strict**, "squeaky clean" (popup: the sparkly aqua dot beside the clean verbatim switch; the mint one is the default level) goes further: every sound tag
 YouTube's auto-captions insert (`[Applause]`, `[Laughter]`, `[Music]`, `[snorts]`, …, up to six
-words) is dropped, so only speech is left; no ♪ either. A tag's sentence stop stays on the word
-before it, and its time is left as a gap (the pause is real). `[ __ ]`, YouTube's bleeped swear
-word, is kept.
+words) is dropped, so only speech is left; no ♪ either, and `>>` speaker markers are removed
+across all styles (speaker turns still begin new chunks and still shift Glass lens's reflected
+light). A tag's sentence stop stays on the word before it, and its time is left as a gap (the
+pause is real). `[ __ ]`, YouTube's bleeped swear word, is kept.
 
 ## Popup
 

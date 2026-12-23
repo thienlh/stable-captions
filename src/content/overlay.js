@@ -158,6 +158,7 @@
       this.styleObserver = null;
       this.fittedWidth = false;
       this.wasLiquid = false;
+      this.wasStrict = false;
       this.onFontsLoaded = () => {
         if (!this.chunk || !this.el?.classList.contains('ytsc-visible')) return;
         this._fitWidth();
@@ -212,19 +213,32 @@
             const isLiquid = Boolean(this.el?.classList.contains('ytsc-liquid'));
             const liquidChanged = isLiquid !== this.wasLiquid;
             this.wasLiquid = isLiquid;
+            const isStrict = this._strictClean();
+            const strictChanged = isStrict !== this.wasStrict;
+            this.wasStrict = isStrict;
             let htmlChanged = false;
             let kickGlass = false;
             if (Array.isArray(records)) {
               for (const r of records) {
                 if (r.target !== document.documentElement) continue;
+                if (r.attributeName === 'data-ytsc-clean' || r.attributeName === 'data-ytsc-clean-strict') continue;
                 htmlChanged = true;
                 if (r.attributeName !== 'data-ytsc-glass') kickGlass = true;
               }
             } else {
               htmlChanged = kickGlass = true;
             }
-            if (!htmlChanged && !liquidChanged) return;
+            if (!htmlChanged && !liquidChanged && !strictChanged) return;
             if (!this.chunk || !this.el?.classList.contains('ytsc-visible')) return;
+            if (strictChanged) {
+              const prevActive = this.activeIndex;
+              this._paint(this.chunk, { repaint: true });
+              if (prevActive >= 0 && this.spans[prevActive]) {
+                this.activeIndex = prevActive;
+                this.spans[prevActive].classList.add('ytsc-active');
+              }
+              return;
+            }
             this._fitWidth();
             this._syncGuide();
             if (kickGlass) this.glass?.kick();
@@ -234,6 +248,8 @@
             attributeFilter: [
               'data-ytsc-size',
               'data-ytsc-style',
+              'data-ytsc-clean',
+              'data-ytsc-clean-strict',
               'data-ytsc-frosted-window',
               'data-ytsc-tiktok-window',
               'data-ytsc-boring-window',
@@ -394,6 +410,7 @@
       this.styleObserver?.disconnect();
       this.styleObserver = null;
       this.wasLiquid = false;
+      this.wasStrict = false;
       document.fonts?.removeEventListener?.('loadingdone', this.onFontsLoaded);
       clearTimeout(this.toastTimer);
       this.toastTimer = 0;
@@ -582,18 +599,26 @@
       this.el.classList.add('ytsc-fresh');
     }
 
-    _paint(chunk) {
+    _strictClean() {
+      const d = document.documentElement?.dataset;
+      return d?.ytscClean === 'true' && d?.ytscCleanStrict === 'true';
+    }
+
+    _paint(chunk, { repaint = false } = {}) {
       this.chunk = chunk;
       this.activeIndex = -1;
       const text = this.textEl;
       text.textContent = '';
+      const hideSpeaker = this._strictClean();
+      this.wasStrict = hideSpeaker;
       const words = chunk.words?.length ? chunk.words : [{ text: chunk.text }];
       this.spans = words.map((word, i) => {
         if (i && word.lineBreak) text.appendChild(document.createElement('br'));
         else if (i) text.appendChild(document.createTextNode(' '));
         // The marker follows its surviving speech, without its own timing/highlight.
-        // Wrapped in a span so the Glass lens can hide it and signal turns with reflected light.
-        if (word.speakerStart) {
+        // Omitted in strict clean verbatim across all styles, and wrapped in a span
+        // so the Glass lens can hide it and signal turns with reflected light.
+        if (word.speakerStart && !hideSpeaker) {
           const marker = document.createElement('span');
           marker.className = 'ytsc-speaker';
           marker.textContent = '>> ';
@@ -607,12 +632,12 @@
       });
       this.el.classList.add('ytsc-visible');
       this._fitWidth();
-      this.glass?.setSpeaker?.(chunk.speakerTurn ?? null, Boolean(words[0]?.speakerStart));
+      if (!repaint) this.glass?.setSpeaker?.(chunk.speakerTurn ?? null, Boolean(words[0]?.speakerStart));
       this.glass?.kick(); // a new caption: the glass springs to its size
       // Short's entrance glow plays once when the style is switched to or first
       // shown. Leaving ytsc-fresh untouched on subsequent chunks lets an in-flight
       // glow finish smoothly across sentence boundaries without restarting.
-      if (this.introPending && document.documentElement?.dataset?.ytscStyle === 'tiktok') {
+      if (!repaint && this.introPending && document.documentElement?.dataset?.ytscStyle === 'tiktok') {
         this.introPending = false;
         this._playIntro();
       }
