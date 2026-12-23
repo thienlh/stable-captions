@@ -495,6 +495,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       this.vfc = null; // { video, id }: a pending requestVideoFrameCallback
       this.last = 0;
       this.awakeUntil = 0;
+      this.sliding = false; // the caption was still moving when last measured
       this.springs = null; // { hw, hh, place } while the glass is out
       this.geom = null; // the last layout read: player, caption and picture boxes
       this.drawn = null; // what the last draw showed, to skip identical frames
@@ -904,9 +905,11 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       const elapsed = this.last && now > this.last ? (now - this.last) / 1000 : 1 / 60;
       const dt = Math.min(elapsed, 1 / 20);
       this.last = now;
+      // A stalled page can use up the settle time mid-slide: go on until the caption is still.
+      const settling = () => now < this.awakeUntil || this.sliding;
       let state;
       try {
-        state = this._step(dt, now < this.awakeUntil);
+        state = this._step(dt, settling());
       } catch (err) {
         // A tainted frame (SecurityError), a lost context: keep the CSS panel from here on.
         this._fail(`${err?.name || 'Error'}: ${err?.message || err}`);
@@ -914,7 +917,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       }
       const wake = nextWake({
         ...state,
-        settling: now < this.awakeUntil,
+        settling: settling(),
         videoFrames: typeof this._video()?.requestVideoFrameCallback === 'function',
       });
       if (wake === 'none') this.last = 0;
@@ -992,7 +995,12 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 
       // Layout is read only while things may move; between kicks the boxes stay put.
       // Only re-read computed fontSize on the initial measurement after a kick (this.geom === null).
-      if (!this.geom || settling) this.geom = this._measure(video, visible, !this.geom);
+      if (!this.geom || settling) {
+        const was = this.geom?.caption;
+        this.geom = this._measure(video, visible, !this.geom);
+        const is = this.geom.caption;
+        this.sliding = Boolean(is) && (!was || was.x !== is.x || was.y !== is.y);
+      }
       const springs = this._follow(visible ? this.geom.caption : null, dt);
       if (!springs) {
         this._setOn(false);

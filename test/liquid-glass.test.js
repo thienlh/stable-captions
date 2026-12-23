@@ -277,6 +277,26 @@ test('tearing the glass down is not reported as a lost context', () => {
   assert.equal(env.html.dataset.ytscGlass, 'on', 'still the last real state, not "off: WebGL context lost"');
 });
 
+test('a page that stalls while the caption slides still ends with the glass on it', () => {
+  const env = fakeEnv();
+  const glass = new LiquidGlass();
+  glass.attach(env.player, env.overlayEl);
+  env.run(200);
+  assert.equal(env.frames.length, 0, 'at rest');
+
+  // These frames all come after the settle time, as they do when the page hangs mid-slide.
+  const slideTo = (y) => { env.overlayEl.getBoundingClientRect = () => ({ left: 400, top: y, width: 480, height: 50, right: 880, bottom: y + 50 }); };
+  glass.kick();
+  for (const y of [610, 630, 640]) {
+    slideTo(y);
+    env.run(1);
+  }
+  env.run(200);
+  assert.equal(glass.geom.caption.y, 640, 'measured until the caption stopped');
+  assert.equal(env.frames.length, 0, 'and then at rest again');
+  glass.destroy();
+});
+
 test('a frame still decoding is not remembered as drawn: the seeked frame replaces it', () => {
   const env = fakeEnv();
   const glass = new LiquidGlass();
