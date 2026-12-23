@@ -806,15 +806,16 @@ test('peeking tray hugs the translation under the caption, clear of the scrub ba
     assert.equal(overlay.trayText.attributes.lang, 'vi');
     assert.equal(overlay.guide.attributes['data-ytsc-guide'], 'ready');
     assert.equal(overlay.guide.style.props.width, '360px', 'keeps the caption silhouette when the text fits inside it');
-    assert.equal(overlay.guide.style.props.height, '65px', '29px lip, coming out from behind the middle of the pill');
-    assert.equal(overlay.guideSvg.attributes.viewBox, '0 0 360 65');
-    assert.equal(trayBottom(), 70, '8px of air above the scrub bar');
-    assert.equal(captionBottom() - trayBottom(), 29, 'exactly the lip is exposed');
+    assert.equal(trayBottom(), 40, 'ends where the caption lands once the controls hide');
+    assert.equal(captionBottom() - 29, 70, '8px of air between the text and the scrub bar');
+    assert.equal(px(overlay.guide, '--ytsc-tray-lip'), captionBottom() - trayBottom(), 'reaches up to the caption');
+    assert.equal(overlay.guide.style.props.height, '95px', 'and on to behind the middle of the pill');
+    assert.equal(overlay.guideSvg.attributes.viewBox, '0 0 360 95');
 
-    // Two lines: a taller lip still ends at the same place; the caption makes the room.
+    // Two lines: the caption makes the room, the end stays.
     overlay.traySlot.offsetHeight = 45;
     overlay.render(trayChunk, 200, { text: 'Một câu dịch dài hơn một chút để xuống hai dòng nhỏ gọn', lang: 'vi', peeking: false });
-    assert.equal(trayBottom(), 70);
+    assert.equal(trayBottom(), 40);
     assert.equal(captionBottom(), 115);
 
     // Resuming playback drops the caption at once and leaves the tray's text for the fade-out.
@@ -822,7 +823,7 @@ test('peeking tray hugs the translation under the caption, clear of the scrub ba
     overlay.render(trayChunk, 400, null);
     assert.ok(!('--ytsc-tray-lift' in overlay.el.style.props));
     assert.equal(overlay.guide.classList.contains('ytsc-has-tray'), true, 'keeps text during autohide fade-out');
-    assert.ok(!('--ytsc-tray-rise' in overlay.guide.style.props), 'travels back to rest with the caption');
+    assert.equal(overlay.guide.style.props['--ytsc-tray-lip'], '0px', 'the text goes down with the caption');
 
     // Shift+L held with the controls hidden: no scrub bar, so only the lip's height is needed.
     overlay.traySlot.offsetHeight = 29;
@@ -831,11 +832,14 @@ test('peeking tray hugs the translation under the caption, clear of the scrub ba
     assert.equal(overlay.el.classList.contains('ytsc-peeking'), true);
     assert.equal(px(overlay.el, '--ytsc-tray-lift'), 29);
     assert.equal(trayBottom(), 40, 'opens at the resting position');
+    const { height } = overlay.guide.style.props;
 
     // Moving the mouse while peeking brings the scrub bar in under the same text.
     player.classList.remove('ytp-autohide');
     overlay.render(trayChunk, 400, vi(true));
-    assert.equal(trayBottom(), 70);
+    assert.equal(captionBottom() - 29, 70);
+    assert.equal(trayBottom(), 40);
+    assert.equal(overlay.guide.style.props.height, height, 'only the caption and its text slide');
 
     overlay.render(null);
     assert.equal(overlay.guide.classList.contains('ytsc-has-tray'), false);
@@ -849,23 +853,27 @@ test('peeking tray hugs the translation under the caption, clear of the scrub ba
 test('peeking tray leaves the caption at its usual height when the scrub bar is out of the way', () => {
   withTray((overlay, { captionBottom, trayBottom }) => {
     overlay.render(trayChunk, 0, vi());
-    assert.ok(!('--ytsc-tray-lift' in overlay.el.style.props), 'no lift beyond the 44px controls offset');
-    assert.equal(captionBottom() - trayBottom(), 29, 'the tray comes up to the caption instead');
+    assert.equal(captionBottom(), 84, 'no lift beyond the 44px controls offset');
+    assert.equal(trayBottom(), 40, 'the tray comes up to the caption instead');
   }, { scrubBarTop: 0 });
 });
 
 test('peeking tray steps out around text wider than a short caption', () => {
-  withTray((overlay, { px }) => {
+  withTray((overlay, { px, trayBottom }) => {
     overlay.el.offsetWidth = 90;
     overlay.render({ text: 'Right.', words: [{ text: 'Right.', startMs: 0 }] }, 0, vi());
-    const width = px(overlay.guide, 'width');
+    const width = px(overlay.guide, '--ytsc-tray-frame-w');
     assert.ok(width > 200 && width < 300, `fits its 200px text rather than a fixed width (${width}px)`);
-    assert.equal(overlay.guide.style.props.height, '65px', 'still comes out from behind the middle of the pill');
+    assert.equal(overlay.trayRect.parentNode.attributes.viewBox, `0 0 ${width} 65`, 'comes out from behind the middle of the pill');
+    assert.equal(overlay.guide.classList.contains('ytsc-tray-wide'), true);
+    assert.equal(overlay.guide.style.props.width, '90px', 'the end below it keeps the width of the landing caption');
+    assert.equal(trayBottom(), 40);
+    assert.ok(px(overlay.guide, '--ytsc-tray-lip') - 29 >= 14, 'with enough of it showing');
 
     // A few pixels wider than the caption would look like a mistake: make it a clear step.
     overlay.el.offsetWidth = width - 4;
     overlay.render(trayChunk, 0, vi());
-    assert.equal(px(overlay.guide, 'width'), width - 4 + 28);
+    assert.equal(px(overlay.guide, '--ytsc-tray-frame-w'), width - 4 + 28);
   });
 });
 
@@ -889,12 +897,12 @@ test('peeking tray wraps to the caption width before growing wider than it', () 
       scrollHeight: { get: () => 16 * Math.ceil(400 / limit()) },
     });
     overlay.render(trayChunk, 0, vi());
-    assert.equal(overlay.guide.style.props.width, '360px', 'sides stay in line with the caption');
+    assert.equal(overlay.guide.classList.contains('ytsc-tray-wide'), false, 'sides stay in line with the caption');
 
     // A one-word caption can't hold it in two lines: grow instead of truncating.
     overlay.el.offsetWidth = 90;
     overlay.render({ ...trayChunk }, 0, vi());
-    assert.ok(px(overlay.guide, 'width') > 360);
+    assert.ok(px(overlay.guide, '--ytsc-tray-frame-w') > 360);
     assert.ok(overlay.trayText.scrollHeight <= 32, 'nothing is cut off');
   });
 });
@@ -902,17 +910,17 @@ test('peeking tray wraps to the caption width before growing wider than it', () 
 test('peeking tray joins captions without a frosted panel in their own way', () => {
   withTray((overlay) => {
     overlay.render(trayChunk, 0, vi());
-    assert.equal(overlay.guide.style.props['--ytsc-tray-lip'], '29px');
     assert.equal(overlay.guide.style.props['--ytsc-tray-caption-w'], '360px', 'what Boring cuts out behind its caption');
     assert.equal(overlay.guide.style.props['--ytsc-tray-caption-h'], `${overlay.el.offsetHeight}px`, 'the contact shadow has the caption\'s own shape');
     assert.match(overlay.guide.style.props['--ytsc-tray-caption-r'], /^\d+(\.\d+)?px$/);
 
     overlay.guide.style.setProperty('--ytsc-tray-join', 'cradle');
     overlay.render({ ...trayChunk }, 0, vi());
-    assert.equal(overlay.guide.style.props.width, '388px', 'Short: the sides pass beside the letters');
+    assert.equal(overlay.guide.style.props['--ytsc-tray-frame-w'], '388px', 'Short: the sides pass beside the letters');
   });
   const css = fs.readFileSync(path.join(__dirname, '../src/content/styles.css'), 'utf8');
-  assert.match(css, /html\[data-ytsc-style="boring"\] #ytsc-guide\.ytsc-has-tray \.ytsc-guide-svg \{[^}]*mask:[^}]*--ytsc-tray-lip/);
+  assert.match(css, /html\[data-ytsc-style="boring"\] #ytsc-guide\.ytsc-has-tray:not\(\.ytsc-tray-wide\)[^{]*\.ytsc-guide-svg \{[^}]*mask:[^}]*transparent var\(--ytsc-tray-lip\)/);
+  assert.match(css, /html\[data-ytsc-style="boring"\] #ytsc-guide \.ytsc-tray-frame \{[^}]*mask:[^}]*--ytsc-tray-side/);
   assert.match(css, /\[data-ytsc-tiktok-window="off"\]\) #ytsc-guide \{\s*--ytsc-tray-join:\s*cradle/);
   assert.doesNotMatch(css, /#ytsc-guide\.ytsc-has-tray \.ytsc-guide-inner::before[^{]*\{[^}]*background/, 'a translation keeps the guide\'s own light dotted surface');
   assert.match(css, /#ytsc-guide \.ytsc-tray-slot \{[^}]*z-index:\s*1/, 'the text stays above the caption\'s contact shadow');
@@ -931,4 +939,26 @@ test('controls returning after a closed peek show the empty guide, not the old t
     assert.equal(overlay.guide.attributes['data-ytsc-guide'], 'ready');
     assert.equal(px(overlay.guide, 'height'), 68, 'back to the caption\'s own outline');
   });
+});
+
+test('the tray always ends where the caption lands, whatever the text and player size', () => {
+  for (const scrubBarTop of [0, 62]) {
+    withTray((overlay, { px, captionBottom, trayBottom }) => {
+      for (const width of [90, 360]) for (const textH of [20, 29, 60]) {
+        overlay.el.offsetWidth = width;
+        overlay.traySlot.offsetHeight = textH;
+        player.classList.remove('ytp-autohide');
+        overlay.render({ ...trayChunk }, 0, vi());
+        const label = `${width}px caption, ${textH}px text, bar ${scrubBarTop}`;
+        assert.equal(trayBottom(), 40, label);
+        assert.equal(px(overlay.guide, 'width'), width, label);
+        assert.ok(captionBottom() - textH >= 40, `${label}: the text fits above the end`);
+
+        player.classList.add('ytp-autohide'); // paused: the tray stays open without the controls
+        overlay.render(overlay.chunk, 0, vi(true));
+        assert.equal(trayBottom(), 40, label);
+        assert.equal(captionBottom(), 40 + textH, label);
+      }
+    }, { scrubBarTop });
+  }
 });

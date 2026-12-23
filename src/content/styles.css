@@ -27,6 +27,11 @@
   inherits: false;
   initial-value: 0px;
 }
+@property --ytsc-tray-lip {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
 
 /* Frosted block (visionOS-inspired): one translucent blurred panel per chunk. */
 #ytsc-overlay {
@@ -204,8 +209,8 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   visibility: hidden;
   z-index: 29;
   pointer-events: none;
-  /* --ytsc-tray-rise carries the guide from the resting position up under the lifted
-     caption while it holds a translation (overlay.js), in step with the caption. */
+  /* With a translation the guide is taller than the caption; --ytsc-tray-rise corrects the
+     clamp below for that near the player's top (overlay.js). Its lower end stays put. */
   translate: 0 calc(clamp(
     calc(100% - var(--ytsc-player-h, 500px) + 8px),
     calc((var(--ytsc-bottom-ratio) + var(--ytsc-lift, 0) * 0.05) * var(--ytsc-player-h, 500px) * -1),
@@ -215,6 +220,7 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   transition:
     --ytsc-lift 280ms var(--ytsc-guide-spring),
     --ytsc-tray-rise 150ms ease-out,
+    --ytsc-tray-lip 150ms ease-out,
     opacity var(--ytsc-guide-duration) ease-out,
     visibility 0s linear var(--ytsc-guide-duration);
 }
@@ -251,7 +257,8 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
 }
 
 /* Faint drifting micro-dot grid: keeps burned-in subtitles readable underneath. */
-.ytsc-guide-inner::before {
+.ytsc-guide-inner::before,
+.ytsc-tray-frame::before {
   content: "";
   position: absolute;
   inset: 2px;
@@ -261,6 +268,7 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   background-size: 9px 9px;
 }
 
+.html5-video-player.playing-mode:not(.ytp-autohide) #ytsc-guide[data-ytsc-guide="ready"] .ytsc-tray-frame::before,
 .html5-video-player.playing-mode:not(.ytp-autohide) #ytsc-guide[data-ytsc-guide="ready"] .ytsc-guide-inner::before {
   animation: ytsc-guide-drift 3.2s linear infinite;
 }
@@ -288,8 +296,10 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   animation: ytsc-guide-march 1.1s linear infinite;
 }
 
-/* Peeking dual-language tray: the guide, holding the sentence in the other language.
-   overlay.js fits it around the text and tucks it under the lifted caption. */
+/* Peeking dual-language tray: the guide, reaching up to the lifted caption and holding the
+   sentence in the other language under it. Its lower end still marks where the caption lands.
+   --ytsc-tray-lip is the caption's height above that end, animated in step with the caption;
+   what overlay.js lays out follows it. */
 #ytsc-guide.ytsc-has-tray {
   --ytsc-guide-duration: 140ms; /* gone by the time the caption is back at rest */
   font-family: "SF Pro Text", "SF Pro Display", "YTSC Inter", system-ui, sans-serif;
@@ -301,11 +311,15 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   }
 }
 
-/* The slot's own height is the tray's exposed lip. */
+#ytsc-guide .ytsc-guide-inner {
+  /* Between the text and the landing edge: where the scrub bar passes. */
+  --ytsc-tray-gap: max(0px, calc(var(--ytsc-tray-lip, 0px) - var(--ytsc-tray-text-h, 0px)));
+}
+
 #ytsc-guide .ytsc-tray-slot {
   position: absolute;
   left: 50%;
-  bottom: 0;
+  bottom: var(--ytsc-tray-gap);
   transform: translateX(-50%);
   z-index: 1; /* above the caption's contact shadow */
   width: max-content;
@@ -341,17 +355,42 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   animation: ytsc-tray-text-in 200ms ease-out;
 }
 
-/* The tray is the caption's shadow in dots: strongest where it leaves the caption, its
-   outline thinning with distance (the tint behind the text doesn't), and dissolving upwards
-   behind the caption rather than ending in an edge of its own. */
+/* The tray is the caption's shadow in dots: its outline thins a little with distance (the tint
+   behind the text doesn't), and dissolves upwards behind the caption rather than ending in an
+   edge of its own. */
 #ytsc-guide.ytsc-has-tray .ytsc-guide-svg {
-  --ytsc-tray-far: 0.68;
+  --ytsc-tray-far: 0.8;
 }
 
 #ytsc-guide.ytsc-has-tray .ytsc-guide-inner::before,
-#ytsc-guide.ytsc-has-tray .ytsc-guide-svg {
-  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000 var(--ytsc-tray-lip, 100%), transparent);
-  mask-image: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000 var(--ytsc-tray-lip, 100%), transparent);
+#ytsc-guide.ytsc-has-tray .ytsc-guide-inner > .ytsc-guide-svg {
+  --ytsc-tray-mask: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000 var(--ytsc-tray-lip), transparent calc(var(--ytsc-tray-lip) + var(--ytsc-tray-tuck, 0px)));
+  -webkit-mask-image: var(--ytsc-tray-mask);
+  mask-image: var(--ytsc-tray-mask);
+}
+
+/* A translation wider than the caption: the text has its own outline, and only the end of the
+   landing outline comes out from under it. */
+#ytsc-guide .ytsc-tray-frame {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: var(--ytsc-tray-gap);
+  width: var(--ytsc-tray-frame-w, 100%);
+  height: calc(var(--ytsc-tray-text-h, 0px) + var(--ytsc-tray-tuck, 0px));
+  transform: translateX(-50%);
+  border-radius: var(--ytsc-tray-caption-r, 0px);
+  -webkit-mask: linear-gradient(to top, #000 var(--ytsc-tray-text-h, 0px), transparent);
+  mask: linear-gradient(to top, #000 var(--ytsc-tray-text-h, 0px), transparent);
+}
+
+#ytsc-guide.ytsc-has-tray.ytsc-tray-wide .ytsc-tray-frame {
+  display: block;
+}
+
+#ytsc-guide.ytsc-has-tray.ytsc-tray-wide .ytsc-guide-inner::before,
+#ytsc-guide.ytsc-has-tray.ytsc-tray-wide .ytsc-guide-inner > .ytsc-guide-svg {
+  --ytsc-tray-mask: linear-gradient(to top, #000 var(--ytsc-tray-gap), transparent var(--ytsc-tray-gap));
 }
 
 /* The soft contact shadow the caption casts on it, following the caption's own outline.
@@ -360,7 +399,7 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   content: "";
   position: absolute;
   left: 50%;
-  bottom: var(--ytsc-tray-lip, 100%);
+  bottom: var(--ytsc-tray-lip);
   width: var(--ytsc-tray-caption-w, 100%);
   height: var(--ytsc-tray-caption-h, 0px);
   transform: translateX(-50%);
@@ -575,18 +614,23 @@ html[data-ytsc-style="boring"] #ytsc-guide .ytsc-guide-inner {
 }
 
 html[data-ytsc-style="boring"] #ytsc-guide .ytsc-guide-inner::before,
+html[data-ytsc-style="boring"] #ytsc-guide .ytsc-tray-frame::before,
 html[data-ytsc-style="boring"] #ytsc-guide .ytsc-guide-border {
   animation: none !important;
 }
 
 /* Boring's caption is see-through without a blur, and square: cut the dots out behind it. */
-html[data-ytsc-style="boring"] #ytsc-guide.ytsc-has-tray .ytsc-guide-inner::before,
-html[data-ytsc-style="boring"] #ytsc-guide.ytsc-has-tray .ytsc-guide-svg {
-  --ytsc-tray-side: calc((100% - var(--ytsc-tray-caption-w, 100%)) / 2) calc(100% - var(--ytsc-tray-lip, 100%));
-  -webkit-mask: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000) bottom / 100% var(--ytsc-tray-lip, 100%) no-repeat,
+html[data-ytsc-style="boring"] #ytsc-guide.ytsc-has-tray:not(.ytsc-tray-wide) .ytsc-guide-inner::before,
+html[data-ytsc-style="boring"] #ytsc-guide.ytsc-has-tray:not(.ytsc-tray-wide) .ytsc-guide-inner > .ytsc-guide-svg {
+  --ytsc-tray-mask: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000 var(--ytsc-tray-lip), transparent var(--ytsc-tray-lip));
+}
+
+html[data-ytsc-style="boring"] #ytsc-guide .ytsc-tray-frame {
+  --ytsc-tray-side: calc((100% - var(--ytsc-tray-caption-w, 100%)) / 2) var(--ytsc-tray-tuck, 0px);
+  -webkit-mask: linear-gradient(#000, #000) bottom / 100% var(--ytsc-tray-text-h, 0px) no-repeat,
     linear-gradient(to top, #000, transparent) left top / var(--ytsc-tray-side) no-repeat,
     linear-gradient(to top, #000, transparent) right top / var(--ytsc-tray-side) no-repeat;
-  mask: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000) bottom / 100% var(--ytsc-tray-lip, 100%) no-repeat,
+  mask: linear-gradient(#000, #000) bottom / 100% var(--ytsc-tray-text-h, 0px) no-repeat,
     linear-gradient(to top, #000, transparent) left top / var(--ytsc-tray-side) no-repeat,
     linear-gradient(to top, #000, transparent) right top / var(--ytsc-tray-side) no-repeat;
 }
@@ -765,6 +809,7 @@ html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-guide {
     transform: none;
   }
   #ytsc-guide .ytsc-guide-inner::before,
+  #ytsc-guide .ytsc-tray-frame::before,
   #ytsc-guide .ytsc-guide-border,
   #ytsc-guide .ytsc-tray-text,
   html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay::after {
