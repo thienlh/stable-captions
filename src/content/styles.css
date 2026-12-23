@@ -261,8 +261,7 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
 }
 
 /* Faint drifting micro-dot grid: keeps burned-in subtitles readable underneath. */
-.ytsc-guide-inner::before,
-.ytsc-tray-frame::before {
+.ytsc-guide-inner::before {
   content: "";
   position: absolute;
   inset: 2px;
@@ -272,7 +271,6 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   background-size: 9px 9px;
 }
 
-.html5-video-player.playing-mode:not(.ytp-autohide) #ytsc-guide[data-ytsc-guide="ready"] .ytsc-tray-frame::before,
 .html5-video-player.playing-mode:not(.ytp-autohide) #ytsc-guide[data-ytsc-guide="ready"] .ytsc-guide-inner::before {
   animation: ytsc-guide-drift 3.2s linear infinite;
 }
@@ -349,7 +347,7 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   color: rgba(255, 255, 255, 0.95);
   text-shadow: none;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: var(--ytsc-tray-lines, 2);
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -367,34 +365,10 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
 }
 
 #ytsc-guide.ytsc-has-tray .ytsc-guide-inner::before,
-#ytsc-guide.ytsc-has-tray .ytsc-guide-inner > .ytsc-guide-svg {
+#ytsc-guide.ytsc-has-tray .ytsc-guide-svg {
   --ytsc-tray-mask: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000 var(--ytsc-tray-lip), transparent calc(var(--ytsc-tray-lip) + var(--ytsc-tray-tuck, 0px)));
-  -webkit-mask-image: var(--ytsc-tray-mask);
-  mask-image: var(--ytsc-tray-mask);
-}
-
-/* A translation wider than the caption: the text has its own outline, and only the end of the
-   landing outline comes out from under it. */
-#ytsc-guide .ytsc-tray-frame {
-  display: none;
-  position: absolute;
-  left: 50%;
-  bottom: var(--ytsc-tray-gap);
-  width: var(--ytsc-tray-frame-w, 100%);
-  height: calc(var(--ytsc-tray-text-h, 0px) + var(--ytsc-tray-tuck, 0px));
-  transform: translateX(-50%);
-  border-radius: var(--ytsc-tray-caption-r, 0px);
-  -webkit-mask: linear-gradient(to top, #000 var(--ytsc-tray-text-h, 0px), transparent);
-  mask: linear-gradient(to top, #000 var(--ytsc-tray-text-h, 0px), transparent);
-}
-
-#ytsc-guide.ytsc-has-tray.ytsc-tray-wide .ytsc-tray-frame {
-  display: block;
-}
-
-#ytsc-guide.ytsc-has-tray.ytsc-tray-wide .ytsc-guide-inner::before,
-#ytsc-guide.ytsc-has-tray.ytsc-tray-wide .ytsc-guide-inner > .ytsc-guide-svg {
-  --ytsc-tray-mask: linear-gradient(to top, #000 var(--ytsc-tray-gap), transparent var(--ytsc-tray-gap));
+  -webkit-mask: var(--ytsc-tray-mask);
+  mask: var(--ytsc-tray-mask);
 }
 
 /* The soft contact shadow the caption casts on it, following the caption's own outline.
@@ -618,25 +592,18 @@ html[data-ytsc-style="boring"] #ytsc-guide .ytsc-guide-inner {
 }
 
 html[data-ytsc-style="boring"] #ytsc-guide .ytsc-guide-inner::before,
-html[data-ytsc-style="boring"] #ytsc-guide .ytsc-tray-frame::before,
 html[data-ytsc-style="boring"] #ytsc-guide .ytsc-guide-border {
   animation: none !important;
 }
 
 /* Boring's caption is see-through without a blur, and square: cut the dots out behind it. */
-html[data-ytsc-style="boring"] #ytsc-guide.ytsc-has-tray:not(.ytsc-tray-wide) .ytsc-guide-inner::before,
-html[data-ytsc-style="boring"] #ytsc-guide.ytsc-has-tray:not(.ytsc-tray-wide) .ytsc-guide-inner > .ytsc-guide-svg {
-  --ytsc-tray-mask: linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000 var(--ytsc-tray-lip), transparent var(--ytsc-tray-lip));
-}
-
-html[data-ytsc-style="boring"] #ytsc-guide .ytsc-tray-frame {
+html[data-ytsc-style="boring"] #ytsc-guide.ytsc-has-tray .ytsc-guide-inner::before,
+html[data-ytsc-style="boring"] #ytsc-guide.ytsc-has-tray .ytsc-guide-svg {
   --ytsc-tray-side: calc((100% - var(--ytsc-tray-caption-w, 100%)) / 2) var(--ytsc-tray-tuck, 0px);
-  -webkit-mask: linear-gradient(#000, #000) bottom / 100% var(--ytsc-tray-text-h, 0px) no-repeat,
-    linear-gradient(to top, #000, transparent) left top / var(--ytsc-tray-side) no-repeat,
-    linear-gradient(to top, #000, transparent) right top / var(--ytsc-tray-side) no-repeat;
-  mask: linear-gradient(#000, #000) bottom / 100% var(--ytsc-tray-text-h, 0px) no-repeat,
-    linear-gradient(to top, #000, transparent) left top / var(--ytsc-tray-side) no-repeat,
-    linear-gradient(to top, #000, transparent) right top / var(--ytsc-tray-side) no-repeat;
+  --ytsc-tray-mask:
+    linear-gradient(to top, rgba(0, 0, 0, var(--ytsc-tray-far, 1)), #000) left bottom / 100% var(--ytsc-tray-lip) no-repeat,
+    linear-gradient(to top, #000, transparent) left bottom var(--ytsc-tray-lip) / var(--ytsc-tray-side) no-repeat,
+    linear-gradient(to top, #000, transparent) right bottom var(--ytsc-tray-lip) / var(--ytsc-tray-side) no-repeat;
 }
 
 html[data-ytsc-style="boring"] #ytsc-guide.ytsc-has-tray .ytsc-tray-text {
@@ -813,7 +780,6 @@ html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-guide {
     transform: none;
   }
   #ytsc-guide .ytsc-guide-inner::before,
-  #ytsc-guide .ytsc-tray-frame::before,
   #ytsc-guide .ytsc-guide-border,
   #ytsc-guide .ytsc-tray-text,
   html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay::after {

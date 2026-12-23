@@ -11,9 +11,10 @@
   const GUIDE_STROKE_INSET = 1.5;
   // Peeking translation tray (sizes in CSS px unless noted).
   const TRAY_BAR_GAP = 8; // clear air between the tray and YouTube's scrub bar
-  const TRAY_SHOULDER = 14; // a tray wider than the caption steps out by at least this much per side,
-  // and leaves at least this much of the caption's own landing outline showing below it
+  const TRAY_SHOULDER = 14; // a tray wider than the caption steps out by at least this much per side
   const TRAY_MIN_WRAP = 12; // em: don't wrap a translation narrower than this to match a tiny caption
+  const TRAY_MIN_THREE = 10; // em: the narrowest caption that a third line may be squeezed under
+  const TRAY_CALM_WRAP = 18; // em: a longer line than this under a short caption becomes a third line instead
   const TRAY_LINE_RATIO = 0.048; // one-line tray's height as a share of the player's (styles.css: 0.02 × 2.38em)
   const TRAY_FONT_RATIO = 0.8; // the translation never exceeds this share of the caption's font size...
   const TRAY_FONT_LEGIBLE = 12; // ...except to stay readable under small captions,
@@ -138,8 +139,6 @@
       this.guideInner = null;
       this.guideSvg = null;
       this.guideRect = null;
-      this.trayFrame = null;
-      this.trayRect = null;
       this.traySlot = null;
       this.trayText = null;
       this.tray = null; // { text, lang, peeking } | null
@@ -152,7 +151,6 @@
       this.activeIndex = -1;
       this.untimed = null;
       this._guideFrameKey = '';
-      this._trayFrameKey = '';
       this.hideStyle = null;
       this.resizeObserver = null;
       this.styleObserver = null;
@@ -372,7 +370,6 @@
       this.untimed = null;
       this.tray = null;
       this._guideFrameKey = '';
-      this._trayFrameKey = '';
       if (this.textEl) this.textEl.textContent = '';
       if (this.trayText) this.trayText.textContent = '';
       this._clearFittedWidth();
@@ -423,14 +420,11 @@
       this.guideInner = null;
       this.guideSvg = null;
       this.guideRect = null;
-      this.trayFrame = null;
-      this.trayRect = null;
       this.traySlot = null;
       this.trayText = null;
       this.tray = null;
       this._trayLiftPx = 0;
       this._guideFrameKey = '';
-      this._trayFrameKey = '';
       this.untimed = null;
       this.el?.remove();
       this.el = null;
@@ -473,21 +467,11 @@
       const inner = document.createElement('div');
       inner.className = 'ytsc-guide-inner';
 
-      const border = () => {
-        const svg = svgEl('svg');
-        svg.setAttribute('class', 'ytsc-guide-svg');
-        const rect = svgEl('rect');
-        rect.setAttribute('class', 'ytsc-guide-border');
-        svg.appendChild(rect);
-        return { svg, rect };
-      };
-      const { svg, rect } = border();
-
-      // The outline of a translation wider than the caption (see _syncTray).
-      const trayFrame = document.createElement('div');
-      trayFrame.className = 'ytsc-tray-frame';
-      const { svg: traySvg, rect: trayRect } = border();
-      trayFrame.appendChild(traySvg);
+      const svg = svgEl('svg');
+      svg.setAttribute('class', 'ytsc-guide-svg');
+      const rect = svgEl('rect');
+      rect.setAttribute('class', 'ytsc-guide-border');
+      svg.appendChild(rect);
 
       const traySlot = document.createElement('div');
       traySlot.className = 'ytsc-tray-slot';
@@ -497,14 +481,11 @@
       traySlot.appendChild(trayText);
 
       inner.appendChild(svg);
-      inner.appendChild(trayFrame);
       inner.appendChild(traySlot);
       this.guide.appendChild(inner);
       this.guideInner = inner;
       this.guideSvg = svg;
       this.guideRect = rect;
-      this.trayFrame = trayFrame;
-      this.trayRect = trayRect;
       this.traySlot = traySlot;
       this.trayText = trayText;
     }
@@ -691,7 +672,7 @@
 
     /**
      * Wraps the translation to the caption's own width, so the tray continues the pill's
-     * sides. Only a sentence that needs more than two such lines gets a wider tray.
+     * sides. Only under a caption too short for that does it get wider.
      */
     _measureTray(player, captionFont, captionW, captionR) {
       const { guide, traySlot, trayText } = this;
@@ -705,11 +686,26 @@
       const padX = Math.max(font, cornerInset(captionR, padBottom) + font * 0.6);
       const max = Math.round((player.clientWidth || 640) * TRAY_MAX_WIDTH_RATIO);
       const own = Math.max(Math.floor(captionW - padX * 2), Math.round(font * TRAY_MIN_WRAP));
-      for (const limit of [own, Math.round(font * 30), max]) {
-        guide.style.setProperty('--ytsc-tray-max', `${Math.min(limit, max)}px`);
-        const overflows = trayText.scrollHeight > trayText.clientHeight + 1
-          || trayText.scrollWidth > trayText.clientWidth + 1;
-        if (!overflows) break;
+      const fits = (limit, lines) => {
+        guide.style.setProperty('--ytsc-tray-lines', String(lines));
+        guide.style.setProperty('--ytsc-tray-max', `${limit}px`);
+        return !(trayText.scrollHeight > trayText.clientHeight + 1
+          || trayText.scrollWidth > trayText.clientWidth + 1);
+      };
+      // A third line beats leaving the caption's silhouette. Where the text can't stay inside
+      // it, take the narrowest tray that holds the text in two lines, or three if it is long.
+      const inner = Math.floor(captionW - padX * 2);
+      let low = Math.min(own, max);
+      if (!fits(low, 2) && !(inner >= font * TRAY_MIN_THREE && fits(inner, 3))) {
+        const calm = Math.min(max, Math.round(font * TRAY_CALM_WRAP));
+        const lines = low < calm && fits(calm, 2) ? 2 : 3;
+        let high = lines === 2 ? calm : max;
+        while (high - low > font / 2) {
+          const mid = Math.round((low + high) / 2);
+          if (fits(mid, lines)) high = mid;
+          else low = mid;
+        }
+        fits(high, lines);
       }
       // Balanced lines leave a max-content box at its max-width: use the widest line. Client
       // rects include the opening spring's scale, offsetWidth doesn't.
@@ -769,7 +765,7 @@
         return;
       }
 
-      this.guide.classList.remove('ytsc-has-tray', 'ytsc-tray-wide');
+      this.guide.classList.remove('ytsc-has-tray');
       this.guide.style.removeProperty('--ytsc-tray-rise');
       if (parseFloat(radius) > 0) this.guide.style.setProperty('border-radius', radius);
       else this.guide.style.removeProperty('border-radius');
@@ -786,11 +782,11 @@
     }
 
     /**
-     * Lays out the translation tray. The guide keeps its purpose: its lower end has the
-     * caption's width and corners and never moves from where the caption lands once the
-     * controls hide. It only grows upwards, to behind the lifted caption, and holds the text
-     * right under it, clear of YouTube's scrub bar, which paints above the captions and would
-     * strike the text through. The caption rises beyond its usual clearance if that needs it.
+     * Lays out the translation tray. The guide keeps its purpose: its lower edge never moves
+     * from where the caption lands once the controls hide. It grows upwards, to behind the
+     * lifted caption, and holds the text right under it, clear of YouTube's scrub bar, which
+     * paints above the captions and would strike the text through. The caption rises beyond
+     * its usual clearance if that needs it.
      */
     _syncTray(player, box, restFor, captionFont) {
       const { guide } = this;
@@ -800,15 +796,15 @@
       // Short without a background cradles its bare letters, with the outline kept clear of
       // them (set in styles.css).
       const cradle = getComputedStyle(guide).getPropertyValue('--ytsc-tray-join').trim() === 'cradle';
-      // Text that can't fit inside the caption's width gets an outline of its own, a clear step
-      // wider, with the landing outline coming out below it.
-      const wide = cradle || needed > box.width;
-      const frameW = wide ? Math.max(needed, box.width + TRAY_SHOULDER * 2) : box.width;
+      // The caption's own width and corners. Under a caption too short for the text, the whole
+      // tray is a clear step wider.
+      let { width } = box;
+      if (cradle || needed > width) width = Math.max(needed, width + TRAY_SHOULDER * 2);
       // How far everything reaches up behind the caption.
       const tuck = Math.max(captionR + 2, Math.min(box.height / 2, textH));
 
       const floor = Math.max(EDGE_INSET, this._scrubBarTop(player) + TRAY_BAR_GAP);
-      const clear = Math.max(CONTROLS_OFFSET, floor + textH - box.rest, textH + (wide ? TRAY_SHOULDER : 0));
+      const clear = Math.max(CONTROLS_OFFSET, floor + textH - box.rest, textH);
       const layout = (wanted) => {
         const lift = Math.ceil(wanted);
         const captionBottom = Math.min(box.maxBottom, box.rest + lift);
@@ -822,43 +818,35 @@
       const height = Math.round(Math.max(lip, layout(clear).lip) + tuck);
 
       this._setOverlayTrayLift(lift);
-      guide.classList.toggle('ytsc-tray-wide', wide);
       const px = (name, value) => guide.style.setProperty(name, `${value}px`);
       px('--ytsc-tray-rise', Math.round(end - restFor(height)));
       px('--ytsc-tray-lip', lip);
       px('--ytsc-tray-tuck', tuck);
       px('--ytsc-tray-text-h', textH);
-      px('--ytsc-tray-frame-w', frameW);
       px('--ytsc-tray-caption-w', box.width);
       px('--ytsc-tray-caption-h', box.height);
       px('--ytsc-tray-caption-r', captionR);
       px('border-radius', captionR);
-      this._setGuideBox(box.width, height, captionR);
-      if (wide) {
-        const key = `${frameW}|${textH + tuck}|${captionR}`;
-        if (key !== this._trayFrameKey) {
-          this._trayFrameKey = key;
-          this._shapeBorder(this.trayRect, frameW, textH + tuck, captionR);
-        }
-      }
+      this._setGuideBox(width, height, captionR);
       this._setGuideState('ready');
     }
 
     _setGuideBox(width, height, radiusPx) {
       this.guide.style.setProperty('width', `${width}px`);
       this.guide.style.setProperty('height', `${height}px`);
-      const key = `${width}|${height}|${radiusPx}`;
-      if (key === this._guideFrameKey) return;
-      this._guideFrameKey = key;
-      this._shapeBorder(this.guideRect, width, height, radiusPx);
+      this._syncGuideFrame(width, height, radiusPx);
     }
 
     /**
-     * Shapes an SVG dotted border to an exact rounded rectangle and
+     * Shapes the SVG dotted border to the caption's exact rounded rectangle and
      * snaps pathLength to a multiple of the dot pitch so the marching dots space
      * evenly around every corner with no seam.
      */
-    _shapeBorder(rect, width, height, radiusPx) {
+    _syncGuideFrame(width, height, radiusPx) {
+      if (!this.guideSvg || !this.guideRect) return;
+      const frameKey = `${width}|${height}|${radiusPx}`;
+      if (frameKey === this._guideFrameKey) return;
+      this._guideFrameKey = frameKey;
       const pad = GUIDE_STROKE_INSET;
       const rw = Math.max(0, width - pad * 2);
       const rh = Math.max(0, height - pad * 2);
@@ -866,14 +854,14 @@
       const rr = Math.max(0, Math.min(outerR - pad, rw / 2, rh / 2));
       const perimeter = 2 * (rw + rh - 4 * rr) + 2 * Math.PI * rr;
       const pathLength = Math.max(GUIDE_DOT_PITCH, Math.round(perimeter / GUIDE_DOT_PITCH) * GUIDE_DOT_PITCH);
-      rect.parentNode.setAttribute('viewBox', `0 0 ${width} ${height}`);
-      rect.setAttribute('x', String(pad));
-      rect.setAttribute('y', String(pad));
-      rect.setAttribute('width', String(rw));
-      rect.setAttribute('height', String(rh));
-      rect.setAttribute('rx', String(rr));
-      rect.setAttribute('ry', String(rr));
-      rect.setAttribute('pathLength', String(pathLength));
+      this.guideSvg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      this.guideRect.setAttribute('x', String(pad));
+      this.guideRect.setAttribute('y', String(pad));
+      this.guideRect.setAttribute('width', String(rw));
+      this.guideRect.setAttribute('height', String(rh));
+      this.guideRect.setAttribute('rx', String(rr));
+      this.guideRect.setAttribute('ry', String(rr));
+      this.guideRect.setAttribute('pathLength', String(pathLength));
     }
 
     _highlight(timeMs) {
