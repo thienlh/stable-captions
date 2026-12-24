@@ -560,3 +560,207 @@ test('another track of the language on screen is not a translation, another scri
   await settle();
   assert.deepEqual(scripts.fetched.map((url) => new URL(url).searchParams.get('lang')), ['zh-Hant']);
 });
+
+// ---------- The caption shows the whole sentence the tray translates ----------
+
+/** One word every 300ms from `startMs`, each as long as that. */
+const spoken = (text, startMs = 0) => text.split(' ')
+  .map((word, i) => ({ text: word, startMs: startMs + i * 300, endMs: startMs + (i + 1) * 300 }));
+const segmentOver = (startMs, endMs, text = 'Bản dịch.') => ({ startMs, endMs, text });
+const cueText = (cues, { from, to }) => cues.slice(from, to + 1).map((c) => c.text).join(' ');
+
+test('cueRange finds every cue of the translated sentence, from any of them, and joinCues joins them', () => {
+  const tl = new SecondaryTimeline();
+  const first = 'When text scrolls word by word across the bottom, your eyes never get to rest.';
+  const words = [...spoken(first), ...spoken('Your eyes need calm captions instead.', 5400)];
+  const cues = new CaptionChunker().build(words);
+  const segments = [segmentOver(0, 5000), segmentOver(5400, 7700)];
+  const own = cues.filter((c) => c.startMs < 5000).length;
+  assert.ok(own >= 3);
+  for (let i = 0; i < own; i++) {
+    assert.deepEqual(tl.cueRange(segments, segments[0], cues, i), { from: 0, to: own - 1 });
+  }
+  assert.deepEqual(tl.cueRange(segments, segments[1], cues, own), { from: own, to: cues.length - 1 });
+  assert.equal(tl.cueRange(segments, segments[1], cues, 0), null, 'a cue of another sentence');
+
+  const joined = tl.joinCues(cues, 0, own - 1);
+  assert.equal(joined.text, first);
+  assert.equal(joined.words.map((w) => w.text).join(' '), first);
+  assert.equal(joined.startMs, cues[0].startMs);
+  assert.equal(joined.endMs, cues[own - 1].endMs);
+
+  const compact = CompactCues.from(cues);
+  const onScreen = compact.cueAt(1);
+  assert.deepEqual(tl.cueRange(segments, segments[0], compact, 1), { from: 0, to: own - 1 });
+  assert.equal(tl.joinCues(compact, 0, own - 1).text, first);
+  assert.equal(compact.cueAt(1), onScreen, 'the cue on screen keeps its identity');
+});
+
+test('cueRange cuts a run too long for the caption into even parts, the same from every cue', () => {
+  const tl = new SecondaryTimeline();
+  const words = spoken(Array.from({ length: 48 }, (_, i) => `word${i}`).join(' '));
+  const cues = new CaptionChunker().build(words);
+  const segments = [segmentOver(0, 48 * 300)];
+  const parts = new Map();
+  cues.forEach((cue, i) => {
+    const range = tl.cueRange(segments, segments[0], cues, i);
+    assert.ok(range.from <= i && i <= range.to);
+    parts.set(`${range.from}-${range.to}`, cueText(cues, range));
+  });
+  const texts = [...parts.values()];
+  assert.equal(texts.length, 4);
+  assert.equal(texts.join(' '), words.map((w) => w.text).join(' '), 'no overlap, nothing lost');
+  const lengths = texts.map((t) => t.length);
+  assert.ok(Math.max(...lengths) - Math.min(...lengths) <= 30, lengths.join());
+
+  assert.ok(Math.max(...lengths) <= 110, lengths.join());
+
+  // Full-width characters take twice the room.
+  const wide = Array.from({ length: 4 }, (_, i) => ({ text: '字'.repeat(25), startMs: i * 1000, endMs: i * 1000 + 900, words: [] }));
+  const long = [segmentOver(0, 4000)];
+  assert.deepEqual(tl.cueRange(long, long[0], wide, 0), { from: 0, to: 1 });
+  assert.deepEqual(tl.cueRange(long, long[0], wide, 3), { from: 2, to: 3 });
+});
+
+test('a sentence never takes in another speaker or a music note', () => {
+  const tl = new SecondaryTimeline();
+  const cue = (text, startMs, flags = {}) => ({
+    text, startMs, endMs: startMs + 1000, words: [{ text, startMs, endMs: startMs + 1000, ...flags }],
+  });
+  const cues = [cue('a', 0), cue('b', 1000), cue('c', 2000, { speakerStart: true }), cue('d', 3000),
+    cue('♪', 4000, { standalone: true }), cue('e', 5000)];
+  const segments = [segmentOver(0, 6000)];
+  const ranges = cues.map((_, i) => tl.cueRange(segments, segments[0], cues, i));
+  assert.deepEqual(ranges.map(({ from, to }) => [from, to]), [[0, 1], [0, 1], [2, 3], [2, 3], [4, 4], [5, 5]]);
+});
+
+test('joining manual captions drops their line breaks, except before a second speaker', () => {
+  const tl = new SecondaryTimeline();
+  const words = (...list) => list.map(([text, flags], i) => ({ text, startMs: i, endMs: i + 1, ...flags }));
+  const cues = [
+    { startMs: 0, endMs: 9, text: 'one two', words: words(['one', { cueStart: true }], ['two', { lineBreak: true }]) },
+    { startMs: 9, endMs: 19, text: '- Hi. - Hello.', words: words(['- Hi.', { cueStart: true }], ['- Hello.', { lineBreak: true }]) },
+  ];
+  const joined = tl.joinCues(cues, 0, 1);
+  assert.deepEqual(joined.words.map((w) => Boolean(w.lineBreak)), [false, false, true, true]);
+  assert.equal(cues[0].words[1].lineBreak, true, 'leaves the timeline alone');
+});
+
+/** Runs the controller's own renderNow over two sentences, the first with a pause inside. */
+function makeSentences() {
+  const english = [
+    ...spoken('When text scrolls word by word'),
+    ...spoken('across the bottom, your eyes never rest.', 3400),
+    ...spoken('Wait.', 9000),
+  ];
+  const events = (words) => ({
+    events: [{
+      tStartMs: 0, dDurationMs: 11000,
+      segs: words.map((w, i) => ({ utf8: `${i ? ' ' : ''}${w.text}`, tOffsetMs: w.startMs })),
+    }],
+  });
+  const vietnamese = [
+    ...'Khi chữ cứ chạy từng từ một ở cạnh dưới, mắt chẳng bao giờ nghỉ.'.split(' ')
+      .map((text, i) => ({ text, startMs: i * 380 })),
+    { text: 'Khoan.', startMs: 9000 },
+  ];
+  const setup = makeController({ fetchImpl: async () => events(vietnamese) });
+  const { controller, video, rendered } = setup;
+  delete controller.renderNow;
+  controller.switchedOn = () => true;
+  controller.useTimeline(events(english), `${setup.EN.baseUrl}&pot=P&fmt=json3`, 'tap', 'tap', 'abc');
+  setup.at = (ms) => {
+    video.currentTime = ms / 1000;
+    controller.renderNow();
+    return rendered.at(-1).chunk;
+  };
+  return setup;
+}
+
+test('with the tray open the caption holds the whole sentence still until the next one', async () => {
+  const { controller, setControlsShown, at } = makeSentences();
+  const sentence = 'When text scrolls word by word across the bottom, your eyes never rest.';
+
+  const short = at(400);
+  assert.equal(short.text, 'When text scrolls word by word');
+  setControlsShown(true);
+  assert.equal(at(400), short, 'nothing changes before the translation is there');
+  await settle();
+
+  const whole = at(400);
+  assert.equal(whole.text, sentence);
+  assert.equal(whole.sentence, true);
+  assert.equal(controller.lookup.atTime(controller.cues, 3300), null, 'a silence between two cues');
+  for (let ms = 0; ms < 6400; ms += 50) assert.equal(at(ms), whole, `${ms}ms`);
+
+  assert.equal(at(9100).text, 'Wait.');
+  assert.equal(at(9100).sentence, undefined);
+  assert.equal(at(8000), null, 'the silence after a sentence still clears it');
+
+  // Closed again, also in the silence: back to the short caption.
+  assert.equal(at(400).text, whole.text);
+  setControlsShown(false);
+  assert.equal(at(400).text, short.text);
+  assert.equal(at(3300), null);
+});
+
+test('changing caption settings rebuilds the sentence on screen', async () => {
+  const { controller, setControlsShown, at } = makeSentences();
+  setControlsShown(true);
+  at(400);
+  await settle();
+  const before = at(400);
+  controller.rechunk();
+  const after = at(400);
+  assert.notEqual(after, before);
+  assert.equal(after.text, before.text);
+  controller.stop();
+  assert.equal(controller._sentence, null);
+});
+
+test('no part of a sentence is wider than the caption, except a single cue that is', () => {
+  const tl = new SecondaryTimeline();
+  const partsOf = (...widths) => {
+    const cues = widths.map((n, i) => ({ text: 'x'.repeat(n), startMs: i * 1000, endMs: i * 1000 + 900, words: [] }));
+    const segments = [segmentOver(0, widths.length * 1000)];
+    const ranges = cues.map((_, i) => tl.cueRange(segments, segments[0], cues, i));
+    return [...new Set(ranges.map(({ from, to }) => `${from}-${to}`))];
+  };
+  assert.deepEqual(partsOf(60, 60, 60), ['0-0', '1-1', '2-2']);
+  assert.deepEqual(partsOf(55, 54), ['0-1'], 'exactly 110 with the space between');
+  assert.deepEqual(partsOf(55, 55), ['0-0', '1-1']);
+  assert.deepEqual(partsOf(30, 30, 30, 30), ['0-1', '2-3'], 'even, not 3 + 1');
+  assert.deepEqual(partsOf(20, 130, 20), ['0-0', '1-1', '2-2']);
+});
+
+test('a silence stops holding the sentence when its translation is no longer the one shown', async () => {
+  const { controller, setControlsShown, at } = makeSentences();
+  setControlsShown(true);
+  at(400);
+  await settle();
+  assert.equal(at(400).sentence, true);
+  assert.equal(at(3300).sentence, true);
+  controller.learnedCaptionLanguage = () => 'en'; // the language on screen: no translation any more
+  controller.invalidateSecondaryPlan();
+  assert.equal(at(3300), null);
+});
+
+test('a long silence inside one translation takes the caption down', async () => {
+  const { controller, video, setControlsShown, at } = makeSentences();
+  controller.cues = [
+    { startMs: 0, endMs: 1500, text: 'One', index: 0, words: [{ text: 'One', startMs: 0, endMs: 1000 }] },
+    { startMs: 8500, endMs: 9500, text: 'two.', index: 1, words: [{ text: 'two.', startMs: 8500, endMs: 9000 }] },
+  ];
+  setControlsShown(true);
+  at(400);
+  await settle();
+  const [entry] = controller.secondaryCache.values();
+  entry.segments = [segmentOver(0, 9500)];
+  assert.equal(at(400).text, 'One two.');
+  assert.equal(at(2500).text, 'One two.');
+  for (const paused of [false, true]) {
+    video.paused = paused;
+    assert.equal(at(5000), null);
+  }
+  assert.equal(at(8600).text, 'One two.');
+});

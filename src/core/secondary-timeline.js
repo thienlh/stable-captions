@@ -13,11 +13,16 @@
     softPauseMs: 300, // internal pause preferred when splitting a long unpunctuated run
     holdMs: 500, // brief tail extension when matching near the end of an utterance
     nearestToleranceMs: 400, // fallback tolerance when manual tracks are slightly offset
+    maxCaptionColumns: 110, // ~2 lines of the widened caption; a longer sentence is shown in parts
   };
+  // Characters about twice as wide as a Latin letter (CJK, kana, Hangul, full-width forms).
+  const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60]/g;
+  const TURN_DASH = /^[-\u2010-\u2015]/; // "- Hi." / "- Hello." in one manual caption
 
   /**
    * Turns a secondary track's timed words into calm sentence-level segments for the
-   * peeking tray, and matches the segment that best covers the active primary chunk.
+   * peeking tray, and matches the segment that best covers the active primary chunk
+   * (and, the other way round, all the primary chunks that a segment translates).
    * Single responsibility: secondary words -> sentence segments & overlap matching.
    * Pure, no DOM, no fetch.
    */
@@ -138,6 +143,99 @@
       }
 
       return best || atTime || nearest || null;
+    }
+
+    /**
+     * The reverse of match(): the run of primary cues around `index` that `segment`
+     * translates, as { from, to } indexes, or null. Every cue of a run gives the same
+     * answer, so a caption showing it holds still while the video plays through it.
+     * A run too long for the caption is cut into even parts, between cues.
+     */
+    cueRange(segments, segment, cues, index) {
+      const len = cues?.length || 0;
+      if (!segment || !Number.isInteger(index) || index < 0 || index >= len) return null;
+      const translated = (cue) => this.match(segments, cue) === segment;
+      const alone = (cue) => Boolean(cue.words?.some((w) => w.standalone)); // ♪ and sound tags
+      const speakerStarts = (cue) => Boolean(cue.words?.[0]?.speakerStart);
+      const own = cues.at(index); // not cueAt(): that would evict the cue on screen from its cache
+      if (!translated(own)) return null;
+      if (alone(own)) return { from: index, to: index };
+
+      const run = [own];
+      let from = index;
+      while (from > 0 && !speakerStarts(run[0])) {
+        const cue = cues.at(from - 1);
+        if (alone(cue) || !translated(cue)) break;
+        run.unshift(cue);
+        from--;
+      }
+      for (let i = index + 1; i < len; i++) {
+        const cue = cues.at(i);
+        if (alone(cue) || speakerStarts(cue) || !translated(cue)) break;
+        run.push(cue);
+      }
+
+      const widths = run.map((cue) => this._columns(cue.text));
+      let start = from;
+      for (const size of this._evenParts(widths)) {
+        if (index < start + size) return { from: start, to: start + size - 1 };
+        start += size;
+      }
+      return null;
+    }
+
+    /**
+     * How many cues go into each part: as few parts as fit the caption, with the widest
+     * as narrow as that allows. Only a cue too wide by itself exceeds the limit.
+     */
+    _evenParts(widths) {
+      const fill = (limit) => {
+        const sizes = [];
+        let used = Infinity;
+        for (const width of widths) {
+          if (used + 1 + width <= limit) {
+            used += 1 + width; // with the space between them
+            sizes[sizes.length - 1]++;
+          } else {
+            used = width;
+            sizes.push(1);
+          }
+        }
+        return sizes;
+      };
+      let best = fill(this.opts.maxCaptionColumns);
+      if (best.length === 1) return best;
+      for (let limit = this.opts.maxCaptionColumns - 1; limit > 0; limit--) {
+        const sizes = fill(limit);
+        if (sizes.length > best.length) break;
+        best = sizes;
+      }
+      return best;
+    }
+
+    /** Joins cues `from`..`to` into one caption with their word timing. */
+    joinCues(cues, from, to) {
+      const run = [];
+      for (let i = from; i <= to; i++) run.push(cues.at(i));
+      const words = run.flatMap((cue) => cue.words).map((word, i) => {
+        // The lines were broken for a shorter caption. Only a second speaker keeps its own.
+        const lineBreak = i > 0 && Boolean(word.lineBreak || word.cueStart) && TURN_DASH.test(word.text);
+        return lineBreak === Boolean(word.lineBreak) ? word : { ...word, lineBreak };
+      });
+      const joined = {
+        startMs: run[0].startMs,
+        endMs: run[run.length - 1].endMs,
+        text: run.map((cue) => cue.text).join(' '),
+        words,
+        index: from,
+        sentence: true,
+      };
+      if (run[0].speakerTurn !== undefined) joined.speakerTurn = run[0].speakerTurn;
+      return joined;
+    }
+
+    _columns(text) {
+      return text.length + (text.match(WIDE)?.length || 0);
     }
 
     _length(words) {

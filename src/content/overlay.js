@@ -285,7 +285,8 @@
     }
 
     /**
-     * @param chunk  { text, words: [{ text, startMs }] } or null
+     * @param chunk  { text, words: [{ text, startMs }], sentence } or null; `sentence` marks a
+     *               whole sentence shown with its translation, which gets a wider box
      * @param timeMs playback time, used to highlight the active word (optional)
      * @param tray   { text, lang, peeking } | null for the secondary peeking tray (optional)
      */
@@ -378,7 +379,7 @@
       this.guide?.style.removeProperty('--ytsc-tray-lip');
       this.guide?.classList.remove('ytsc-has-tray', 'ytsc-peeking');
       if (this.el) {
-        this.el.classList.remove('ytsc-visible', 'ytsc-fresh', 'ytsc-peeking');
+        this.el.classList.remove('ytsc-visible', 'ytsc-fresh', 'ytsc-peeking', 'ytsc-sentence');
       }
       this._setGuideState('off');
       this.glass?.kick(); // shrinks away
@@ -612,6 +613,7 @@
         return span;
       });
       this.el.classList.add('ytsc-visible');
+      this.el.classList.toggle('ytsc-sentence', Boolean(chunk.sentence));
       this._fitWidth();
       if (!repaint) this.glass?.setSpeaker?.(chunk.speakerTurn ?? null, Boolean(words[0]?.speakerStart));
       this.glass?.kick(); // a new caption: the glass springs to its size

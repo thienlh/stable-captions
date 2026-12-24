@@ -416,6 +416,10 @@
     text-shadow: 0 0 0.4em rgba(255, 255, 255, 0.45), 0 0.03em 0.12em rgba(0, 0, 0, 0.35);
   }
 
+  /* A whole sentence, shown with its translation */
+  #ytsc-overlay.ytsc-sentence { max-width: min(88%, 60ch); }
+  html[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-sentence { max-width: min(88%, 30em); }
+
   /* ---------- Short style ---------- */
   html[data-ytsc-style="tiktok"] #ytsc-overlay {
     --ytsc-bottom-ratio: 0.14;
@@ -976,6 +980,7 @@
 <script src="../src/core/json3-parser.js"></script>
 <script src="../src/core/cue-lookup.js"></script>
 <script src="../src/core/chunker.js"></script>
+<script src="../src/core/secondary-timeline.js"></script>
 <script>
 (() => {
   'use strict';
@@ -1048,6 +1053,7 @@
   const Json3Parser = YTSC.Json3Parser || FallbackParser;
   const CaptionChunker = YTSC.CaptionChunker || FallbackChunker;
   const CueLookup = YTSC.CueLookup || FallbackLookup;
+  const sentenceTimeline = YTSC.SecondaryTimeline ? new YTSC.SecondaryTimeline() : null;
   const $ = (id) => document.getElementById(id);
   const root = document.documentElement;
 
@@ -1290,7 +1296,21 @@
       }
     }
     if (!best) best = list.find((c) => timeMs >= c.startMs && timeMs <= c.endMs) || null;
-    return { text: best?.text || '', overlap: Math.max(0, Math.round(bestOverlap)) };
+    return { text: best?.text || '', overlap: Math.max(0, Math.round(bestOverlap)), list, segment: best };
+  }
+
+  // With a translation, the caption shows the whole sentence (src/content/main.js captionForTray).
+  let sentence = null;
+  function captionForTray(cue, { list, segment }) {
+    const cues = primaryChunks();
+    if (!sentenceTimeline || !segment) return cue;
+    if (sentence?.cues === cues && sentence.segment === segment &&
+      cue.index >= sentence.from && cue.index <= sentence.to) return sentence.chunk || cue;
+    const range = sentenceTimeline.cueRange(list, segment, cues, cue.index);
+    if (!range) return cue;
+    const chunk = range.to > range.from ? sentenceTimeline.joinCues(cues, range.from, range.to) : null;
+    sentence = { cues, segment, ...range, chunk };
+    return chunk || cue;
   }
 
   function resolvePrimaryCue(timeMs) {
@@ -1608,6 +1628,7 @@
       return span;
     });
     overlayEl.classList.add('ytsc-visible');
+    overlayEl.classList.toggle('ytsc-sentence', Boolean(chunk.sentence));
   }
 
   function highlightWords(chunk, timeMs) {
@@ -1768,15 +1789,15 @@
     playerEl.classList.toggle('playing-mode', S.playing);
 
     const { cue, graced } = S.ccOn ? resolvePrimaryCue(S.timeMs) : { cue: null, graced: false };
-    if (cue !== lastChunk || force) paintPrimary(cue);
-    if (cue) highlightWords(cue, graced ? cue.words.at(-1).startMs : S.timeMs);
-
     const wantsDual = Boolean(cue && wantsTranslationInTray());
     if (wantsDual && !S.secondaryCached && !S.secondaryFetching) ensureSecondaryLoaded();
     const dualReady = wantsDual && S.secondaryCached;
     const { primary, secondary, secLang } = langCodes();
     const matched = dualReady ? findSecondaryText(cue, S.timeMs) : { text: '', overlap: 0 };
     const hasTranslation = Boolean(dualReady && matched.text);
+    const shown = hasTranslation ? captionForTray(cue, matched) : cue;
+    if (shown !== lastChunk || force) paintPrimary(shown);
+    if (cue) highlightWords(shown, graced ? cue.words.at(-1).startMs : S.timeMs);
 
     // Tray is visible whenever controls are showing (as resting guide OR translation)
     // OR when holding Shift+L to peek while controls are hidden!
@@ -1852,7 +1873,7 @@
 
     $('inspector').innerHTML = `
       <div>tray state: <b>${!trayVisible ? 'tucked away' : hasTranslation ? 'open · translation' : 'open · empty guide'}</b></div>
-      <div>primary pill: <b>untouched (${overlayEl.offsetWidth || 0}×${overlayEl.offsetHeight || 0}px)</b></div>
+      <div>primary pill: <b>${overlayEl.classList.contains('ytsc-sentence') ? 'whole sentence' : 'short'} (${overlayEl.offsetWidth || 0}×${overlayEl.offsetHeight || 0}px)</b></div>
       <div>tray lift: <b>${overlayEl.style.getPropertyValue('--ytsc-overlay-offset') || '0px'}</b></div>
       <div>secondary cache: <b>${S.secondaryCached ? 'warm (0ms)' : S.secondaryFetching ? 'fetching…' : 'cold (lazy)'}</b></div>
       <div>overlap match: <b>${hasTranslation ? `${matched.overlap} ms` : '—'}</b></div>

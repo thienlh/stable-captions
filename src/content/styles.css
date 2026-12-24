@@ -190,6 +190,11 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   display: block;
 }
 
+/* With the translation tray open the caption shows the whole sentence, on longer lines. */
+#ytsc-overlay.ytsc-sentence {
+  max-width: min(88%, 60ch);
+}
+
 #ytsc-overlay .ytsc-text {
   display: block;
 }
@@ -507,6 +512,10 @@ html[data-ytsc-style="tiktok"] #ytsc-overlay {
   paint-order: stroke fill;
   /* WebKit can paint rectangular shadows behind stroked text. */
   text-shadow: none;
+}
+
+html[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-sentence {
+  max-width: min(88%, 30em);
 }
 
 html[data-ytsc-style="tiktok"] #ytsc-guide {
