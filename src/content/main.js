@@ -125,6 +125,7 @@
       this._secondaryPlanKey = '';
       this._secondaryPlan = null;
       this._secondaryRetryAt = 0;
+      this._sentence = null; // { cues, segment, from, to, chunk }: the caption's part of the tray's sentence
       this.peeking = false;
       this.peekHoldMs = 220;
       this.pauseGraceMs = 1500;
@@ -464,9 +465,45 @@
       if (matched?.text) {
         // YouTube also fades its controls out while paused: hold the tray open without them.
         const pausedAlone = Boolean(this.video?.paused) && !this.controlsVisible();
-        return { text: matched.text, lang: entry.language, peeking: this.peeking || pausedAlone };
+        return {
+          text: matched.text,
+          lang: entry.language,
+          peeking: this.peeking || pausedAlone,
+          segment: matched,
+          segments: entry.segments,
+        };
       }
       return this.peeking ? { text: '', lang: '', peeking: true } : null;
+    }
+
+    /**
+     * What the caption shows with the tray open: the whole sentence being translated,
+     * rather than the few words of it being spoken. The same object for as long as it
+     * applies, so the overlay only moves the highlight.
+     */
+    captionForTray(cue, tray) {
+      if (!tray?.segment) return cue;
+      const kept = this._sentence;
+      if (kept && kept.cues === this.cues && kept.segment === tray.segment &&
+        cue.index >= kept.from && cue.index <= kept.to) return kept.chunk || cue;
+      const { cues, secondaryTimeline } = this;
+      const range = secondaryTimeline.cueRange(tray.segments, tray.segment, cues, cue.index);
+      if (!range) return cue;
+      const { from, to } = range;
+      const chunk = to > from ? secondaryTimeline.joinCues(cues, from, to) : null;
+      this._sentence = { cues, segment: tray.segment, from, to, chunk };
+      return chunk || cue;
+    }
+
+    /**
+     * A short silence between two cues of the sentence on screen doesn't take it down,
+     * as long as the tray still shows its translation.
+     */
+    cueHeldBySentence(timeMs) {
+      const kept = this._sentence;
+      if (!kept?.chunk || kept.cues !== this.cues || timeMs < kept.chunk.startMs || timeMs >= kept.chunk.endMs) return null;
+      const cue = this.lookup.recentBefore?.(this.cues, timeMs, this.pauseGraceMs) || null;
+      return cue && this.resolveSecondaryTray(cue, timeMs)?.segment === kept.segment ? cue : null;
     }
 
     onMediaEvent(e) {
@@ -542,6 +579,7 @@
       const speakerMarkers = !this.strictCleanEnabled();
       const chunks = this.buildChunks(sourceWords);
       this.lookup.reset?.();
+      this._sentence = null;
       this.cues = chunks.length && CompactCues
         ? CompactCues.from(chunks, sourceWords, CompactWords && this.words instanceof CompactWords ? this.words : null, { speakerMarkers })
         : chunks;
@@ -1131,6 +1169,7 @@
         const show = this.captionsEnabled() && !this.adShowing();
         let cue = show ? this.lookup.atTime(this.cues, timeMs) : null;
         let highlightMs = timeMs;
+        if (!cue && show) cue = this.cueHeldBySentence(timeMs);
         // Pausing a beat after a phrase ends holds that phrase + its tray translation.
         if (!cue && show && this.video.paused && this.pauseGraceMs > 0) {
           const recent = this.lookup.recentBefore?.(this.cues, timeMs, this.pauseGraceMs) || null;
@@ -1140,7 +1179,7 @@
           }
         }
         const tray = cue ? this.resolveSecondaryTray(cue, highlightMs) : null;
-        if (tray) this.overlay.render(cue, highlightMs, tray);
+        if (tray) this.overlay.render(this.captionForTray(cue, tray), highlightMs, tray);
         else this.overlay.render(cue, highlightMs);
         if (!this.video.paused) this.raf = requestAnimationFrame(tick);
       };
@@ -1224,6 +1263,7 @@
       this.secondaryPendingKey = null;
       this.invalidateSecondaryPlan();
       this.lookup?.reset?.();
+      this._sentence = null;
       this.cues = [];
       this.words = [];
       this.loadedUrl = null;

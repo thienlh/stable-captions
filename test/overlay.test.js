@@ -1076,3 +1076,16 @@ test('the tray always ends where the caption lands, whatever the text and player
     }, { scrubBarTop });
   }
 });
+
+test('a whole sentence gets the wider box, only while it is on screen', () => {
+  withTray((overlay) => {
+    const wide = () => overlay.el.classList.contains('ytsc-sentence');
+    overlay.render({ ...trayChunk, sentence: true }, 0, { text: 'Một câu', lang: 'vi', peeking: false });
+    assert.equal(wide(), true);
+    overlay.render(trayChunk, 0, null);
+    assert.equal(wide(), false);
+    overlay.render({ ...trayChunk, sentence: true }, 0, null);
+    overlay.render(null);
+    assert.equal(wide(), false);
+  });
+});
