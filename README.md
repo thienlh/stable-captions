@@ -190,7 +190,7 @@ then reload the YouTube tab.
 
 ```bash
 npm run firefox:lint    # addons-linter (web-ext lint)
-npm run firefox:build   # dist/*.zip for AMO
+npm run firefox:build   # dist/stable-captions-firefox-<version>.zip for AMO
 ```
 
 Firefox notes:
@@ -263,6 +263,39 @@ Safari notes:
 - The font is registered at runtime with the browser's own extension URL; on Safari the
   caption uses the real system font (SF Pro) via `@supports (font: -apple-system-body)`
 - Settings use `storage.sync` when available, else `storage.local` (per-Mac)
+
+## Release packages
+
+`manifest.json` and `package.json` must already carry the version you are releasing.
+One command builds every store package and checks that each zip matches that version:
+
+```bash
+npm run release:build
+```
+
+It runs the tests and Firefox lint, then writes:
+
+- `dist/stable-captions-chrome-<version>.zip` — Chrome Web Store, and Edge
+- `dist/stable-captions-firefox-<version>.zip` — Firefox Add-ons (unsigned until AMO signs it)
+- `dist/stable-captions-safari-<version>.zip` — App Store Connect’s packager
+- `dist/SHA256SUMS`
+
+On a Mac with Xcode it also builds the Safari app, ad-hoc signed so the App Sandbox
+entitlement stays in place:
+
+- `dist/Stable Captions.app`
+- `dist/stable-captions-safari-app-<version>.zip`
+
+`npm run safari:app` does that Safari app build on its own. It generates the Xcode
+project only when `safari/Stable Captions` is missing, then sets the marketing version
+and the build number from `manifest.json`. A later App Store upload needs a new version,
+because App Store Connect rejects a build number it has already accepted.
+Pass `DEVELOPMENT_TEAM` when you want that build signed with your team.
+
+CI builds the three store zips on every pull request, and builds the Safari app on
+macOS. Pushing a `v*` tag that matches `manifest.json` publishes those files on the
+GitHub release. Store submission stays manual: Chrome Web Store, Firefox Add-ons, and
+an App Store Connect upload signed with the Apple Developer team.
 
 ## Playgrounds
 

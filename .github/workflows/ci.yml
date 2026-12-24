@@ -18,9 +18,33 @@ jobs:
           node-version: 22
       - name: Run unit tests
         run: npm test
-      - name: Stage Chrome extension
-        run: npm run chrome:build
-      - name: Stage Safari extension
-        run: npm run safari:build
-      - name: Lint Firefox extension
-        run: npm run firefox:lint
+      - name: Build store packages
+        run: npm run release:build -- --skip-tests
+      - name: Upload store packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-packages
+          path: |
+            dist/stable-captions-chrome-*.zip
+            dist/stable-captions-firefox-*.zip
+            dist/stable-captions-safari-*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  safari-app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the Safari app
+        run: npm run release:build -- --skip-tests --require-safari-app
+      - name: Upload Safari app
+        uses: actions/upload-artifact@v4
+        with:
+          name: safari-app
+          path: |
+            dist/stable-captions-safari-app-*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
