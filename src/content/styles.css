@@ -190,9 +190,10 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   display: block;
 }
 
-/* With the translation tray open the caption shows the whole sentence, on longer lines. */
+/* With the translation tray open the caption shows more of the sentence: a second line,
+   hardly wider than an ordinary caption. */
 #ytsc-overlay.ytsc-sentence {
-  max-width: min(88%, 60ch);
+  max-width: min(88%, 34ch);
 }
 
 #ytsc-overlay .ytsc-text {
@@ -515,7 +516,7 @@ html[data-ytsc-style="tiktok"] #ytsc-overlay {
 }
 
 html[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-sentence {
-  max-width: min(88%, 30em);
+  max-width: min(88%, 22em);
 }
 
 html[data-ytsc-style="tiktok"] #ytsc-guide {

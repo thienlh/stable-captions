@@ -477,8 +477,8 @@
     }
 
     /**
-     * What the caption shows with the tray open: the whole sentence being translated,
-     * rather than the few words of it being spoken. The same object for as long as it
+     * What the caption shows with the tray open: all that the tray translates (a sentence,
+     * or a part of a long one), rather than the few words of it being spoken. The same object for as long as it
      * applies, so the overlay only moves the highlight.
      */
     captionForTray(cue, tray) {
