@@ -1,0 +1,804 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stable Captions</title>
+<meta name="description" content="Phụ đề ngắn, ổn định cho YouTube. Mỗi đoạn hiện đủ và đứng yên.">
+<meta name="theme-color" content="#1a2744">
+<link rel="canonical" href="https://stable.monster/vi/">
+<link rel="alternate" hreflang="en" href="https://stable.monster/">
+<link rel="alternate" hreflang="vi" href="https://stable.monster/vi/">
+<link rel="alternate" hreflang="x-default" href="https://stable.monster/">
+<script src="../locale.js"></script>
+<link rel="icon" href="../icon.png" type="image/png">
+<link rel="apple-touch-icon" href="../icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Stable Captions">
+<meta property="og:url" content="https://stable.monster/vi/">
+<meta property="og:title" content="Stable Captions — Phụ đề đứng yên.">
+<meta property="og:description" content="Phụ đề ngắn, ổn định cho YouTube. Mỗi đoạn hiện đủ và đứng yên.">
+<meta property="og:image" content="https://stable.monster/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Stable Captions cho YouTube: Phụ đề đứng yên. Các đoạn ngắn hiện đủ trên nền kính mờ, từ đang nói được làm nổi.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Stable Captions — Phụ đề đứng yên.">
+<meta name="twitter:description" content="Phụ đề ngắn, ổn định cho YouTube. Mỗi đoạn hiện đủ và đứng yên.">
+<meta name="twitter:image" content="https://stable.monster/og.png">
+<meta name="twitter:image:alt" content="Stable Captions cho YouTube: Phụ đề đứng yên. Các đoạn ngắn hiện đủ trên nền kính mờ, từ đang nói được làm nổi.">
+<style>
+  @font-face {
+    font-family: "Instrument Serif";
+    src: url("../fonts/InstrumentSerif-Regular-latin.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Instrument Serif";
+    src: url("../fonts/InstrumentSerif-Italic-latin.woff2") format("woff2");
+    font-weight: 400;
+    font-style: italic;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Paper Mono";
+    src: url("../fonts/PaperMono-Regular-latin.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Paper Mono";
+    src: url("../fonts/PaperMono-Medium-latin.woff2") format("woff2");
+    font-weight: 500;
+    font-display: swap;
+  }
+  @font-face { /* subset to the stickers' letters only: "new!" and "free!" */
+    font-family: "Stable Hand";
+    src: url("../fonts/Caveat-Bold-new-free.woff2") format("woff2");
+    font-weight: 700;
+    font-display: block;
+  }
+  @font-face {
+    font-family: Inter;
+    src: url("../fonts/InterVariable.woff2") format("woff2");
+    font-weight: 100 900;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Noticia Text";
+    src: url("../fonts/NoticiaText-Regular.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Noticia Text";
+    src: url("../fonts/NoticiaText-Italic.woff2") format("woff2");
+    font-weight: 400;
+    font-style: italic;
+    font-display: swap;
+  }
+  :root {
+    --navy: #1a2744;
+    --paper: #fbfaf8;
+    --blue: #7e9cd8;
+    --blue-soft: #c5d4ef;
+    --ink: #1c1c20;
+    --stage: #12131a;
+    --spring: cubic-bezier(.34, 1.56, .64, 1);
+    --fold: cubic-bezier(.65, 0, .35, 1);
+  }
+
+  * { box-sizing: border-box; }
+  html { background: var(--navy); }
+  body {
+    margin: 0;
+    background: var(--navy);
+    color: var(--paper);
+    font-family: Inter, system-ui, sans-serif;
+  }
+  /* Same dither as the popup (src/popup/backdrop.js). The navy stays if WebGL is missing. */
+  .backdrop { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+  a { color: inherit; }
+  a:focus-visible, button:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 3px;
+  }
+
+  .page {
+    position: relative;
+    z-index: 1;
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 32px 80px 72px;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .lockup {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    color: var(--blue);
+    font-family: "Noticia Text", Georgia, serif;
+    font-size: 28px;
+    line-height: 32px;
+    letter-spacing: -0.01em;
+  }
+  .lockup img {
+    width: 36px;
+    height: 36px;
+    display: block;
+  }
+  .nav-end {
+    --action-spacing: 14px;
+    display: flex;
+    align-items: center;
+    gap: var(--action-spacing);
+  }
+  .lang {
+    font-size: 14px;
+    line-height: 18px;
+    color: rgba(251, 250, 248, 0.82);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .lang:hover { color: #fff; }
+  .for {
+    font-size: 14px;
+    line-height: 18px;
+    color: rgba(251, 250, 248, 0.82);
+  }
+  /* One pill: the store link, then an arrow that opens the other browsers. */
+  .install-split {
+    position: relative;
+    display: inline-flex;
+    transition: translate 90ms ease;
+  }
+  /* Pressed like the hero's keycaps. */
+  .install-split:has(.install:active, summary:active) { translate: 0 1px; }
+  .tip-btn, .install, .browser-picker summary { height: 36px; }
+  .install {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 var(--action-spacing);
+    border-radius: 999px 0 0 999px;
+    background: var(--paper);
+    color: var(--ink);
+    text-decoration: none;
+    font-weight: 500;
+    font-size: 14px;
+    line-height: 18px;
+    white-space: nowrap;
+  }
+  .install:hover { background: #fff; }
+  /* On hover the label is read out like a caption: each word lights up as it's spoken. */
+  .install:hover .word,
+  .install:focus-visible .word {
+    animation: install-speak 140ms ease calc(var(--i) * 170ms) both;
+  }
+  @keyframes install-speak {
+    from { opacity: 0.4; }
+    to { opacity: 1; }
+  }
+  .browser-picker { position: relative; z-index: 4; display: flex; }
+  .browser-picker summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 1;
+    border-left: 1px solid rgba(28, 28, 32, 0.14);
+    border-radius: 0 999px 999px 0;
+    background: var(--paper);
+    color: var(--ink);
+    cursor: pointer;
+    list-style: none;
+  }
+  .browser-picker summary::-webkit-details-marker { display: none; }
+  .browser-picker summary::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .browser-picker[open] summary::after { transform: translateY(2px) rotate(225deg); }
+  .browser-picker summary:hover,
+  .browser-picker[open] summary { background: #fff; }
+  .browser-options {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    min-width: 190px;
+    padding: 8px;
+    border: 1px solid rgba(251, 250, 248, 0.18);
+    border-radius: 14px;
+    background: var(--navy);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+  }
+  .browser-options a:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    text-decoration: none;
+    font-size: 14px;
+    line-height: 18px;
+  }
+  .browser-options a:hover { background: rgba(251, 250, 248, 0.1); }
+  .browser-options small { color: var(--blue-soft); font-size: 12px; }
+  /* BuckMe, the Vice City payment app: flat violet, white speed-line b. */
+  .tip-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 var(--action-spacing);
+    padding-left: calc(var(--action-spacing) - 2px); /* The icon has a 2px leading inset. */
+    border: 0;
+    border-radius: 999px;
+    background: #7d2bce;
+    color: #fff;
+    text-decoration: none;
+    font-family: ui-rounded, "SF Pro Rounded", Inter, system-ui, sans-serif;
+    font-weight: 700;
+    font-size: 14px;
+    letter-spacing: -0.03em;
+    line-height: 18px;
+  }
+  .tip-btn:hover { background: #8d3bde; }
+  .tip-btn .buck { width: 20px; height: 21px; display: block; flex: none; }
+
+  /* The popup's "picked!" sticker, slapped on the install links. */
+  .sticker {
+    display: inline-block;
+    padding: 1px 8px 2px;
+    border-radius: 7px;
+    font: normal 700 16px/18px Inter, system-ui, sans-serif;
+    color: #fff;
+    background: #5f7fc2;
+    box-shadow: 0 1.5px 0 rgba(0, 0, 0, 0.18);
+    rotate: 7deg;
+    animation: sticker-slap 360ms var(--spring) 500ms backwards;
+    transition: rotate 260ms var(--spring), scale 260ms var(--spring);
+    pointer-events: none;
+  }
+  .stores .sticker { margin-left: 6px; }
+  .install .sticker { position: absolute; right: -22px; top: -16px; z-index: 5; } /* Above the browser picker. */
+  a:hover > .sticker,
+  a:focus-visible > .sticker { rotate: -6deg; scale: 1.12; }
+  @keyframes sticker-slap {
+    from { scale: 0; }
+    to { scale: 1; }
+  }
+
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 560px) 520px;
+    justify-content: space-between;
+    align-items: start;
+    gap: 28px 48px;
+    padding-top: 88px;
+  }
+  .copy {
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 28px;
+  }
+  .watch {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: end;
+    width: 520px;
+  }
+  h1 {
+    margin: 0;
+    font-family: "Noticia Text", Georgia, serif;
+    font-weight: 400;
+    font-size: 92px;
+    line-height: 0.92;
+    letter-spacing: -0.03em;
+  }
+  h1 em {
+    display: block;
+    margin-top: 4px;
+    font-style: italic;
+    font-weight: 400;
+    color: var(--blue);
+  }
+  .lede {
+    margin: 0;
+    max-width: 420px;
+    font-size: 16px;
+    line-height: 26px;
+    color: rgba(251, 250, 248, 0.86);
+  }
+  .keys {
+    grid-column: 1;
+    grid-row: 2;
+    list-style: none;
+    margin: 0;
+    padding: 0 0 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    max-width: 420px;
+  }
+  .key {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: rgba(251, 250, 248, 0.78);
+    font-size: 13px;
+    line-height: 18px;
+    transition: color 160ms ease;
+  }
+  .key.is-hot { color: #fff; }
+  .keycaps { display: inline-flex; gap: 4px; }
+  kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 5px;
+    background: rgba(251, 250, 248, 0.16);
+    color: var(--paper);
+    font-family: inherit;
+    font-weight: 500;
+    font-size: 12px;
+    line-height: 16px;
+    transition: transform 90ms ease, background 90ms ease, color 90ms ease;
+  }
+  .key.is-hot kbd.is-down {
+    background: var(--blue);
+    color: var(--navy);
+    transform: translateY(1px);
+  }
+
+  .screen {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    border-radius: 18px;
+    overflow: hidden;
+    background: var(--stage);
+  }
+  #player, #player iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+  }
+  /* Same caption treatments as the extension (src/content/styles.css).
+     Size is a fraction of this stage, nudged up just enough to stay
+     readable on a small 16:9. Phones keep the desktop stage's size, so
+     captions stay legible and each size step still shows. */
+  #ytsc-overlay {
+    --ytsc-size: 0.03;
+    --ytsc-font: calc(max(var(--ytsc-player-h, 290px), 290px) * var(--ytsc-size) * 1.55);
+    --ytsc-highlight-color: #ffe135;
+    --ytsc-pink-highlight-color: #e283a5;
+    position: absolute;
+    left: 50%;
+    bottom: 14%;
+    transform: translateX(-50%);
+    z-index: 2;
+    width: max-content;
+    max-width: min(88%, 42ch);
+    display: none;
+    pointer-events: none;
+    text-align: center;
+    text-wrap: balance;
+    font-family: Inter, system-ui, sans-serif;
+    font-size: var(--ytsc-font);
+    font-weight: 600;
+    line-height: 1.3;
+    color: #fff;
+    padding: 0.35em 0.7em;
+    border-radius: 0.6em;
+    background: rgba(28, 28, 32, var(--ytsc-panel-alpha, 0.38));
+    -webkit-backdrop-filter: blur(var(--ytsc-panel-blur, 16px)) saturate(1.4);
+    backdrop-filter: blur(var(--ytsc-panel-blur, 16px)) saturate(1.4);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 0.2em 0.8em rgba(0, 0, 0, 0.2);
+    text-shadow: 0 0.03em 0.12em rgba(0, 0, 0, 0.35);
+  }
+  @media (color-gamut: p3) and (forced-colors: none) {
+    @supports (color: color(display-p3 1 1 0)) {
+      #ytsc-overlay { --ytsc-highlight-color: color(display-p3 1 0.883 0.152); }
+    }
+  }
+  .screen[data-ytsc-size="tiny"] #ytsc-overlay { --ytsc-size: 0.02; }
+  .screen[data-ytsc-size="xsmall"] #ytsc-overlay { --ytsc-size: 0.023; }
+  .screen[data-ytsc-size="small"] #ytsc-overlay { --ytsc-size: 0.026; }
+  .screen[data-ytsc-size="large"] #ytsc-overlay { --ytsc-size: 0.036; }
+  .screen[data-ytsc-size="xlarge"] #ytsc-overlay { --ytsc-size: 0.042; }
+  .screen[data-ytsc-size="xxlarge"] #ytsc-overlay { --ytsc-size: 0.048; }
+  .screen[data-ytsc-frosted-window="clear"] { --ytsc-panel-alpha: 0.12; --ytsc-panel-blur: 10px; }
+  .screen[data-ytsc-frosted-window="light"] { --ytsc-panel-alpha: 0.25; --ytsc-panel-blur: 14px; }
+  .screen[data-ytsc-frosted-window="dark"] { --ytsc-panel-alpha: 0.55; --ytsc-panel-blur: 18px; }
+  .screen[data-ytsc-frosted-window="solid"] { --ytsc-panel-alpha: 0.78; --ytsc-panel-blur: 20px; }
+  .screen[data-ytsc-tiktok-window="25"] { --ytsc-tt-alpha: 0.25; }
+  .screen[data-ytsc-tiktok-window="50"] { --ytsc-tt-alpha: 0.5; }
+  .screen[data-ytsc-tiktok-window="75"] { --ytsc-tt-alpha: 0.75; }
+  .screen[data-ytsc-tiktok-window="100"] { --ytsc-tt-alpha: 1; }
+  .screen[data-ytsc-tiktok-window]:not([data-ytsc-tiktok-window="off"]) {
+    --ytsc-tt-pad: 0.12em 0.45em;
+    --ytsc-tt-radius: 0.3em;
+  }
+  #ytsc-overlay.ytsc-visible { display: block; }
+  #ytsc-overlay .ytsc-word {
+    opacity: 0.68;
+    transition: opacity 90ms linear, text-shadow 90ms linear;
+  }
+  #ytsc-overlay .ytsc-word.ytsc-active {
+    opacity: 1;
+    text-shadow: 0 0 0.4em rgba(255, 255, 255, 0.45), 0 0.03em 0.12em rgba(0, 0, 0, 0.35);
+  }
+  /* Clean-verbatim example: fillers and repeated words fold away. */
+  #ytsc-overlay.ytsc-demo { word-spacing: 0; }
+  #ytsc-overlay.ytsc-demo .ytsc-word {
+    display: inline-block;
+    margin-right: 0.32em;
+    vertical-align: bottom;
+  }
+  #ytsc-overlay.ytsc-demo .ytsc-word:last-child { margin-right: 0; }
+  #ytsc-overlay.ytsc-demo .ytsc-drop {
+    max-width: 4.2em;
+    overflow: hidden;
+    white-space: nowrap;
+    transition: max-width 480ms cubic-bezier(.65, 0, .35, 1), opacity 320ms ease, margin-right 480ms cubic-bezier(.65, 0, .35, 1);
+  }
+  .screen[data-ytsc-style="tiktok"] #ytsc-overlay {
+    bottom: 18%;
+    max-width: min(80%, 14em);
+    font-family: Montserrat, Inter, "Helvetica Neue", Arial, sans-serif;
+    font-size: calc(var(--ytsc-font) * 1.1);
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: 0.01em;
+    word-spacing: 0.12em;
+    padding: var(--ytsc-tt-pad, 0);
+    border-radius: var(--ytsc-tt-radius, 0);
+    background: rgba(0, 0, 0, var(--ytsc-tt-alpha, 0));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+    -webkit-text-stroke: 0.12em #000;
+    paint-order: stroke fill;
+    text-shadow: none;
+  }
+  #ytsc-overlay .ytsc-text { display: block; }
+  .screen[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-fresh {
+    animation: ytsc-short-fade 200ms ease-out;
+  }
+  .screen[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-fresh .ytsc-text {
+    animation: ytsc-short-glow 1800ms cubic-bezier(0.4, 0, 0.85, 1);
+  }
+  .screen[data-ytsc-style="tiktok"] #ytsc-overlay .ytsc-word {
+    display: inline-block;
+    opacity: 1;
+    transition: color 80ms linear, transform 80ms ease-out;
+  }
+  .screen[data-ytsc-style="tiktok"] #ytsc-overlay .ytsc-word.ytsc-active {
+    color: var(--ytsc-pink-highlight-color);
+    transform: scale(1.08);
+    text-shadow: inherit;
+  }
+  .screen[data-ytsc-highlight="false"] #ytsc-overlay .ytsc-word,
+  .screen[data-ytsc-highlight="false"] #ytsc-overlay .ytsc-word.ytsc-active {
+    opacity: 1;
+    color: inherit;
+    transform: none;
+    text-shadow: inherit;
+  }
+  .screen[data-ytsc-highlight] #ytsc-overlay.ytsc-clean .ytsc-word.ytsc-drop,
+  .screen[data-ytsc-highlight] #ytsc-overlay.ytsc-clean .ytsc-word.ytsc-drop.ytsc-active {
+    max-width: 0;
+    opacity: 0;
+    margin-right: 0;
+    transform: none;
+    color: inherit;
+  }
+  @keyframes ytsc-short-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes ytsc-short-glow {
+    0%, 36% {
+      filter:
+        contrast(0.84)
+        brightness(1.06)
+        drop-shadow(0 0 0.03em rgba(255, 255, 255, 0.95))
+        drop-shadow(0 0 0.12em rgba(255, 255, 255, 0.9))
+        drop-shadow(0 0 0.24em rgba(255, 255, 255, 0.5));
+    }
+    100% {
+      filter:
+        contrast(1)
+        brightness(1)
+        drop-shadow(0 0 0 rgba(255, 255, 255, 0))
+        drop-shadow(0 0 0 rgba(255, 255, 255, 0))
+        drop-shadow(0 0 0 rgba(255, 255, 255, 0));
+    }
+  }
+  #ytsc-toast {
+    position: absolute;
+    top: 7%;
+    left: 50%;
+    z-index: 3;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: max-content;
+    max-width: calc(100% - 28px);
+    padding: 7px 12px 7px 7px;
+    border-radius: 999px;
+    background: rgba(28, 28, 32, 0.55);
+    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    backdrop-filter: blur(16px) saturate(1.4);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+    color: var(--paper);
+    font-size: 13px;
+    line-height: 18px;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 160ms ease-out;
+  }
+  #ytsc-toast.ytsc-toast-visible { opacity: 1; }
+  #ytsc-toast > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .watch-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+    margin-top: 14px;
+    font-size: 13px;
+    line-height: 18px;
+    color: rgba(251, 250, 248, 0.72);
+  }
+  .watch-title a { color: var(--blue-soft); text-decoration: none; }
+  .watch-title a:hover { color: #fff; text-decoration: underline; }
+
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 32px;
+    margin-top: 72px;
+    padding-top: 28px;
+    border-top: 1px solid rgba(251, 250, 248, 0.16);
+  }
+  .fact small {
+    display: block;
+    margin-bottom: 8px;
+    font-weight: 500;
+    font-size: 13px;
+    line-height: 18px;
+    letter-spacing: 0.04em;
+    color: var(--blue-soft);
+  }
+  .fact p {
+    margin: 0;
+    font-family: "Noticia Text", Georgia, serif;
+    font-size: 28px;
+    line-height: 32px;
+  }
+
+  footer {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-top: 72px;
+    max-width: 42rem;
+    font-size: 14px;
+    line-height: 22px;
+    color: rgba(251, 250, 248, 0.72);
+  }
+  footer a { color: var(--blue-soft); text-decoration: none; }
+  footer a:hover { color: #fff; text-decoration: underline; }
+  .stores { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
+  .stores > span { color: rgba(251, 250, 248, 0.5); }
+
+  @media (max-width: 1180px) {
+    .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 980px) {
+    .page { padding: 24px 24px 56px; }
+    .hero {
+      grid-template-columns: minmax(0, 1fr);
+      padding-top: 36px;
+      gap: 24px;
+    }
+    .copy { gap: 24px; }
+    .copy, .watch, .keys { grid-column: auto; grid-row: auto; }
+    .watch { width: 100%; }
+    .keys { max-width: none; padding-bottom: 0; }
+    h1 { font-size: 64px; }
+    .facts { grid-template-columns: 1fr; gap: 28px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .screen[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-fresh,
+    .screen[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-fresh .ytsc-text { animation: none; }
+    #ytsc-overlay.ytsc-demo .ytsc-drop,
+    #ytsc-toast,
+    kbd,
+    .key,
+    .sticker,
+    .install-split { transition: none !important; }
+    .sticker,
+    .install .word { animation: none !important; }
+  }
+  @media (forced-colors: active) {
+    .screen[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-fresh .ytsc-text { animation: none; }
+  }
+  @media (max-width: 640px) {
+    .for, .tip-btn { display: none; }
+    .lang { font-size: 13px; }
+    header { flex-wrap: wrap; gap: 14px 12px; }
+    .lockup { font-size: 24px; }
+    .nav-end { margin-left: auto; --action-spacing: 12px; }
+    h1 { font-size: 52px; }
+    #ytsc-toast { gap: 6px; padding: 5px 10px 5px 5px; font-size: 12px; line-height: 16px; }
+    #ytsc-toast kbd { min-width: 20px; height: 20px; padding: 0 5px; font-size: 11px; }
+  }
+  @media (max-width: 480px) {
+    .ytsc-toast-hint { display: none; }
+    .lockup { gap: 8px; font-size: 22px; white-space: nowrap; }
+    .lockup img { width: 30px; height: 30px; }
+    .install, .browser-picker summary { height: 34px; }
+    .install { font-size: 13px; }
+    .install .sticker { right: -10px; }
+  }
+</style>
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true"></div>
+  <div class="page">
+    <header>
+      <div class="brand">
+        <a class="lockup" href="/vi/">
+          <img src="../icon.png" width="36" height="36" alt="">
+          Stable Captions
+        </a>
+        <span class="for">cho YouTube</span>
+      </div>
+      <div class="nav-end">
+        <a class="lang" href="/" hreflang="en" lang="en">English</a>
+        <a class="tip-btn" href="https://ko-fi.com/stablecaptions"><svg class="buck" viewBox="0 0 80 84" aria-hidden="true"><g fill="currentColor"><rect x="14" y="10" width="24" height="6.8" rx="3.4"/><rect x="23" y="19" width="15" height="6.5" rx="3.25"/><rect x="27" y="10" width="10.6" height="28" rx="1.5"/><rect x="9.5" y="50" width="25" height="7" rx="3.5"/><path d="M63.49 59.37A18.6 18.6 0 1 1 63.49 44.23" fill="none" stroke="currentColor" stroke-width="13" stroke-linecap="round"/></g></svg>Ủng hộ tác giả</a>
+        <div class="install-split">
+          <a class="install" href="https://chromewebstore.google.com/detail/stable-captions/pnbjnjdceehalphkhaibplklhjoboodd"><span class="label">Thêm vào Chrome</span><span class="sticker">miễn phí!</span></a>
+          <details class="browser-picker">
+            <summary aria-label="Trình duyệt khác" title="Trình duyệt khác"></summary>
+            <nav class="browser-options" aria-label="Chọn trình duyệt">
+              <a href="https://chromewebstore.google.com/detail/stable-captions/pnbjnjdceehalphkhaibplklhjoboodd" hidden>Chrome</a>
+              <a href="https://chromewebstore.google.com/detail/stable-captions/pnbjnjdceehalphkhaibplklhjoboodd">Edge</a>
+              <a href="https://addons.mozilla.org/firefox/addon/stable-captions/">Firefox</a>
+              <a href="https://apps.apple.com/app/stable-captions/id6823212176">Safari</a>
+            </nav>
+          </details>
+        </div>
+      </div>
+    </header>
+
+    <section class="hero">
+      <div class="copy">
+        <h1>Phụ đề<em>đứng yên.</em></h1>
+        <p class="lede">Đoạn ngắn, hiện đủ. Từ đang được nói được đánh dấu. Không còn dòng chữ chạy nữa.</p>
+      </div>
+      <div class="watch">
+        <div class="screen" data-ytsc-style="frosted" data-ytsc-size="medium" data-ytsc-highlight="true" data-ytsc-frosted-window="medium" data-ytsc-tiktok-window="off">
+          <div id="player"></div>
+          <div id="ytsc-overlay" aria-hidden="true"></div>
+          <div id="ytsc-toast" role="status" aria-live="polite"></div>
+        </div>
+        <div class="watch-bar">
+          <span class="watch-title"><a href="https://www.youtube.com/watch?v=arj7oStGLkU&amp;t=13s">Tim Urban · TED</a>. Video bắt đầu ở chế độ tắt tiếng.</span>
+        </div>
+      </div>
+      <ul class="keys">
+        <li class="key" data-shortcut="captions"><kbd data-kbd="C">C</kbd> bật/tắt phụ đề</li>
+        <li class="key" data-shortcut="size"><span class="keycaps"><kbd data-kbd="−">−</kbd><kbd data-kbd="+">+</kbd></span> cỡ chữ</li>
+        <li class="key" data-shortcut="window"><kbd data-kbd="W">W</kbd> nền</li>
+        <li class="key" data-shortcut="highlight"><kbd data-kbd="H">H</kbd> làm nổi từ đang nói</li>
+        <li class="key" data-shortcut="clean"><kbd data-kbd="⇧C">⇧C</kbd> lời thoại sạch</li>
+        <li class="key" data-shortcut="style"><kbd data-kbd="⌥C">⌥C</kbd> đổi kiểu</li>
+        <li class="key" data-shortcut="language" title="Ban đầu theo ngôn ngữ trình duyệt. Ngôn ngữ bạn chọn trong menu phụ đề của YouTube sẽ thay thế."><kbd data-kbd="⇧L">⇧L</kbd> ngôn ngữ gốc ↔ ngôn ngữ ưa thích</li>
+        <li class="key" data-shortcut="position" title="Chỉ áp dụng cho video hiện tại. Không lưu lại."><span class="keycaps"><kbd data-kbd="⇧K">⇧K</kbd><kbd data-kbd="⇧J">⇧J</kbd></span> phụ đề lên/xuống</li>
+      </ul>
+    </section>
+
+    <section class="facts" aria-label="Tính năng">
+      <div class="fact">
+        <small>01 &nbsp; ĐOẠN NGẮN</small>
+        <p>Sáu từ, hiện đủ.</p>
+      </div>
+      <div class="fact">
+        <small>02 &nbsp; TỪ ĐANG NÓI</small>
+        <p>Đánh dấu ngay khi được nói ra.</p>
+      </div>
+      <div class="fact">
+        <small>03 &nbsp; LỜI THOẠI SẠCH</small>
+        <p>Ẩn từ đệm và chỗ nói lại từ đầu.</p>
+      </div>
+      <div class="fact">
+        <small>04 &nbsp; NGÔN NGỮ CỦA BẠN</small>
+        <p>Tự nhớ ngôn ngữ phụ đề của bạn.</p>
+      </div>
+    </section>
+
+    <footer id="get">
+      <div class="stores">
+        <span>Tải về</span>
+        <a href="https://apps.apple.com/app/stable-captions/id6823212176">Safari<span class="sticker">mới!</span></a>
+        <a href="https://chromewebstore.google.com/detail/stable-captions/pnbjnjdceehalphkhaibplklhjoboodd">Chrome</a>
+        <a href="https://chromewebstore.google.com/detail/stable-captions/pnbjnjdceehalphkhaibplklhjoboodd">Edge</a>
+        <a href="https://addons.mozilla.org/firefox/addon/stable-captions/">Firefox</a>
+      </div>
+      <p>Stable Captions không thu thập dữ liệu. Tiện ích chỉ chạy trên YouTube và HackerTube. Cài đặt và việc ghi nhớ ngôn ngữ phụ đề chỉ nằm trong trình duyệt. Sau khi cài, hãy bật tiện ích và cho phép nó trên cả hai trang.</p>
+      <p><a href="https://github.com/thienlh/yt-stable-captions/issues">Báo lỗi</a> · <a href="mailto:hey@thien.fun">hey@thien.fun</a> · <a href="https://github.com/thienlh/yt-stable-captions">Mã nguồn, GPL-3.0</a></p>
+    </footer>
+  </div>
+  <script>
+    const install = document.querySelector('header .install');
+    const label = install.querySelector('.label');
+    let primaryBrowser = 'Chrome';
+    if (/Firefox\//.test(navigator.userAgent)) {
+      primaryBrowser = 'Firefox';
+    } else if (/Edg\//.test(navigator.userAgent)) {
+      primaryBrowser = 'Edge';
+    } else if (/Macintosh/.test(navigator.userAgent) && /Version\/[\d.]+.*Safari\//.test(navigator.userAgent) && navigator.maxTouchPoints < 2) {
+      // Safari on a Mac. Chrome and Edge also say "Safari/" but not "Version/"; iPads say "Macintosh" but have touch.
+      primaryBrowser = 'Safari';
+      install.querySelector('.sticker').textContent = 'mới!';
+    }
+    label.textContent = 'Thêm vào ' + primaryBrowser;
+    // One span per word so hover can light them up in turn.
+    label.replaceChildren(...label.textContent.split(' ').flatMap((text, i) => {
+      const word = document.createElement('span');
+      word.className = 'word';
+      word.style.setProperty('--i', i);
+      word.textContent = text;
+      return i ? [' ', word] : [word];
+    }));
+    const browserPicker = document.querySelector('.browser-picker');
+    document.addEventListener('click', (event) => {
+      if (!browserPicker.contains(event.target)) browserPicker.open = false;
+    });
+    browserPicker.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !browserPicker.open) return;
+      browserPicker.open = false;
+      browserPicker.querySelector('summary').focus();
+    });
+    browserPicker.querySelectorAll('a').forEach((link) => {
+      link.hidden = link.textContent === primaryBrowser;
+      if (link.hidden) install.href = link.href;
+      link.addEventListener('click', () => { browserPicker.open = false; });
+    });
+  </script>
+  <script src="../paper-shaders.js"></script>
+  <script src="../backdrop.js"></script>
+  <script src="demo.js"></script>
+</body>
+</html>
