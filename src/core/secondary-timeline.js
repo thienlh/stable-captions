@@ -8,13 +8,15 @@
   };
 
   const DEFAULTS = {
-    maxChars: 96, // ~2 compact lines of small text inside the peeking tray
+    maxChars: 64, // about what the caption above it holds; a longer sentence is shown in parts
     pauseMs: 900, // silence boundary between sentences/utterances
-    softPauseMs: 300, // internal pause preferred when splitting a long unpunctuated run
+    softPauseMs: 300, // internal pause preferred when splitting a long sentence
     holdMs: 500, // brief tail extension when matching near the end of an utterance
     nearestToleranceMs: 400, // fallback tolerance when manual tracks are slightly offset
-    maxCaptionColumns: 110, // ~2 lines of the widened caption; a longer sentence is shown in parts
+    maxCaptionColumns: 60, // two ordinary short captions (chunker.js), one above the other
   };
+  // What a split costs, next to the squared unused columns of the parts it leaves.
+  const CUT_COST = { clause: 0, pause: 100, plain: 400, dangling: 1000 };
   // Characters about twice as wide as a Latin letter (CJK, kana, Hangul, full-width forms).
   const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60]/g;
   const TURN_DASH = /^[-\u2010-\u2015]/; // "- Hi." / "- Hello." in one manual caption
@@ -30,6 +32,7 @@
     constructor(options = {}, textUtils = null) {
       this.opts = { ...DEFAULTS, ...options };
       this.text = textUtils || loadDep('TextUtils', './text-utils.js');
+      this.rules = new (loadDep('ChunkRules', './chunker.js'))({}, this.text);
     }
 
     build(words) {
@@ -38,33 +41,26 @@
       const segments = [];
       let current = [];
 
-      const flush = (count = current.length) => {
-        if (!count) return;
-        const slice = count === current.length ? current : current.slice(0, count);
-        current = count === current.length ? [] : current.slice(count);
-        const text = this._join(slice);
-        if (!text) return;
-        segments.push({
-          startMs: slice[0].startMs,
-          endMs: Math.max(slice[slice.length - 1].endMs, slice[0].startMs + 1),
-          text,
-        });
+      const flush = () => {
+        for (const slice of this._split(current)) {
+          const text = this._join(slice);
+          if (!text) continue;
+          segments.push({
+            startMs: slice[0].startMs,
+            endMs: Math.max(slice[slice.length - 1].endMs, slice[0].startMs + 1),
+            text,
+          });
+        }
+        current = [];
       };
 
       for (let i = 0; i < grouped.length; i++) {
         const word = grouped[i];
-        if (current.length) {
-          const last = current[current.length - 1];
-          const hard = Boolean(
-            word.speakerStart || word.cueStart || word.standalone || last.standalone ||
-            (word.startMs - last.endMs >= this.opts.pauseMs)
-          );
-          if (hard) {
-            flush();
-          } else if (this._length(current) + 1 + word.text.length > this.opts.maxChars) {
-            flush(this._splitPoint(current) || current.length);
-          }
-        }
+        const last = current[current.length - 1];
+        if (last && (
+          word.speakerStart || word.cueStart || word.standalone || last.standalone ||
+          (word.startMs - last.endMs >= this.opts.pauseMs)
+        )) flush();
         current.push(word);
         if (!word.preserveLine && this.text.sentenceIsComplete(word.text)) flush();
       }
@@ -238,29 +234,41 @@
       return text.length + (text.match(WIDE)?.length || 0);
     }
 
-    _length(words) {
-      let n = -1;
-      for (let i = 0; i < words.length; i++) n += words[i].text.length + 1;
-      return Math.max(0, n);
-    }
-
-    _splitPoint(words) {
-      if (words.length < 3) return 0;
-      // 1. Prefer breaking after the latest clause mark (comma, semicolon, colon).
-      for (let i = words.length - 2; i >= 2; i--) {
-        if (this.text.pauseAfter(words[i].text) === 'clause') return i + 1;
-      }
-      // 2. Otherwise prefer the strongest internal silence pause.
-      let bestPause = this.opts.softPauseMs;
-      let pauseCut = 0;
-      for (let i = 2; i < words.length; i++) {
-        const gap = words[i].startMs - words[i - 1].endMs;
-        if (gap >= bestPause) {
-          bestPause = gap;
-          pauseCut = i;
+    /**
+     * Cuts a sentence too long for the tray into parts that fit, about even in length,
+     * preferably after a comma or at a pause, and not after a word like "the" or "and".
+     */
+    _split(words) {
+      const n = words.length;
+      const max = this.opts.maxChars;
+      const ends = [0]; // columns up to each word, a space after every one
+      for (let i = 0; i < n; i++) ends.push(ends[i] + this._columns(words[i].text) + 1);
+      if (ends[n] - 1 <= max) return [words];
+      // Cheapest way to lay out the first `to` words, and where its last part starts.
+      const cost = [0];
+      const start = [0];
+      for (let to = 1; to <= n; to++) {
+        cost[to] = Infinity;
+        for (let from = to - 1; from >= 0; from--) {
+          const width = ends[to] - ends[from] - 1;
+          if (width > max && from < to - 1) break; // a single word may be too long
+          const total = cost[from] + Math.max(0, max - width) ** 2 + (from ? this._cutCost(words, from) : 0);
+          if (total < cost[to]) {
+            cost[to] = total;
+            start[to] = from;
+          }
         }
       }
-      return pauseCut;
+      const parts = [];
+      for (let to = n; to > 0; to = start[to]) parts.unshift(words.slice(start[to], to));
+      return parts;
+    }
+
+    _cutCost(words, i) {
+      const last = words[i - 1];
+      if (this.text.pauseAfter(last.text) === 'clause') return CUT_COST.clause;
+      if (words[i].startMs - last.endMs >= this.opts.softPauseMs) return CUT_COST.pause;
+      return this.rules.isDanglingEnd(last, words[i]) ? CUT_COST.dangling : CUT_COST.plain;
     }
 
     _join(words) {

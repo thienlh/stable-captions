@@ -90,6 +90,26 @@ test('SecondaryTimeline splits long unpunctuated runs at commas or internal paus
   assert.equal(segments[1].text, 'your eyes never get rest');
 });
 
+test('a sentence too long for the tray is cut into even parts, at a comma where there is one', () => {
+  const tl = new SecondaryTimeline();
+  const partsOf = (text) => tl.build(spoken(text)).map((s) => s.text);
+  assert.deepEqual(partsOf('Your eyes need calm captions, not words that keep on moving.').length, 1);
+  assert.deepEqual(partsOf('When text scrolls word by word across the bottom, your eyes never get a moment to rest.'),
+    ['When text scrolls word by word across the bottom,', 'your eyes never get a moment to rest.']);
+  // One word too many never ends up alone, nor does a part end in "the".
+  assert.deepEqual(partsOf('The speed limit on the Autobahn is constantly debated in Germany today.'),
+    ['The speed limit on the Autobahn', 'is constantly debated in Germany today.']);
+
+  const long = "elements within the wall but here they've gone for a nice minimal drain right in the center and this shower has a rainfall head";
+  const parts = partsOf(long);
+  assert.equal(parts.join(' '), long);
+  assert.ok(parts.every((p) => p.length <= 64 && !/ (a|the|and)$/.test(p)), parts.join(' | '));
+
+  // Full-width characters take twice the room, and a single long word stays whole.
+  assert.equal(partsOf(`${'字'.repeat(20)} ${'字'.repeat(20)}`).length, 2);
+  assert.deepEqual(partsOf(`one ${'x'.repeat(80)}`), ['one', 'x'.repeat(80)]);
+});
+
 // ---------- CueLookup.recentBefore ----------
 
 test('CueLookup.recentBefore returns a recently ended cue within the grace window for plain and compact cues', () => {
@@ -571,12 +591,12 @@ const cueText = (cues, { from, to }) => cues.slice(from, to + 1).map((c) => c.te
 
 test('cueRange finds every cue of the translated sentence, from any of them, and joinCues joins them', () => {
   const tl = new SecondaryTimeline();
-  const first = 'When text scrolls word by word across the bottom, your eyes never get to rest.';
+  const first = 'When text scrolls word by word, your eyes never rest.';
   const words = [...spoken(first), ...spoken('Your eyes need calm captions instead.', 5400)];
   const cues = new CaptionChunker().build(words);
   const segments = [segmentOver(0, 5000), segmentOver(5400, 7700)];
   const own = cues.filter((c) => c.startMs < 5000).length;
-  assert.ok(own >= 3);
+  assert.ok(own >= 2);
   for (let i = 0; i < own; i++) {
     assert.deepEqual(tl.cueRange(segments, segments[0], cues, i), { from: 0, to: own - 1 });
   }
@@ -608,15 +628,15 @@ test('cueRange cuts a run too long for the caption into even parts, the same fro
     parts.set(`${range.from}-${range.to}`, cueText(cues, range));
   });
   const texts = [...parts.values()];
-  assert.equal(texts.length, 4);
+  assert.equal(texts.length, 6);
   assert.equal(texts.join(' '), words.map((w) => w.text).join(' '), 'no overlap, nothing lost');
   const lengths = texts.map((t) => t.length);
   assert.ok(Math.max(...lengths) - Math.min(...lengths) <= 30, lengths.join());
 
-  assert.ok(Math.max(...lengths) <= 110, lengths.join());
+  assert.ok(Math.max(...lengths) <= 60, lengths.join());
 
   // Full-width characters take twice the room.
-  const wide = Array.from({ length: 4 }, (_, i) => ({ text: '字'.repeat(25), startMs: i * 1000, endMs: i * 1000 + 900, words: [] }));
+  const wide = Array.from({ length: 4 }, (_, i) => ({ text: '字'.repeat(14), startMs: i * 1000, endMs: i * 1000 + 900, words: [] }));
   const long = [segmentOver(0, 4000)];
   assert.deepEqual(tl.cueRange(long, long[0], wide, 0), { from: 0, to: 1 });
   assert.deepEqual(tl.cueRange(long, long[0], wide, 3), { from: 2, to: 3 });
@@ -650,7 +670,7 @@ test('joining manual captions drops their line breaks, except before a second sp
 function makeSentences() {
   const english = [
     ...spoken('When text scrolls word by word'),
-    ...spoken('across the bottom, your eyes never rest.', 3400),
+    ...spoken('here, your eyes never rest.', 3400),
     ...spoken('Wait.', 9000),
   ];
   const events = (words) => ({
@@ -660,7 +680,7 @@ function makeSentences() {
     }],
   });
   const vietnamese = [
-    ...'Khi chữ cứ chạy từng từ một ở cạnh dưới, mắt chẳng bao giờ nghỉ.'.split(' ')
+    ...'Khi chữ cứ chạy từng từ một ở dưới, mắt chẳng bao giờ nghỉ.'.split(' ')
       .map((text, i) => ({ text, startMs: i * 380 })),
     { text: 'Khoan.', startMs: 9000 },
   ];
@@ -679,7 +699,7 @@ function makeSentences() {
 
 test('with the tray open the caption holds the whole sentence still until the next one', async () => {
   const { controller, setControlsShown, at } = makeSentences();
-  const sentence = 'When text scrolls word by word across the bottom, your eyes never rest.';
+  const sentence = 'When text scrolls word by word here, your eyes never rest.';
 
   const short = at(400);
   assert.equal(short.text, 'When text scrolls word by word');
@@ -691,7 +711,7 @@ test('with the tray open the caption holds the whole sentence still until the ne
   assert.equal(whole.text, sentence);
   assert.equal(whole.sentence, true);
   assert.equal(controller.lookup.atTime(controller.cues, 3300), null, 'a silence between two cues');
-  for (let ms = 0; ms < 6400; ms += 50) assert.equal(at(ms), whole, `${ms}ms`);
+  for (let ms = 0; ms < 6300; ms += 50) assert.equal(at(ms), whole, `${ms}ms`);
 
   assert.equal(at(9100).text, 'Wait.');
   assert.equal(at(9100).sentence, undefined);
@@ -726,11 +746,11 @@ test('no part of a sentence is wider than the caption, except a single cue that 
     const ranges = cues.map((_, i) => tl.cueRange(segments, segments[0], cues, i));
     return [...new Set(ranges.map(({ from, to }) => `${from}-${to}`))];
   };
-  assert.deepEqual(partsOf(60, 60, 60), ['0-0', '1-1', '2-2']);
-  assert.deepEqual(partsOf(55, 54), ['0-1'], 'exactly 110 with the space between');
-  assert.deepEqual(partsOf(55, 55), ['0-0', '1-1']);
-  assert.deepEqual(partsOf(30, 30, 30, 30), ['0-1', '2-3'], 'even, not 3 + 1');
-  assert.deepEqual(partsOf(20, 130, 20), ['0-0', '1-1', '2-2']);
+  assert.deepEqual(partsOf(35, 35, 35), ['0-0', '1-1', '2-2']);
+  assert.deepEqual(partsOf(30, 29), ['0-1'], 'exactly 60 with the space between');
+  assert.deepEqual(partsOf(30, 30), ['0-0', '1-1']);
+  assert.deepEqual(partsOf(18, 18, 18, 18), ['0-1', '2-3'], 'even, not 3 + 1');
+  assert.deepEqual(partsOf(20, 70, 20), ['0-0', '1-1', '2-2']);
 });
 
 test('a silence stops holding the sentence when its translation is no longer the one shown', async () => {
