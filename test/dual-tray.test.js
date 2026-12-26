@@ -784,3 +784,26 @@ test('a long silence inside one translation takes the caption down', async () =>
   }
   assert.equal(at(8600).text, 'One two.');
 });
+
+test('translation parts of an unspaced sentence stay within the limit', () => {
+  const words = ['A', '猫', '狗', '鸟', '鱼'].map((text, i) => ({ text, startMs: i * 300, endMs: (i + 1) * 300, ...(i ? { glue: true } : {}) }));
+  const tl = new SecondaryTimeline({ maxChars: 4 });
+  const parts = tl.build(words).map((s) => s.text);
+  assert.equal(parts.join(''), 'A猫狗鸟鱼');
+  for (const part of parts) assert.ok(tl._columns(part) <= 4, parts.join(' | '));
+});
+
+test('cueRange counts no space between glued cues', () => {
+  const cue = (text, i, glue) => ({
+    text, startMs: i * 1000, endMs: (i + 1) * 1000,
+    words: [{ text, startMs: i * 1000, endMs: (i + 1) * 1000, ...(glue ? { glue } : {}) }],
+  });
+  const tl = new SecondaryTimeline();
+  const segments = [{ startMs: 0, endMs: 2000, text: 'one translation' }];
+  const a = 'あ'.repeat(15);
+  const glued = [cue(a, 0), cue(a, 1, true)];
+  assert.deepEqual(tl.cueRange(segments, segments[0], glued, 0), { from: 0, to: 1 });
+  assert.equal(tl.joinCues(glued, 0, 1).text, a + a);
+  // With a space between them they are one column too wide.
+  assert.deepEqual(tl.cueRange(segments, segments[0], [cue(a, 0), cue(a, 1)], 0), { from: 0, to: 0 });
+});

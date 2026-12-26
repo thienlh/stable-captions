@@ -16,6 +16,10 @@
   const ZERO_WIDTH_G = /[\u200b\ufeff]/g;
   const MULTI_WS = /\s{2,}|[\t\r\n\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
   const ANY_WS = /\s/;
+  // Scripts written without spaces between words.
+  const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+  const HAS_ALNUM = /[\p{L}\p{N}]/u;
+  let wordSegmenter; // created on first use; null where Intl.Segmenter is missing
 
   const isAsciiAlnum = (code) =>
     (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57);
@@ -71,6 +75,64 @@
       return TextUtils.attachPunctuation(n.split(' '));
     }
 
+    /** True for text in a script written without spaces between words (Japanese, Chinese, Thai…). */
+    static isUnspaced(text) {
+      return UNSPACED_SCRIPT.test(text);
+    }
+
+    /**
+     * The words inside one space-delimited token of an unspaced script
+     * ("今日は晴れ。" -> "今日", "は", "晴れ。"). Marks stay on their word, and a
+     * "[…]" sound tag stays whole. Joining the parts gives the token back.
+     */
+    static splitUnspaced(token) {
+      if (!UNSPACED_SCRIPT.test(token)) return [token];
+      if (wordSegmenter === undefined) {
+        wordSegmenter = typeof Intl !== 'undefined' && Intl.Segmenter
+          ? new Intl.Segmenter(undefined, { granularity: 'word' })
+          : null;
+      }
+      if (!wordSegmenter) return [token];
+      const out = [];
+      let lead = ''; // opening marks waiting for the next word
+      for (const part of token.split(/(\[[^[\]]*\])/)) {
+        if (!part) continue;
+        const pieces = part.charCodeAt(0) === 91 ? [part] : Array.from(wordSegmenter.segment(part), (s) => s.segment);
+        for (const piece of pieces) {
+          if (HAS_ALNUM.test(piece)) {
+            out.push(lead + piece);
+            lead = '';
+          } else if (lead || !out.length || TextUtils.punctuationSide(piece) === 'next') {
+            lead += piece;
+          } else {
+            out[out.length - 1] += piece;
+          }
+        }
+      }
+      if (lead) {
+        if (out.length) out[out.length - 1] += lead;
+        else out.push(lead);
+      }
+      return out;
+    }
+
+    /** Whether two word-timed tokens with no space between them are written without one. */
+    static joinsUnspaced(prev, next) {
+      if (!prev || !next || /\s$/u.test(prev) || /^\s/u.test(next)) return false;
+      if (prev.endsWith(']') || next.startsWith('[')) return false; // sound tags stand apart
+      return UNSPACED_SCRIPT.test(prev) || UNSPACED_SCRIPT.test(next);
+    }
+
+    /** Width in Latin-letter columns: Han, kana and full-width marks take two. */
+    static columns(text) {
+      let n = text.length;
+      for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        if ((c >= 0x2e80 && c < 0xac00) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xff60)) n++;
+      }
+      return n;
+    }
+
     /** Store speaker markers as boundaries; display them beside the next kept word. */
     static withSpeakerBoundaries(words) {
       let hasMarker = false;
@@ -102,7 +164,8 @@
       let out = (speakerMarkers && words[0].speakerStart ? '>> ' : '') + words[0].text;
       for (let i = 1; i < len; i++) {
         const w = words[i];
-        out += speakerMarkers && w.speakerStart ? ` >> ${w.text}` : ` ${w.text}`;
+        if (speakerMarkers && w.speakerStart) out += ` >> ${w.text}`;
+        else out += w.glue ? w.text : ` ${w.text}`;
       }
       return out;
     }
@@ -131,7 +194,7 @@
         if (end > i) {
           if (!out) out = words.slice(0, i);
           let joined = words[i].text;
-          for (let k = i + 1; k <= end; k++) joined += ' ' + words[k].text;
+          for (let k = i + 1; k <= end; k++) joined += (words[k].glue ? '' : ' ') + words[k].text;
           out.push(merge(words[i], words[end], joined));
           i = end;
         } else if (out) {

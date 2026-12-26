@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('../src/core/compact-timeline.js');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -1088,4 +1089,19 @@ test('a whole sentence gets the wider box, only while it is on screen', () => {
     overlay.render(null);
     assert.equal(wide(), false);
   });
+});
+
+test('unspaced words are painted without spaces, each still highlighted on its own', () => {
+  const overlay = new globalThis.YTSC.CaptionOverlay();
+  const words = [
+    { text: '今日', startMs: 0, endMs: 300 },
+    { text: 'は', startMs: 300, endMs: 500, glue: true },
+    { text: '晴れ。', startMs: 500, endMs: 900, glue: true },
+  ];
+  const cue = globalThis.YTSC.CompactCues.from([{ text: '今日は晴れ。', words, startMs: 0, endMs: 900 }]).cueAt(0);
+  assert.equal(cue.text, '今日は晴れ。');
+  overlay.render(cue, 350);
+  assert.equal(overlay.textEl.textContent, '今日は晴れ。');
+  assert.deepEqual(overlay.spans.map((s) => s.classList.contains('ytsc-active')), [false, true, false]);
+  overlay.destroy?.();
 });

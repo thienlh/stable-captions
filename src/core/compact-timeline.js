@@ -8,6 +8,7 @@
   const FLAG_ESTIMATED = 8;
   const FLAG_PRESERVE_LINE = 16;
   const FLAG_CUE_START = 32;
+  const FLAG_GLUE = 64;
 
   const MAX_UINT16 = 0xffff;
   const MAX_UINT32 = 0xffffffff;
@@ -86,7 +87,8 @@
           (w.standalone ? FLAG_STANDALONE : 0) |
           (w.estimated ? FLAG_ESTIMATED : 0) |
           (w.preserveLine ? FLAG_PRESERVE_LINE : 0) |
-          (w.cueStart ? FLAG_CUE_START : 0);
+          (w.cueStart ? FLAG_CUE_START : 0) |
+          (w.glue ? FLAG_GLUE : 0);
       }
       const textOff = totalChars <= MAX_UINT16 ? new Uint16Array(n + 1) : new Uint32Array(n + 1);
       let pos = 0;
@@ -126,6 +128,7 @@
       if (f & FLAG_ESTIMATED) word.estimated = true;
       if (f & FLAG_PRESERVE_LINE) word.preserveLine = true;
       if (f & FLAG_CUE_START) word.cueStart = true;
+      if (f & FLAG_GLUE) word.glue = true;
       return word;
     }
 
@@ -142,7 +145,8 @@
         this.text.slice(this.textOff[start], this.textOff[start + 1]);
       for (let i = start + 1; i < end; i++) {
         const wText = this.text.slice(this.textOff[i], this.textOff[i + 1]);
-        out += speakerMarkers && (this.flags[i] & FLAG_SPEAKER_START) ? ` >> ${wText}` : ` ${wText}`;
+        if (speakerMarkers && (this.flags[i] & FLAG_SPEAKER_START)) out += ` >> ${wText}`;
+        else out += this.flags[i] & FLAG_GLUE ? wText : ` ${wText}`;
       }
       return out;
     }
@@ -373,7 +377,8 @@
           words[k] = w;
           const mark = this._speakerMarkers && w.speakerStart;
           if (k === 0) text = (mark ? '>> ' : '') + w.text;
-          else text += mark ? ` >> ${w.text}` : ` ${w.text}`;
+          else if (mark) text += ` >> ${w.text}`;
+          else text += w.glue ? w.text : ` ${w.text}`;
         }
       }
       const start = this.startMs[i];

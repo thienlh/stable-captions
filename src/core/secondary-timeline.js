@@ -173,7 +173,8 @@
 
       const widths = run.map((cue) => this._columns(cue.text));
       let start = from;
-      for (const size of this._evenParts(widths)) {
+      const gaps = run.map((cue) => (cue.words?.[0]?.glue ? 0 : 1));
+      for (const size of this._evenParts(widths, gaps)) {
         if (index < start + size) return { from: start, to: start + size - 1 };
         start += size;
       }
@@ -183,14 +184,16 @@
     /**
      * How many cues go into each part: as few parts as fit the caption, with the widest
      * as narrow as that allows. Only a cue too wide by itself exceeds the limit.
+     * `gaps` holds the space before each cue: 1, or 0 where joinCues adds none.
      */
-    _evenParts(widths) {
+    _evenParts(widths, gaps) {
       const fill = (limit) => {
         const sizes = [];
         let used = Infinity;
-        for (const width of widths) {
-          if (used + 1 + width <= limit) {
-            used += 1 + width; // with the space between them
+        for (let i = 0; i < widths.length; i++) {
+          const width = widths[i];
+          if (used + gaps[i] + width <= limit) {
+            used += gaps[i] + width;
             sizes[sizes.length - 1]++;
           } else {
             used = width;
@@ -221,7 +224,7 @@
       const joined = {
         startMs: run[0].startMs,
         endMs: run[run.length - 1].endMs,
-        text: run.map((cue) => cue.text).join(' '),
+        text: run.reduce((text, cue) => text + (cue.words[0]?.glue ? '' : ' ') + cue.text, '').trim(),
         words,
         index: from,
         sentence: true,
@@ -241,8 +244,8 @@
     _split(words) {
       const n = words.length;
       const max = this.opts.maxChars;
-      const ends = [0]; // columns up to each word, a space after every one
-      for (let i = 0; i < n; i++) ends.push(ends[i] + this._columns(words[i].text) + 1);
+      const ends = [0]; // columns up to each word, with the space after it if there is one
+      for (let i = 0; i < n; i++) ends.push(ends[i] + this._columns(words[i].text) + (words[i + 1]?.glue ? 0 : 1));
       if (ends[n] - 1 <= max) return [words];
       // Cheapest way to lay out the first `to` words, and where its last part starts.
       const cost = [0];
@@ -250,7 +253,7 @@
       for (let to = 1; to <= n; to++) {
         cost[to] = Infinity;
         for (let from = to - 1; from >= 0; from--) {
-          const width = ends[to] - ends[from] - 1;
+          const width = ends[to] - ends[from] - (words[to]?.glue ? 0 : 1);
           if (width > max && from < to - 1) break; // a single word may be too long
           const total = cost[from] + Math.max(0, max - width) ** 2 + (from ? this._cutCost(words, from) : 0);
           if (total < cost[to]) {
@@ -276,7 +279,7 @@
       for (let i = 0; i < words.length; i++) {
         const t = words[i].text;
         if (!t) continue;
-        out += out ? ` ${t}` : t;
+        out += out && !words[i].glue ? ` ${t}` : t;
       }
       return out.trim();
     }

@@ -21,6 +21,7 @@ If it is useful, [tip on Ko-fi](https://ko-fi.com/stablecaptions).
   2. **Fetch**: our own `fmt=json3` request (often gated by YouTube → empty body)
   3. **Live**: YouTube's caption DOM, diffed to new words only
 - Extracts timed words (ASR per-word offsets; manual lines spread by length)
+- Finds the words in scripts written without spaces (Japanese, Chinese, Thai…) with `Intl.Segmenter`
 - De-dupes rolling ASR windows (`Was` → `Was bedeutet` → `Was bedeutet das?`)
 - Cuts words into chunks at max words/chars, sentence ends, commas and pauses
 - Hides `.ytp-caption-window-container`, renders its own frosted overlay (bundled Inter font)
