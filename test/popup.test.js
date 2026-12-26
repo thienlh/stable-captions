@@ -160,6 +160,14 @@ test('the title link survives tabs.create failing (the click event is over by th
   assert.deepEqual(opened, ['https://stable.monster/']);
 });
 
+test('the translation tray row carries the Shift+L language hint', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../src/popup/popup.html'), 'utf8');
+  assert.match(html, /data-language-hint[^>]*>[\s\S]*id="dual-label">Translation tray/);
+  assert.doesNotMatch(html, /<footer[\s\S]*⇧L[\s\S]*<\/footer>/);
+  assert.match(popup, /Switch language · pause peeks/);
+  assert.match(popup, /Switch language · hold to peek/);
+});
+
 test("popup shows Short's pink/yellow swatches and defaults to pink in every browser", () => {
   assert.doesNotMatch(popup, /isSafari/, 'Short highlight colour is not gated to Safari');
   assert.match(popup, /const tiktokColor = TIKTOK_COLORS\.includes\(state\.tiktokColor\) \? state\.tiktokColor : DEFAULTS\.tiktokColor;/);

@@ -120,7 +120,8 @@
         </div>
       </div>
 
-      <div class="row">
+      <!-- ⇧L lives on this row: tap switches language, hold peeks the tray. -->
+      <div class="row" data-language-hint title="Tap to switch original ↔ preferred language. Hold to peek the translation tray.">
         <div class="label">
           <div class="name" id="dual-label">Translation tray <kbd>⇧L</kbd></div>
           <div class="hint" id="dual-hint"></div>
@@ -134,7 +135,6 @@
     <footer class="keys" aria-label="Keyboard shortcuts on the video">
       <span data-needs-on><kbd>C</kbd> captions on/off</span>
       <span data-needs-on><kbd>⌥C</kbd> switch style</span>
-      <span data-needs-on data-language-hint title="Tap to switch original ↔ preferred language. Hold to peek the translation tray."><kbd>⇧L</kbd> switch · hold peek</span>
       <span data-needs-on title="Move captions up (⇧K) or down (⇧J), e.g. off subtitles in the video. For the current video only; never saved."><kbd>⇧K</kbd><kbd>⇧J</kbd> move captions</span>
       <!-- The festive theme's switch: only in the season (1 December to 1 January, popup.js),
            tucked into the last line so the popup grows no taller. Kept outside data-needs-on
