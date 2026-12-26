@@ -120,14 +120,18 @@ do not. In normal Clean verbatim, YouTube's `>>` speaker markers stay visible be
 next surviving word (except on Glass lens, which signals speaker turns with reflected light).
 
 YouTube's `[Music]` tags (`[Musik]`, `[âm nhạc]`, …) become a standalone ♪ chunk, merged when
-adjacent, including brief music cues. Other tags like `[Applause]` and `[Laughter]` stay whole in their own chunk (while `[ __ ]` stays inline). In live mode cleaning works per chunk,
+adjacent, including brief music cues. On auto-generated and auto-translated tracks, an isolated
+`Heat.` or `Foreign` guess is treated the same way: YouTube's English speech recognition writes
+those one-word sentences over music and noise. A real phrase such as `turn up the heat` stays.
+Other tags like `[Applause]` and `[Laughter]` stay whole in their own chunk (while `[ __ ]` stays inline). In live mode cleaning works per chunk,
 so repeats spanning two chunks remain; an entirely removed chunk clears the previous caption.
 
 On auto-generated (`kind=asr`) and auto-translated (`tlang`) tracks, Clean verbatim also calms broadcast-style ALL-CAPS bursts (restoring acronyms and recurring proper nouns from the rest of the video), repairs lowercase sentence starts (including after speaker turns and paused sound tags), cleans colliding punctuation, and fixes mid-sentence capitals added at auto-translate boundaries (leaving German nouns and manual tracks untouched).
 
 **Strict**, "squeaky clean" (popup: the sparkly aqua dot beside the clean verbatim switch; the mint one is the default level) goes further: every sound tag
 YouTube's auto-captions insert (`[Applause]`, `[Laughter]`, `[Music]`, `[snorts]`, …, up to six
-words) is dropped, so only speech is left; no ♪ either, and `>>` speaker markers are removed
+words) is dropped, so only speech is left; no ♪ either, isolated `Heat.` / `Foreign` guesses
+are dropped with them, and `>>` speaker markers are removed
 across all styles (speaker turns still begin new chunks and still shift Glass lens's reflected
 light). A tag's sentence stop stays on the word before it, and its time is left as a gap (the
 pause is real). `[ __ ]`, YouTube's bleeped swear word, is kept.

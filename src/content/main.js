@@ -327,7 +327,7 @@
       const translated = Boolean(TrackProvider?.isAutoTranslatedUrl?.(url));
       let source = words;
       if (this.cleanEnabled()) {
-        source = this.disfluency.clean(source, this.cleanOptions(language));
+        source = this.disfluency.clean(source, this.cleanOptions(language, url));
         if (TrackProvider?.isAutoCaptionUrl?.(url)) {
           source = this.normalizer.normalize(source, { language, translated });
         }
@@ -526,8 +526,13 @@
     }
 
     /** Options for Disfluency.clean: strict also drops "[Applause]"-style sound tags. */
-    cleanOptions(language = this.activeCaptionLanguage) {
-      return { strict: globalThis.document?.documentElement?.dataset?.ytscCleanStrict === 'true', language };
+    cleanOptions(language = this.activeCaptionLanguage, url = this.loadedUrl) {
+      const { TrackProvider } = globalThis.YTSC;
+      return {
+        strict: globalThis.document?.documentElement?.dataset?.ytscCleanStrict === 'true',
+        language,
+        auto: Boolean(TrackProvider?.isAutoCaptionUrl?.(url)),
+      };
     }
 
     /**
@@ -558,7 +563,7 @@
       const translated = Boolean(TrackProvider?.isAutoTranslatedUrl?.(url));
       const speakerMarkers = !this.strictCleanEnabled();
       if (this.cleanEnabled()) {
-        words = this.disfluency.clean(words, this.cleanOptions(language));
+        words = this.disfluency.clean(words, this.cleanOptions(language, url));
         if (TrackProvider.isAutoCaptionUrl(url)) {
           words = this.normalizer.normalize(words, {
             language,
@@ -1216,14 +1221,14 @@
           const preceding = previousWord;
           previousWord = chunk.words.at(-1);
           if (this.cleanEnabled()) {
-            const opts = this.cleanOptions();
+            const selection = this.pendingSelection?.selection;
+            const liveAuto = Boolean(selection && (selection.track?.kind === 'asr' || selection.translationLanguage));
+            const opts = { ...this.cleanOptions(), auto: liveAuto };
             let words = this.disfluency.clean(chunk.words, { ...opts, previousWord: preceding });
             if (!words.length) {
               this.hideLiveChunk();
               return;
             }
-            const selection = this.pendingSelection?.selection;
-            const liveAuto = Boolean(selection && (selection.track?.kind === 'asr' || selection.translationLanguage));
             if (liveAuto) {
               words = this.normalizer.normalize(words, {
                 language: this.activeCaptionLanguage,

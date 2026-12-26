@@ -10,7 +10,7 @@ const { Disfluency, CaptionChunker } = globalThis.YTSC;
 const timed = (sentence) =>
   sentence.split(' ').map((text, i) => ({ text, startMs: i * 300, endMs: i * 300 + 250 }));
 const cleanText = (sentence, opts) =>
-  new Disfluency(opts).clean(timed(sentence)).map((w) => w.text).join(' ');
+  new Disfluency(opts).clean(timed(sentence), opts).map((w) => w.text).join(' ');
 
 test('drops fillers in English, German and Vietnamese', () => {
   assert.equal(cleanText('So, um, we started. Uh, it worked.'), 'So we started. It worked.');
@@ -471,4 +471,41 @@ test('non-music sound tags become standalone chunks while bleeped words stay inl
   assert.deepEqual(new CaptionChunker().build(words).map((c) => c.text), ['everybody', '[Applause]', 'hello']);
   const bleep = new Disfluency().clean(timed('what the [ __ ] is that'));
   assert.deepEqual(new CaptionChunker().build(bleep).map((c) => c.text), ['what the [ __ ] is that']);
+});
+
+test('isolated Heat and Foreign guesses on auto-captions become a music note', () => {
+  const auto = { auto: true };
+  assert.equal(cleanText('Heat. Heat.', auto), '♪');
+  assert.equal(cleanText('Foreign! Foreign!', auto), '♪');
+  assert.equal(cleanText('Hello. Heat. Heat. Welcome back.', auto), 'Hello. ♪ Welcome back.');
+  assert.equal(cleanText('[Music] Heat.', auto), '♪');
+  assert.deepEqual(
+    new CaptionChunker().build(new Disfluency().clean(timed('Heat. Heat.'), auto)).map((c) => c.text),
+    ['♪']
+  );
+});
+
+test('real heat and foreign phrases stay, and manual tracks keep isolated Heat', () => {
+  assert.equal(cleanText('Turn up the heat.', { auto: true }), 'Turn up the heat.');
+  assert.equal(cleanText('I feel the heat', { auto: true }), 'I feel the heat');
+  assert.equal(cleanText('foreign policy talks', { auto: true }), 'foreign policy talks');
+  assert.equal(cleanText('Heat. Heat.'), 'Heat. Heat.');
+  const manual = timed('Heat. Heat.').map((word) => ({ ...word, estimated: true }));
+  assert.equal(new Disfluency().clean(manual).map((w) => w.text).join(' '), 'Heat. Heat.');
+});
+
+test('strict cleaning drops isolated Heat and Foreign guesses on auto-captions', () => {
+  assert.equal(cleanText('Hello. Heat. Heat. Welcome back.', { auto: true, strict: true }), 'Hello. Welcome back.');
+  assert.equal(cleanText('Heat. Heat.', { auto: true, strict: true }), '');
+  assert.equal(cleanText('Turn up the heat.', { auto: true, strict: true }), 'Turn up the heat.');
+});
+
+test('live cleaning keeps heat when the previous chunk ended mid-phrase', () => {
+  const words = [{ text: 'heat.', startMs: 900, endMs: 1150 }];
+  const previousWord = { text: 'the', startMs: 600, endMs: 850 };
+  assert.deepEqual(new Disfluency().clean(words, { auto: true, previousWord }), words);
+  assert.equal(
+    new Disfluency().clean(words, { auto: true, previousWord: { text: 'Hello.', startMs: 0, endMs: 400 } })[0].text,
+    '♪'
+  );
 });

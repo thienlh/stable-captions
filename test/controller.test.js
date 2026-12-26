@@ -697,6 +697,20 @@ test('restart detection uses the displayed caption language on load and on rechu
   assert.deepEqual(languages, ['en', 'vi', 'vi']);
 });
 
+test('auto-caption cleaning treats isolated Heat guesses as music', () => {
+  const { controller } = makeController();
+  const autos = [];
+  controller.cleanEnabled = () => true;
+  controller.disfluency.clean = (words, { auto }) => {
+    autos.push(auto);
+    return words;
+  };
+  controller.useTimeline(payload('A'), 'https://yt/api/timedtext?v=A&lang=en', 'test', 'tap');
+  controller.useTimeline(payload('A'), 'https://yt/api/timedtext?v=A&lang=en&kind=asr', 'test', 'tap');
+  controller.useTimeline(payload('A'), 'https://yt/api/timedtext?v=A&lang=ja&tlang=en', 'test', 'tap');
+  assert.deepEqual(autos, [false, true, true]);
+});
+
 test('caption normalization runs only when clean verbatim is on and the track is ASR or auto-translated', () => {
   const { controller } = makeController();
   const calls = [];
