@@ -619,8 +619,8 @@
     width: max-content;
     display: none;
     /* Always small: follows the player only, and stays below the caption's own size
-       (--ytsc-tray-font-cap) when that is set to a small one. */
-    font-size: calc(min(clamp(12px, calc(var(--ytsc-player-h, 500px) * 0.02), 24px), var(--ytsc-tray-font-cap, 24px)) * var(--ytsc-sub-scale));
+       (--ytsc-tray-font-cap) when that is set to a small one. One step above Tiny. */
+    font-size: calc(min(clamp(14px, calc(var(--ytsc-player-h, 500px) * 0.023), 28px), var(--ytsc-tray-font-cap, 28px)) * var(--ytsc-sub-scale));
     padding: 0.42em 0 0.62em;
   }
 
@@ -1699,10 +1699,10 @@
     const slotEl = trayTextEl.parentNode;
     const captionR = Math.min(overlayRadius, oh / 2);
     const captionFont = parseFloat(overlayStyle.fontSize);
-    const cap = Math.max(captionFont * 0.8, Math.min(12, captionFont * 0.86));
+    const cap = Math.max(captionFont * 0.8, Math.min(14, captionFont * 0.93));
     guideEl.style.setProperty('--ytsc-tray-font-cap', `${cap.toFixed(2)}px`);
     const slotStyle = getComputedStyle(slotEl);
-    const font = parseFloat(slotStyle.fontSize) || 12;
+    const font = parseFloat(slotStyle.fontSize) || 14;
     const padX = Math.max(font, cornerInset(captionR, parseFloat(slotStyle.paddingBottom)) + font * 0.6);
     const max = Math.round(playerEl.clientWidth * 0.84);
     const own = Math.max(Math.floor(ow - padX * 2), Math.round(font * 12));
@@ -1830,7 +1830,7 @@
       if (hasTranslation) {
         overlayOffset = syncTray(ow, oh, overlayRadius, overlayStyle, controlsVis);
       } else if (trayVisible) {
-        if (S.peeking && !controlsVis) overlayOffset = Math.min(57, Math.max(29, playerEl.clientHeight * 0.048));
+        if (S.peeking && !controlsVis) overlayOffset = Math.min(67, Math.max(33, playerEl.clientHeight * 0.055));
         guideEl.style.removeProperty('--ytsc-tray-rise');
         guideEl.style.setProperty('--ytsc-tray-lip', `${Math.round(overlayOffset)}px`);
         setGuideBox(ow, oh, overlayRadius);

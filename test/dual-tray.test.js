@@ -178,7 +178,7 @@ test('styles.css keeps peeking tray text always small and independent of primary
   const css = fs.readFileSync(path.join(__dirname, '../src/content/styles.css'), 'utf8');
   const slotRule = css.match(/#ytsc-guide \.ytsc-tray-slot \{([^}]*)\}/);
   assert.ok(slotRule, '#ytsc-guide .ytsc-tray-slot rule');
-  assert.match(slotRule[1], /font-size:\s*min\(clamp\(12px,\s*calc\(var\(--ytsc-player-h,\s*500px\)\s*\*\s*0\.02\),\s*24px\),\s*var\(--ytsc-tray-font-cap,\s*24px\)\)/);
+  assert.match(slotRule[1], /font-size:\s*min\(clamp\(14px,\s*calc\(var\(--ytsc-player-h,\s*500px\)\s*\*\s*0\.023\),\s*28px\),\s*var\(--ytsc-tray-font-cap,\s*28px\)\)/);
   assert.doesNotMatch(slotRule[1], /--ytsc-size/, 'tray size never scales up with primary caption size');
   assert.match(css, /#ytsc-guide\.ytsc-peeking\[data-ytsc-guide="ready"\] \{[^}]*opacity:\s*1/);
 });
