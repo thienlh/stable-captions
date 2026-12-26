@@ -497,6 +497,54 @@ test('captions follow the compact CC button used in the demo embed', () => {
   assert.equal(controller.captionsEnabled(), true);
 });
 
+test('live mode converts isolated Heat on an auto-caption track and keeps it on a manual track', async () => {
+  const { Disfluency } = require('../src/core/disfluency.js');
+  const { LiveDomSource, LiveChunker } = globalThis.YTSC;
+  const dataset = document.documentElement.dataset;
+  const prevClean = dataset.ytscClean;
+  let source = null;
+  globalThis.YTSC.LiveChunker = class { setStyle() {} };
+  globalThis.YTSC.LiveDomSource = class {
+    constructor({ onChunk }) { this.onChunk = onChunk; source = this; }
+    start() {}
+    stop() {}
+    observe() {}
+  };
+
+  const run = async (track, expected) => {
+    const { controller, fetches, overlay } = makeController();
+    controller.disfluency = new Disfluency();
+    controller.provider.getTracksWithSource = () => ({ tracks: [track], source: 'test' });
+    controller.provider.pickBest = (tracks) => tracks[0] || null;
+    dataset.ytscClean = 'true';
+    controller.reload();
+    await settle();
+    fetches[0].reject(new Error('timedtext empty body'));
+    await settle();
+    assert.equal(controller.mode, 'live');
+    assert.equal(controller.pendingSelection, null);
+    source.onChunk({ text: 'Heat.', words: [{ text: 'Heat.', startMs: 0, endMs: 400 }] });
+    assert.equal(overlay.calls.at(-1), expected);
+    controller.stop();
+  };
+
+  try {
+    await run(
+      { baseUrl: 'https://yt/api/timedtext?v=A&lang=en&kind=asr', languageCode: 'en', kind: 'asr' },
+      'render:♪'
+    );
+    await run(
+      { baseUrl: 'https://yt/api/timedtext?v=A&lang=en', languageCode: 'en' },
+      'render:Heat.'
+    );
+  } finally {
+    globalThis.YTSC.LiveDomSource = LiveDomSource;
+    globalThis.YTSC.LiveChunker = LiveChunker;
+    if (prevClean === undefined) delete dataset.ytscClean;
+    else dataset.ytscClean = prevClean;
+  }
+});
+
 test('turning CC off in live mode clears the shown caption right away', async () => {
   let source = null;
   globalThis.YTSC.LiveChunker = class { setStyle() {} };
