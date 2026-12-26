@@ -7,7 +7,7 @@ require('../src/core/cue-lookup.js');
 require('../src/core/chunker.js');
 require('../src/core/disfluency.js');
 
-const { Json3Parser, CaptionChunker, LiveChunker, Disfluency, cueAtTime } = globalThis.YTSC;
+const { Json3Parser, CaptionChunker, LiveChunker, Disfluency, cueAtTime, TextUtils } = globalThis.YTSC;
 
 const w = (text, startMs, endMs = startMs + 300) => ({ text, startMs, endMs });
 
@@ -164,8 +164,9 @@ test('manual line balancing skips lopsided splits that would strand a trailing e
     ],
   });
   const chunks = new CaptionChunker().build(unspacedWithEmoji);
-  assert.equal(chunks[0].words.some((w) => w.lineBreak), false, 'does not strand trailing emoji on its own line');
-  assert.equal(chunks[1].words.find((w) => w.lineBreak)?.text, 'ものたちの休憩場所になっています', 'still splits near the midpoint when balanced');
+  const lines = (chunk) => TextUtils.captionText(chunk.words.map((w) => ({ ...w, text: (w.lineBreak ? '/' : '') + w.text })));
+  assert.equal(lines(chunks[0]), 'いつかやろうと思って後回しにしているものたちの、/ちょっとした休憩場所になっています 🥲', 'does not strand trailing emoji on its own line');
+  assert.equal(lines(chunks[1]), 'いつかやろうと思って後回しにしている /ものたちの休憩場所になっています', 'still splits near the midpoint when balanced');
 });
 
 test('a one-word lyric cue stays on its own line and is not cleaned away', () => {
@@ -634,4 +635,16 @@ test('auto-translated tracks do not break into 1-word chunks on synthetic word s
     chunker.build(nativeAsr, { language: 'en', translated: false }).map((c) => c.text),
     ['outside of my father', 'that sounded weird']
   );
+});
+
+test('a full Japanese chunk is cut before a phrase, not inside one, and stays about one line long', () => {
+  const words = new Json3Parser().parseWords({
+    events: [
+      { tStartMs: 0, dDurationMs: 6000, segs: [{ utf8: 'と言っても、ちゃんとした編集だったとは、\nちょっと言えない部分があるんです。' }] },
+    ],
+  });
+  const chunks = new CaptionChunker().build(words);
+  assert.equal(chunks.map((c) => c.text).join('').replace(/ /g, ''), 'と言っても、ちゃんとした編集だったとは、ちょっと言えない部分があるんです。');
+  for (const chunk of chunks) assert.ok(TextUtils.columns(chunk.text) <= 30, chunk.text);
+  assert.ok(chunks.some((c) => c.text.startsWith('編集')), chunks.map((c) => c.text).join(' | '));
 });

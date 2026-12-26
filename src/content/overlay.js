@@ -596,7 +596,7 @@
       const words = chunk.words?.length ? chunk.words : [{ text: chunk.text }];
       this.spans = words.map((word, i) => {
         if (i && word.lineBreak) text.appendChild(document.createElement('br'));
-        else if (i) text.appendChild(document.createTextNode(' '));
+        else if (i && !word.glue) text.appendChild(document.createTextNode(' '));
         // The marker follows its surviving speech, without its own timing/highlight.
         // Omitted in strict clean verbatim across all styles, and wrapped in a span
         // so the Glass lens can hide it and signal turns with reflected light.

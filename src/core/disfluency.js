@@ -78,6 +78,7 @@
     if (word.estimated) out.estimated = true;
     if (word.preserveLine) out.preserveLine = true;
     if (word.standalone) out.standalone = true;
+    if (word.glue) out.glue = true;
     return Object.assign(out, overrides);
   };
 

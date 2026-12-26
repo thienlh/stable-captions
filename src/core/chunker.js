@@ -28,6 +28,7 @@
   const LIVE_MAX_WORDS = { default: 5, boring: 6 };
   // Longest "[…]" sound tag a live chunk keeps whole (as disfluency.js recognises it).
   const MAX_TAG_WORDS = 6;
+  const KANA_START = /^\p{Script=Hiragana}/u;
 
   // Words that strongly pull forward into the next word; on unpunctuated tracks,
   // stepping back 1-2 words avoids stranding them at the end of a chunk.
@@ -291,7 +292,7 @@
      */
     unpunctuatedCut(current, next, sentenceStarts = null) {
       if (current.length < 3) return 0;
-      const nextLen = next.text.length + (next.speakerStart ? this._markerWidth : 0);
+      const nextLen = this._addedLength(next);
       // 1. Cut at the strongest internal speech pause when the moved tail fits with `next`.
       let bestPause = this.opts.softPauseMs;
       let pauseCut = 0;
@@ -300,7 +301,7 @@
           current[cut].startMs - current[cut - 1].endMs,
           this.onsetPauseMs(current[cut - 1], current[cut])
         );
-        if (pause >= bestPause && this._sliceLength(current, cut, current.length) + 1 + nextLen <= this.opts.maxChars) {
+        if (pause >= bestPause && this._sliceLength(current, cut, current.length) + nextLen <= this.opts.maxChars) {
           bestPause = pause;
           pauseCut = cut;
         }
@@ -314,7 +315,7 @@
           if (!sentenceStarts.has(current[cut])) continue;
           const prev = current[cut - 1];
           if (this._blocksSentenceCut(prev, current[cut])) continue;
-          if (this._sliceLength(current, cut, current.length) + 1 + nextLen <= this.opts.maxChars) return cut;
+          if (this._sliceLength(current, cut, current.length) + nextLen <= this.opts.maxChars) return cut;
         }
         // When `next` itself starts a new sentence, keep the boundary right before it
         // instead of pulling a trailing word (e.g. Vietnamese question-final "không") across.
@@ -324,6 +325,21 @@
 
       // 3. Step back past up to 2 dangling words (e.g. "what a", "of my", "I'm the").
       return this.danglingCut(current, next);
+    }
+
+    /**
+     * Where to cut a full unspaced chunk so the next one doesn't open with a Japanese
+     * particle or ending ("編集|だった", not "編集だ|った"). 0 when the full chunk is best.
+     */
+    phraseCut(current, next) {
+      const opensPhrase = (word, prev) => !word.glue || !KANA_START.test(word.text) || this.text.pauseAfter(prev.text);
+      const last = current.length - 1;
+      if (last < 2 || opensPhrase(next, current[last])) return 0;
+      for (let cut = last; cut * 2 >= current.length; cut--) {
+        if (!opensPhrase(current[cut], current[cut - 1])) continue;
+        return this._sliceLength(current, cut, current.length) + this._addedLength(next) <= this.opts.maxChars ? cut : 0;
+      }
+      return 0;
     }
 
     _blocksSentenceCut(prev, next) {
@@ -336,13 +352,13 @@
       if (current.length < 3) return 0;
       let cut = current.length;
       const minCut = Math.max(2, current.length - 2);
-      const nextLen = next.text.length + (next.speakerStart ? this._markerWidth : 0);
+      const nextLen = this._addedLength(next);
       while (cut > minCut) {
         const trailing = current[cut - 1];
         const following = current[cut] || next;
         if (!this.isDanglingEnd(trailing, following)) break;
         const nextCut = cut - 1;
-        if (this._sliceLength(current, nextCut, current.length) + 1 + nextLen > this.opts.maxChars) break;
+        if (this._sliceLength(current, nextCut, current.length) + nextLen > this.opts.maxChars) break;
         cut = nextCut;
       }
       return cut < current.length ? cut : 0;
@@ -353,9 +369,9 @@
       const len = current.length;
       if (!len) return false;
       if (next.preserveLine && current[len - 1].preserveLine) return false;
-      if (len >= this.opts.maxWords) return true;
-      const nextLen = next.text.length + (next.speakerStart ? this._markerWidth : 0);
-      return this._sliceLength(current, 0, len) + 1 + nextLen > this.opts.maxChars;
+      if (this._wordCount(current) >= this.opts.maxWords) return true;
+      const nextLen = this._addedLength(next);
+      return this._sliceLength(current, 0, len) + nextLen > this.opts.maxChars;
     }
 
     fits(words) {
@@ -366,7 +382,7 @@
       const last = current[current.length - 1];
       if (!last || last.preserveLine) return false;
       if (this.text.sentenceIsComplete(last.text)) return true;
-      return current.length >= this.opts.minCommaWords && this._endsClause(last);
+      return this._wordCount(current) >= this.opts.minCommaWords && this._endsClause(last);
     }
 
     _mustBreakPair(last, next) {
@@ -396,17 +412,17 @@
      * tail fits with neither.
      */
     earlyCut(current, tail) {
-      const tailLen = this._length(tail);
+      const tailLen = this._length(tail) + (tail[0].glue ? 0 : 1);
       for (let i = current.length - 2; i >= 1; i--) {
         if (this._endsClause(current[i])) {
-          if (this._sliceLength(current, i + 1, current.length) + 1 + tailLen <= this.opts.maxChars) return i + 1;
+          if (this._sliceLength(current, i + 1, current.length) + tailLen <= this.opts.maxChars) return i + 1;
           break;
         }
       }
       let best = 0;
       let bestGap = Infinity;
       for (let cut = 2; cut < current.length; cut++) {
-        const restLen = this._sliceLength(current, cut, current.length) + 1 + tailLen;
+        const restLen = this._sliceLength(current, cut, current.length) + tailLen;
         if (restLen <= this.opts.maxChars) {
           const gap = Math.abs(this._sliceLength(current, 0, cut) - restLen);
           if (gap < bestGap) {
@@ -418,15 +434,26 @@
       return best;
     }
 
-    /** Characters on screen, spaces included. */
+    /** Columns on screen, spaces included. */
     _sliceLength(words, start, end) {
       if (start >= end) return -1;
-      let n = -1;
-      const mw = this._markerWidth;
-      for (let i = start; i < end; i++) {
-        const w = words[i];
-        n += w.text.length + (w.speakerStart ? mw : 0) + 1;
-      }
+      let n = words[start].glue ? 0 : -1;
+      for (let i = start; i < end; i++) n += this._addedLength(words[i]);
+      return n;
+    }
+
+    /** Columns a word adds after another one, with the space between them. */
+    _addedLength(word) {
+      return this.text.columns(word.text) + (word.speakerStart ? this._markerWidth : 0) + (word.glue ? 0 : 1);
+    }
+
+    /**
+     * Words as a reader counts them. The pieces of an unspaced script are finer
+     * than words ("し", "て", "い", "た"), so two of them count as one.
+     */
+    _wordCount(words) {
+      let n = words.length;
+      for (let i = 1; i < words.length; i++) if (words[i].glue) n -= 0.5;
       return n;
     }
 
@@ -459,7 +486,7 @@
       let used = 0;
       const mw = this._markerWidth;
       words.forEach((word, i) => {
-        used += word.text.length + (word.speakerStart ? mw : 0) + (i ? 1 : 0);
+        used += word.text.length + (word.speakerStart ? mw : 0) + (i && !word.glue ? 1 : 0);
         ends.push(used);
       });
       const total = ends[ends.length - 1];
@@ -478,7 +505,9 @@
           const rawDist = Math.abs(ends[i - 1] - goal);
           if (rawDist > maxDist) continue;
           // Don't split an echo pair ("lang thang") just because it sits on the midpoint.
-          const dist = rawDist + this._echoPenalty(words[i - 1].text, words[i].text);
+          // Nor start a line with a Japanese particle or ending ("は", "ました").
+          const dist = rawDist + this._echoPenalty(words[i - 1].text, words[i].text) +
+            (words[i].glue && KANA_START.test(words[i].text) && !this.text.pauseAfter(words[i - 1].text) ? 4 : 0);
           if (dist < bestDist) {
             bestDist = dist;
             best = i;
@@ -557,10 +586,10 @@
           const tailLen = r.strandedTail(words, i);
           if (tailLen) {
             const tail = words.slice(i, i + tailLen);
-            if (r._length(current) + 1 + r._length(tail) <= r.opts.maxChars) pulledIn = tailLen - 1;
+            if (r._length(current) + (tail[0].glue ? 0 : 1) + r._length(tail) <= r.opts.maxChars) pulledIn = tailLen - 1;
             else close(r.earlyCut(current, tail) || current.length);
           } else {
-            close((unpunctuated && r.unpunctuatedCut(current, word, sentenceStarts)) || current.length);
+            close((unpunctuated && r.unpunctuatedCut(current, word, sentenceStarts)) || r.phraseCut(current, word) || current.length);
           }
         }
         current.push(word);

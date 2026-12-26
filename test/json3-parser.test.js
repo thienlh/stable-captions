@@ -579,3 +579,76 @@ test('auto-translated ASR tracks replace synthetic uniform tOffsetMs steps with 
   // Translated ASR remains eligible for Disfluency cleaning (not marked manual `estimated`).
   assert.ok(words.every((w) => !w.estimated));
 });
+
+test('uploaded Japanese captions get a time for each word and stay up for the whole cue', () => {
+  const words = new Json3Parser().parseWords({
+    events: [
+      { tStartMs: 23070, dDurationMs: 4960, segs: [{ utf8: '私は昔、編集の仕事をしていました。' }] },
+      { tStartMs: 28030, dDurationMs: 4000, segs: [{ utf8: '今日は 晴れです。' }] },
+    ],
+  });
+  const first = words.filter((w) => w.startMs < 28030);
+  assert.ok(first.length > 5, `split into words: ${first.map((w) => w.text).join('|')}`);
+  assert.equal(first.map((w) => w.text).join(''), '私は昔、編集の仕事をしていました。');
+  assert.ok(first.slice(1).every((w, i) => w.glue && w.startMs > first[i].startMs));
+  assert.equal(first.at(-1).endMs, 28030);
+  assert.ok(first.every((w) => w.estimated && w.preserveLine));
+  // A space the author typed is kept.
+  assert.equal(globalThis.YTSC.TextUtils.captionText(words.slice(first.length)), '今日は 晴れです。');
+});
+
+test('Japanese lines that only open alike are not a rolling window', () => {
+  const words = new Json3Parser().parseWords({
+    events: ['今日は', '今日は晴れ'].map((utf8, i) => ({ tStartMs: i * 2000, dDurationMs: 2000, segs: [{ utf8 }] })),
+  });
+  assert.equal(words.filter((w) => w.startMs >= 2000).map((w) => w.text).join(''), '今日は晴れ');
+});
+
+test('auto-generated Japanese reads without spaces, within and across events', () => {
+  const words = new Json3Parser().parseWords({
+    events: [
+      { tStartMs: 0, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: '文化' }, { utf8: 'に', tOffsetMs: 300 }, { utf8: 'つい', tOffsetMs: 500 }, { utf8: 'て', tOffsetMs: 700 }] },
+      { tStartMs: 900, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: '紹介' }, { utf8: 'し', tOffsetMs: 300 }, { utf8: 'ます', tOffsetMs: 500 }, { utf8: '。', tOffsetMs: 700 }] },
+    ],
+  }, { asr: true });
+  assert.equal(globalThis.YTSC.TextUtils.captionText(words), '文化について紹介します。');
+  assert.deepEqual(words.map((w) => w.startMs), [0, 300, 500, 700, 900, 1200, 1400]);
+});
+
+test('a formatted cue that only opens like the previous one keeps its whole text', () => {
+  const words = new Json3Parser().parseWords({
+    events: ['こんにちは\n今日は', 'こんにちは\n今日は晴れです。'].map((utf8, i) => ({ tStartMs: i * 2000, dDurationMs: 2000, segs: [{ utf8 }] })),
+  });
+  assert.equal(words.filter((w) => w.startMs >= 2000).map((w) => w.text).join(''), 'こんにちは今日は晴れです。');
+  // Whole lines carried over from the previous window are still dropped.
+  const rolled = new Json3Parser().parseWords({
+    events: ['今日は\n晴れです', '今日は\n晴れです\n明日は雨'].map((utf8, i) => ({ tStartMs: i * 2000, dDurationMs: 2000, segs: [{ utf8 }] })),
+  });
+  assert.equal(rolled.map((w) => w.text).join(''), '今日は晴れです明日は雨');
+});
+
+test('pieces of an unspaced line do not count as spaces against the preserved line length', () => {
+  const utf8 = 'วันนี้อากาศดีมาก เราจะไปเที่ยวกันที่สวนสาธารณะตอนเย็น';
+  assert.ok(utf8.length <= 64);
+  const words = new Json3Parser().parseWords({ events: [{ tStartMs: 0, dDurationMs: 5000, segs: [{ utf8 }] }] });
+  assert.ok(words.length + utf8.length > 64, 'enough pieces to matter');
+  assert.ok(words.every((w) => w.preserveLine));
+});
+
+test('ASR events keep an explicit space at their boundary', () => {
+  const text = (...lines) => globalThis.YTSC.TextUtils.captionText(new Json3Parser().parseWords({
+    events: lines.map((utf8, i) => ({ tStartMs: i * 300, dDurationMs: 300, segs: [{ utf8 }] })),
+  }, { asr: true }));
+  assert.equal(text('你好', ' world'), '你好 world');
+  assert.equal(text('你好 ', 'world'), '你好 world');
+  assert.equal(text('你好', '世界'), '你好世界');
+  assert.equal(text('你好\n世界'), '你好世界');
+  assert.equal(text('你好\n world'), '你好 world');
+  // A replayed word is dropped, but the space after it is not.
+  const timed = (startMs, segs) => ({ tStartMs: startMs, dDurationMs: 2000, wWinId: 1, segs });
+  const replay = new Json3Parser().parseWords({ events: [
+    timed(0, [{ utf8: '我' }, { utf8: '你好', tOffsetMs: 300 }]),
+    timed(300, [{ utf8: '你好' }, { utf8: ' world', tOffsetMs: 400 }]),
+  ] }, { asr: true });
+  assert.equal(globalThis.YTSC.TextUtils.captionText(replay), '我你好 world');
+});

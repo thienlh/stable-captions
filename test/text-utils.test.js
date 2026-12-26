@@ -61,3 +61,13 @@ test('splitWords keeps brackets inside an ordinary word', () => {
   assert.deepEqual(TextUtils.splitWords('Read matrix[row][column] now'), ['Read', 'matrix[row][column]', 'now']);
   assert.deepEqual(TextUtils.splitWords('[a][b][c]'), ['[a]', '[b]', '[c]']);
 });
+
+test('splitUnspaced finds words in unspaced scripts and leaves everything else whole', () => {
+  for (const text of ['「編集者」っていうのは、本を作る人ですね。', '今天我们学习中文，然后休息。', 'วันนี้อากาศดีมาก', 'iPhoneを買った！']) {
+    const parts = TextUtils.splitUnspaced(text);
+    assert.ok(parts.length > 2, parts.join('|'));
+    assert.equal(parts.join(''), text);
+    assert.ok(parts.every((p) => /[\p{L}\p{N}]/u.test(p)), `marks stay on a word: ${parts.join('|')}`);
+  }
+  for (const text of ['hello', "don't", '오늘은', '[音楽]', '♪']) assert.deepEqual(TextUtils.splitUnspaced(text), [text]);
+});
