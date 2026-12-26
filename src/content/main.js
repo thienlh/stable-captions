@@ -327,7 +327,7 @@
       const translated = Boolean(TrackProvider?.isAutoTranslatedUrl?.(url));
       let source = words;
       if (this.cleanEnabled()) {
-        source = this.disfluency.clean(source, this.cleanOptions(language));
+        source = this.disfluency.clean(source, this.cleanOptions(language, url));
         if (TrackProvider?.isAutoCaptionUrl?.(url)) {
           source = this.normalizer.normalize(source, { language, translated });
         }
@@ -526,8 +526,58 @@
     }
 
     /** Options for Disfluency.clean: strict also drops "[Applause]"-style sound tags. */
-    cleanOptions(language = this.activeCaptionLanguage) {
-      return { strict: globalThis.document?.documentElement?.dataset?.ytscCleanStrict === 'true', language };
+    cleanOptions(language = this.activeCaptionLanguage, url = this.loadedUrl) {
+      const { TrackProvider } = globalThis.YTSC;
+      return {
+        strict: globalThis.document?.documentElement?.dataset?.ytscCleanStrict === 'true',
+        language,
+        auto: Boolean(TrackProvider?.isAutoCaptionUrl?.(url)),
+      };
+    }
+
+    /**
+     * The caption track live mode is reading: a language switch in flight, the
+     * player's current track, the last loaded URL, or the track we would fetch.
+     */
+    liveCaptionSelection() {
+      const pending = this.pendingSelection?.selection;
+      if (pending?.track) return pending;
+      const { TrackProvider } = globalThis.YTSC;
+      const found = this.provider.getTracksWithSource
+        ? this.provider.getTracksWithSource()
+        : { tracks: this.provider.getTracks?.() || [] };
+      const tracks = found.tracks || [];
+      if (this.loadedUrl) {
+        const fromUrl = TrackProvider?.selectionFromUrl?.(this.loadedUrl, tracks);
+        if (fromUrl) return fromUrl;
+      }
+      try {
+        const current = this.provider.getPlayer?.()?.getOption?.('captions', 'track');
+        if (current?.languageCode && tracks.length) {
+          const sameKind = (track) => (track.kind || '') === (current.kind || '');
+          const track = this.provider.pickLanguage?.(tracks.filter(sameKind), current.languageCode)
+            || this.provider.pickLanguage?.(tracks, current.languageCode);
+          if (track) {
+            const translation = current.translationLanguage;
+            return {
+              track,
+              translationLanguage: translation?.languageCode || translation || null,
+            };
+          }
+        }
+      } catch { /* the player track is optional */ }
+      if (this.originalSelection?.track) return this.originalSelection;
+      const best = tracks.length ? this.provider.pickBest?.(tracks) : null;
+      return best ? { track: best, translationLanguage: null } : null;
+    }
+
+    /** True when live captions are auto-generated or auto-translated. */
+    isAutoCaptionSelection(selection) {
+      if (selection?.translationLanguage) return true;
+      const track = selection?.track;
+      if (!track) return false;
+      if (track.kind === 'asr' || String(track.vssId || '').startsWith('.')) return true;
+      return Boolean(track.baseUrl && globalThis.YTSC.TrackProvider?.isAutoCaptionUrl?.(track.baseUrl));
     }
 
     /**
@@ -558,7 +608,7 @@
       const translated = Boolean(TrackProvider?.isAutoTranslatedUrl?.(url));
       const speakerMarkers = !this.strictCleanEnabled();
       if (this.cleanEnabled()) {
-        words = this.disfluency.clean(words, this.cleanOptions(language));
+        words = this.disfluency.clean(words, this.cleanOptions(language, url));
         if (TrackProvider.isAutoCaptionUrl(url)) {
           words = this.normalizer.normalize(words, {
             language,
@@ -1216,18 +1266,18 @@
           const preceding = previousWord;
           previousWord = chunk.words.at(-1);
           if (this.cleanEnabled()) {
-            const opts = this.cleanOptions();
+            const selection = this.liveCaptionSelection();
+            const liveAuto = this.isAutoCaptionSelection(selection);
+            const opts = { ...this.cleanOptions(), auto: liveAuto };
             let words = this.disfluency.clean(chunk.words, { ...opts, previousWord: preceding });
             if (!words.length) {
               this.hideLiveChunk();
               return;
             }
-            const selection = this.pendingSelection?.selection;
-            const liveAuto = Boolean(selection && (selection.track?.kind === 'asr' || selection.translationLanguage));
             if (liveAuto) {
               words = this.normalizer.normalize(words, {
                 language: this.activeCaptionLanguage,
-                translated: Boolean(selection.translationLanguage),
+                translated: Boolean(selection?.translationLanguage),
                 previousWord: preceding,
               });
             }

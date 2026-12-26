@@ -16,6 +16,8 @@
   // Sound tags YouTube's ASR inserts for music ("[Music]", "[Musik]", "[âm nhạc]").
   const MUSIC_TAGS = new Set(['music', 'musik', 'música', 'musique', 'musica', 'muziek', 'âm nhạc', 'nhạc']);
   const MUSIC_NOTE = '♪';
+  // YouTube's English ASR writes these one-word sentences over music and noise.
+  const ASR_MUSIC_WORDS = new Set(['heat', 'foreign']);
 
   // Discourse markers that are often, but not always, filler (opt-in).
   const AGGRESSIVE_PHRASES = [['you', 'know'], ['i', 'mean'], ['weißt', 'du'], ['kiểu', 'như']];
@@ -85,8 +87,10 @@
   /**
    * "Clean verbatim" captions: drops fillers (um, uh, äh, ờ…) and stumbles
    * ("I I I think", "It's, um, it's"), the way subtitle guidelines ask, and
-   * turns "[Music]" tags into a standalone ♪. Strict cleaning drops every sound
-   * tag instead ("[Applause]", "[Laughter]", "[Music]"…), leaving only speech.
+   * turns "[Music]" tags into a standalone ♪. On auto-generated tracks it also
+   * treats isolated "Heat." / "Foreign" ASR guesses as music. Strict cleaning
+   * drops every sound tag instead ("[Applause]", "[Laughter]", "[Music]"…),
+   * leaving only speech, and drops those isolated guesses too.
    * Works on timed words { text, startMs, endMs }. Pure, no DOM.
    * Single responsibility: disfluency detection and removal.
    */
@@ -310,6 +314,83 @@
     }
 
     /**
+     * Isolated "Heat." / "Foreign" on an auto-generated track -> one standalone ♪.
+     * Consecutive notes merge when they sit closer than a pause, matching [Music].
+     */
+    replaceAsrMusicWords(words, previousWord = null) {
+      let out = null;
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (!this._isIsolatedAsrMusicWord(words, i, previousWord)) {
+          if (out) out.push(w);
+          continue;
+        }
+        if (!out) out = words.slice(0, i);
+        const prev = out[out.length - 1];
+        if (prev?.text === MUSIC_NOTE && !w.speakerStart && !w.cueStart &&
+          w.startMs - prev.endMs < PAUSE_MS) {
+          out[out.length - 1] = { ...prev, endMs: Math.max(prev.endMs, w.endMs) };
+        } else {
+          out.push(cloneWithoutLineBreak(w, { text: MUSIC_NOTE, standalone: true }));
+        }
+      }
+      return out || words;
+    }
+
+    /**
+     * Drops isolated "Heat." / "Foreign" guesses. Their time stays a gap, like a
+     * dropped sound tag. A dropped word's speaker or cue start moves to the next kept word.
+     */
+    dropAsrMusicWords(words, previousWord = null) {
+      let out = null;
+      let carryCueStart = false;
+      let carrySpeakerStart = false;
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (this._isIsolatedAsrMusicWord(words, i, previousWord)) {
+          if (!out) out = words.slice(0, i);
+          if (w.cueStart) carryCueStart = true;
+          if (w.speakerStart) carrySpeakerStart = true;
+          continue;
+        }
+        let word = w;
+        if (carryCueStart && !word.cueStart) word = { ...word, cueStart: true };
+        if (carrySpeakerStart && !word.speakerStart) word = { ...word, speakerStart: true };
+        carryCueStart = false;
+        carrySpeakerStart = false;
+        if (out) out.push(word);
+      }
+      return out || words;
+    }
+
+    /**
+     * True when this word is a one-word "Heat" / "Foreign" utterance, not part of
+     * a longer phrase such as "turn up the heat."
+     */
+    _isIsolatedAsrMusicWord(words, i, previousWord) {
+      const word = words[i];
+      if (!word || word.standalone) return false;
+      if (!ASR_MUSIC_WORDS.has(this.text.comparableWord(toNfc(word.text)))) return false;
+      const prev = i > 0 ? words[i - 1] : previousWord;
+      const next = words[i + 1];
+      return this._startsUtterance(prev, word) && this._endsUtterance(word, next);
+    }
+
+    _startsUtterance(prev, word) {
+      if (!prev || prev.standalone || word.speakerStart || word.cueStart) return true;
+      if (this.text.sentenceIsComplete(prev.text)) return true;
+      return Number.isFinite(word.startMs) && Number.isFinite(prev.endMs) &&
+        word.startMs - prev.endMs >= PAUSE_MS;
+    }
+
+    _endsUtterance(word, next) {
+      if (this.text.sentenceIsComplete(word.text) || !next) return true;
+      if (next.speakerStart || next.cueStart || next.standalone) return true;
+      return Number.isFinite(next.startMs) && Number.isFinite(word.endMs) &&
+        next.startMs - word.endMs >= PAUSE_MS;
+    }
+
+    /**
      * Without "[Applause]", "[Laughter]", "[Music]" and other sound tags. A tag's
      * sentence stop stays on the word before it; its time is not absorbed (the pause
      * is real). A tag that opened a caption cue hands that cue start to the cue's next
@@ -428,8 +509,10 @@
      * Unchanged words are shared with the input; repaired words are cloned on
      * demand so a typical clean track does not duplicate every word object.
      * strict: also drop every sound tag, "[Music]" included (see dropSoundTags).
+     * auto: the track is auto-generated or auto-translated, so isolated "Heat."
+     * and "Foreign" guesses can be treated as music.
      */
-    clean(words, { strict = false, language, previousWord } = {}) {
+    clean(words, { strict = false, language, previousWord, auto = false } = {}) {
       words = this.text.withSpeakerBoundaries(words);
       let afterTag = null;
       if (strict) ({ words, afterTag } = this._dropSoundTags(words));
@@ -507,7 +590,8 @@
         if (longHesitation) prev.endMs = previousOriginalEndMs;
         else if (!pauseBefore) prev.endMs = Math.max(prev.endMs, word.endMs);
       });
-      return out;
+      if (!auto) return out;
+      return strict ? this.dropAsrMusicWords(out, previousWord) : this.replaceAsrMusicWords(out, previousWord);
     }
   }
 

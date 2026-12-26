@@ -497,6 +497,54 @@ test('captions follow the compact CC button used in the demo embed', () => {
   assert.equal(controller.captionsEnabled(), true);
 });
 
+test('live mode converts isolated Heat on an auto-caption track and keeps it on a manual track', async () => {
+  const { Disfluency } = require('../src/core/disfluency.js');
+  const { LiveDomSource, LiveChunker } = globalThis.YTSC;
+  const dataset = document.documentElement.dataset;
+  const prevClean = dataset.ytscClean;
+  let source = null;
+  globalThis.YTSC.LiveChunker = class { setStyle() {} };
+  globalThis.YTSC.LiveDomSource = class {
+    constructor({ onChunk }) { this.onChunk = onChunk; source = this; }
+    start() {}
+    stop() {}
+    observe() {}
+  };
+
+  const run = async (track, expected) => {
+    const { controller, fetches, overlay } = makeController();
+    controller.disfluency = new Disfluency();
+    controller.provider.getTracksWithSource = () => ({ tracks: [track], source: 'test' });
+    controller.provider.pickBest = (tracks) => tracks[0] || null;
+    dataset.ytscClean = 'true';
+    controller.reload();
+    await settle();
+    fetches[0].reject(new Error('timedtext empty body'));
+    await settle();
+    assert.equal(controller.mode, 'live');
+    assert.equal(controller.pendingSelection, null);
+    source.onChunk({ text: 'Heat.', words: [{ text: 'Heat.', startMs: 0, endMs: 400 }] });
+    assert.equal(overlay.calls.at(-1), expected);
+    controller.stop();
+  };
+
+  try {
+    await run(
+      { baseUrl: 'https://yt/api/timedtext?v=A&lang=en&kind=asr', languageCode: 'en', kind: 'asr' },
+      'render:♪'
+    );
+    await run(
+      { baseUrl: 'https://yt/api/timedtext?v=A&lang=en', languageCode: 'en' },
+      'render:Heat.'
+    );
+  } finally {
+    globalThis.YTSC.LiveDomSource = LiveDomSource;
+    globalThis.YTSC.LiveChunker = LiveChunker;
+    if (prevClean === undefined) delete dataset.ytscClean;
+    else dataset.ytscClean = prevClean;
+  }
+});
+
 test('turning CC off in live mode clears the shown caption right away', async () => {
   let source = null;
   globalThis.YTSC.LiveChunker = class { setStyle() {} };
@@ -695,6 +743,20 @@ test('restart detection uses the displayed caption language on load and on rechu
   controller.useTimeline(payload('A'), 'https://yt/api/timedtext?v=A&lang=en&tlang=vi', 'test', 'tap');
   controller.rechunk();
   assert.deepEqual(languages, ['en', 'vi', 'vi']);
+});
+
+test('auto-caption cleaning treats isolated Heat guesses as music', () => {
+  const { controller } = makeController();
+  const autos = [];
+  controller.cleanEnabled = () => true;
+  controller.disfluency.clean = (words, { auto }) => {
+    autos.push(auto);
+    return words;
+  };
+  controller.useTimeline(payload('A'), 'https://yt/api/timedtext?v=A&lang=en', 'test', 'tap');
+  controller.useTimeline(payload('A'), 'https://yt/api/timedtext?v=A&lang=en&kind=asr', 'test', 'tap');
+  controller.useTimeline(payload('A'), 'https://yt/api/timedtext?v=A&lang=ja&tlang=en', 'test', 'tap');
+  assert.deepEqual(autos, [false, true, true]);
 });
 
 test('caption normalization runs only when clean verbatim is on and the track is ASR or auto-translated', () => {
