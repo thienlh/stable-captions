@@ -131,8 +131,9 @@
     $('clean-hint').textContent = state.clean && state.cleanStrict
       ? 'Also hide [sound tags] and >>' : 'Hide fillers and false starts';
     $('dual-tray').setAttribute('aria-checked', String(state.dualTray));
+    // Keep each hint to one line so the popup stays inside the 600px limit.
     $('dual-hint').textContent = state.dualTray
-      ? 'Show second language on pause or controls' : 'Hold ⇧L to peek translation';
+      ? 'Pause shows the other language' : 'Hold ⇧L to peek translation';
     $('clean-level').hidden = !state.clean;
     const cleanLevel = state.cleanStrict ? 'strict' : 'light';
     for (const b of levels) {
@@ -251,8 +252,8 @@
     if (!languageHint) return;
     const learned = globalThis.YTSC.CaptionLanguagePreference?.preferred(history);
     languageHint.title = learned
-      ? `Preferred language: ${learned}. A language you pick in YouTube's subtitles menu replaces it.`
-      : "Starts with your browser language. A language you pick in YouTube's subtitles menu replaces it.";
+      ? `Preferred language: ${learned}. Tap ⇧L to switch original ↔ preferred. Hold to peek the translation tray. A language you pick in YouTube's subtitles menu replaces it.`
+      : "Starts with your browser language. Tap ⇧L to switch original ↔ preferred. Hold to peek the translation tray. A language you pick in YouTube's subtitles menu replaces it.";
   };
   api.storage.local?.get({ [LANGUAGE_HISTORY]: [] })
     .then((raw) => applyLanguageHint(raw?.[LANGUAGE_HISTORY]))

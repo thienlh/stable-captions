@@ -160,6 +160,26 @@ test('the title link survives tabs.create failing (the click event is over by th
   assert.deepEqual(opened, ['https://stable.monster/']);
 });
 
+test('the popup keeps the tray hint about the tray, and Shift+L in the footer', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../src/popup/popup.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../src/popup/popup.css'), 'utf8');
+  assert.match(html, /id="dual-label">Translation tray</);
+  assert.doesNotMatch(html, /id="dual-label">Translation tray <kbd>/);
+  assert.match(html, /id="dual-tray"[^>]*aria-describedby="dual-hint"/);
+  assert.match(html, /<footer[\s\S]*data-language-hint[\s\S]*⇧L[\s\S]*<\/footer>/);
+  assert.match(popup, /Pause shows the other language/);
+  assert.match(popup, /Hold ⇧L to peek translation/);
+  assert.doesNotMatch(popup, /Switch language · pause peeks/);
+  assert.match(popup, /Starts with your browser language/);
+  // Spacing that keeps the default popup, and the access prompt, inside 600px.
+  assert.match(css, /\.popup \{[^}]*padding: 16px 16px 12px;[^}]*gap: 12px;/s);
+  assert.match(css, /\.row \{[^}]*padding: 10px 0;/s);
+  assert.match(css, /\.grant \{[^}]*margin-top: -6px; margin-bottom: 6px;/s);
+  assert.match(css, /\.popup:has\(\.grant:not\(\[hidden\]\)\) \{ gap: 10px; \}/);
+  assert.match(css, /\.popup:has\(\.grant:not\(\[hidden\]\)\) \.pv \{ aspect-ratio: 5 \/ 3; \}/);
+  assert.match(css, /\.keys \{[^}]*gap: 8px 10px;/s);
+});
+
 test("popup shows Short's pink/yellow swatches and defaults to pink in every browser", () => {
   assert.doesNotMatch(popup, /isSafari/, 'Short highlight colour is not gated to Safari');
   assert.match(popup, /const tiktokColor = TIKTOK_COLORS\.includes\(state\.tiktokColor\) \? state\.tiktokColor : DEFAULTS\.tiktokColor;/);
