@@ -140,15 +140,13 @@ test('popup preview opacity and blur constants match styles.css window rules', (
   }
 });
 
-test('festive caption styles stay scoped to Frosted and Short, keep highlight-off winning, and avoid relative url()', () => {
+test('festive caption styles stay scoped to Frosted, keep highlight-off winning, and avoid relative url()', () => {
   assert.match(css, /html\[data-ytsc-festive="true"\]\[data-ytsc-style="frosted"\] #ytsc-overlay/);
   assert.match(css, /html\[data-ytsc-festive="true"\]\[data-ytsc-style="frosted"\] \.html5-video-player\.playing-mode #ytsc-overlay::after \{\s*animation: ytsc-frost-snow/, 'Frosted snow animation is gated on playing-mode');
   assert.match(css, /@keyframes ytsc-frost-snow \{\s*from \{ background-position: 0 0; \}\s*to \{ background-position: 0 64px; \}\s*\}/, 'Frosted snow tile loops seamlessly');
-  assert.match(css, /html\[data-ytsc-festive="true"\]\[data-ytsc-style="tiktok"\] #ytsc-overlay \{\s*--ytsc-tiktok-highlight-color: var\(--ytsc-festive-highlight-color\);/);
+  assert.doesNotMatch(css, /data-ytsc-festive[^}]*tiktok/, 'Short is never styled festively');
   assert.doesNotMatch(css, /data-ytsc-festive[^}]*boring/, 'Boring is never styled festively');
   assert.doesNotMatch(css, /data-ytsc-festive="true"\][^{]*\.ytsc-word(?![^{]*::after)[^{]*\{[^}]*color:/, 'no word color rule that outranks highlight off');
-  assert.match(css, /data-ytsc-festive="true"\]\[data-ytsc-style="tiktok"\]:not\(\[data-ytsc-highlight="false"\]\) #ytsc-overlay \.ytsc-word\.ytsc-active::after/, 'Short snow puff respects highlight off');
-  assert.match(css, /--ytsc-festive-highlight-color: var\(--ytsc-hdr-festive-highlight-color\)/, 'HDR lifts festive Short too');
   assert.match(css, /@media \(forced-colors: active\)/, 'forced-colors disables decorative festive styling');
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*data-ytsc-festive="true"/, 'reduced motion stops festive animations');
   const withoutCommentsOrData = css

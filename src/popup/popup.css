@@ -49,7 +49,6 @@
 :root {
   --ytsc-highlight-color: #ffe135;
   --ytsc-pink-highlight-color: #e283a5; /* Short's default highlight (styles.css) */
-  --ytsc-festive-highlight-color: #ff5855; /* Festive Short (styles.css) */
   --accent: #7e9cd8; /* Kanagawa */
   --accent-ink: #5f7fc2; /* same hue, deep enough for text on the light background */
   --bg: #fbfaf8;
@@ -68,7 +67,6 @@
   @supports (color: color(display-p3 1 1 0)) {
     :root {
       --ytsc-highlight-color: color(display-p3 1 0.883 0.152);
-      --ytsc-festive-highlight-color: color(display-p3 1 0.345 0.325);
     }
   }
 }
@@ -508,7 +506,7 @@ body[data-festive="true"] .sticker::before { /* the tag's string hole */
   background: rgba(255, 255, 255, 0.85);
 }
 
-/* Festive caption previews: mirror src/content/styles.css for Frosted and Short. */
+/* Festive caption previews: mirror src/content/styles.css for Frosted. */
 body[data-festive="true"] .cap.frosted {
   --pv-frosted-glow: 0 0 0.45em rgba(186, 232, 255, 0.72), 0 0 0.14em rgba(255, 255, 255, 0.48);
   background-color: rgba(16, 29, 44, var(--pv-alpha, 0.38));
@@ -549,29 +547,9 @@ body[data-festive="true"] .cap.frosted::after {
   background-size: 48px 48px;
   animation: frost-snow 7.5s linear infinite;
 }
-body[data-festive="true"] .cap.tiktok {
-  --tiktok-highlight-color: var(--ytsc-festive-highlight-color);
-}
-body[data-festive="true"] .pv:not(.plain) .cap.tiktok::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: -0.88em;
-  width: 2.4em;
-  height: 1em;
-  transform: translateX(-50%);
-  pointer-events: none;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 20' shape-rendering='crispEdges'%3E%3Crect x='5' y='10' width='5' height='5' fill='%23000' fill-opacity='.45'/%3E%3Crect x='6' y='11' width='3' height='3' fill='%23fff'/%3E%3Crect x='19' y='4' width='9' height='4' fill='%23000' fill-opacity='.45'/%3E%3Crect x='21.5' y='1.5' width='4' height='9' fill='%23000' fill-opacity='.45'/%3E%3Crect x='20' y='5' width='7' height='2' fill='%23fff'/%3E%3Crect x='22.5' y='2.5' width='2' height='7' fill='%23fff'/%3E%3Crect x='36' y='9' width='5' height='5' fill='%23000' fill-opacity='.45'/%3E%3Crect x='37' y='10' width='3' height='3' fill='%23fff'/%3E%3Crect x='13' y='15' width='4.5' height='4.5' fill='%23000' fill-opacity='.4'/%3E%3Crect x='14' y='16' width='2.5' height='2.5' fill='%23d4ebff'/%3E%3Crect x='30' y='14' width='4.5' height='4.5' fill='%23000' fill-opacity='.4'/%3E%3Crect x='31' y='15' width='2.5' height='2.5' fill='%23fff'/%3E%3C/svg%3E") center / contain no-repeat;
-  animation: snow-puff 2s ease-out infinite;
-}
 @keyframes frost-snow {
   from { background-position: 0 0; }
   to { background-position: 0 48px; }
-}
-@keyframes snow-puff {
-  0% { opacity: 0; transform: translateX(-50%) translateY(0.3em) scale(0.65); }
-  22% { opacity: 0.95; transform: translateX(-50%) translateY(0) scale(1); }
-  65%, 100% { opacity: 0; transform: translateX(-50%) translateY(-0.38em) scale(1.1); }
 }
 
 @media (forced-colors: active) {
@@ -581,12 +559,8 @@ body[data-festive="true"] .pv:not(.plain) .cap.tiktok::after {
     box-shadow: none;
   }
   body[data-festive="true"] .cap.frosted::before,
-  body[data-festive="true"] .cap.frosted::after,
-  body[data-festive="true"] .cap.tiktok::after {
+  body[data-festive="true"] .cap.frosted::after {
     display: none;
-  }
-  body[data-festive="true"] .cap.tiktok {
-    --tiktok-highlight-color: Highlight;
   }
 }
 
@@ -595,8 +569,5 @@ body[data-festive="true"] .pv:not(.plain) .cap.tiktok::after {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
-  }
-  body[data-festive="true"] .cap.tiktok::after {
-    display: none;
   }
 }

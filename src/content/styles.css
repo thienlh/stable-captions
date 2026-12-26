@@ -46,10 +46,6 @@
      no wider-gamut boost below; HDR only lifts its lightness. */
   --ytsc-pink-highlight-color: #e283a5;
   --ytsc-hdr-pink-highlight-color: #f695b7;
-  /* Festive Short highlight (1 December – 1 January, html[data-ytsc-festive="true"]):
-     warm holly crimson, distinct from both the rose pink and yellow options. */
-  --ytsc-festive-highlight-color: #ff5855;
-  --ytsc-hdr-festive-highlight-color: #ff7773;
   position: absolute;
   left: 50%;
   --ytsc-bottom-ratio: 0.08;
@@ -414,12 +410,9 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
     #ytsc-overlay {
       --ytsc-highlight-color: color(display-p3 1 0.883 0.152);
       --ytsc-hdr-highlight-color: color(display-p3 1 0.932 0.449);
-      --ytsc-festive-highlight-color: color(display-p3 1 0.345 0.325);
-      --ytsc-hdr-festive-highlight-color: color(display-p3 1 0.465 0.445);
     }
     #ytsc-guide {
       --ytsc-guide-yellow: color(display-p3 1 0.883 0.152);
-      --ytsc-festive-guide-color: color(display-p3 1 0.345 0.325);
     }
   }
 }
@@ -432,7 +425,6 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
     --ytsc-word-opacity: 0.88;
     --ytsc-highlight-color: var(--ytsc-hdr-highlight-color);
     --ytsc-pink-highlight-color: var(--ytsc-hdr-pink-highlight-color);
-    --ytsc-festive-highlight-color: var(--ytsc-hdr-festive-highlight-color);
   }
 
   /* Filtering individual Short words clips the outline at the word bounds in WebKit. */
@@ -648,8 +640,7 @@ html[data-ytsc-highlight="false"] #ytsc-overlay .ytsc-word.ytsc-active {
 }
 
 /* ---------- Festive theme (1 December – 1 January, html[data-ytsc-festive="true"]) ---------- */
-/* Scoped strictly to Frosted and Short; Boring is untouched for accessibility.
-   Word colour/glow changes use CSS variables on #ytsc-overlay so highlight-off still wins. */
+/* Scoped strictly to Frosted; Short and Boring are untouched. */
 
 /* Frosted: windowpane hoarfrost feathered into the outer corners + faint drifting
    2px pixel snow behind the chilled glass (echoing the popup's pixel-snow backdrop). */
@@ -705,29 +696,6 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-guide {
   --ytsc-guide-accent: #b8dcff;
 }
 
-/* Short: holly-crimson spoken word that releases a tiny 2px pixel-snow puff when it pops. */
-html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-overlay {
-  --ytsc-tiktok-highlight-color: var(--ytsc-festive-highlight-color);
-}
-
-html[data-ytsc-festive="true"][data-ytsc-style="tiktok"]:not([data-ytsc-highlight="false"]) #ytsc-overlay .ytsc-word.ytsc-active::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: 92%;
-  z-index: -1;
-  width: 2.4em;
-  height: 1em;
-  transform: translateX(-50%);
-  pointer-events: none;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 20' shape-rendering='crispEdges'%3E%3Crect x='5' y='10' width='5' height='5' fill='%23000' fill-opacity='.45'/%3E%3Crect x='6' y='11' width='3' height='3' fill='%23fff'/%3E%3Crect x='19' y='4' width='9' height='4' fill='%23000' fill-opacity='.45'/%3E%3Crect x='21.5' y='1.5' width='4' height='9' fill='%23000' fill-opacity='.45'/%3E%3Crect x='20' y='5' width='7' height='2' fill='%23fff'/%3E%3Crect x='22.5' y='2.5' width='2' height='7' fill='%23fff'/%3E%3Crect x='36' y='9' width='5' height='5' fill='%23000' fill-opacity='.45'/%3E%3Crect x='37' y='10' width='3' height='3' fill='%23fff'/%3E%3Crect x='13' y='15' width='4.5' height='4.5' fill='%23000' fill-opacity='.4'/%3E%3Crect x='14' y='16' width='2.5' height='2.5' fill='%23d4ebff'/%3E%3Crect x='30' y='14' width='4.5' height='4.5' fill='%23000' fill-opacity='.4'/%3E%3Crect x='31' y='15' width='2.5' height='2.5' fill='%23fff'/%3E%3C/svg%3E") center / contain no-repeat;
-  animation: ytsc-snow-puff 780ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
-}
-
-html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-guide {
-  --ytsc-guide-color: var(--ytsc-festive-guide-color, #ff5855);
-}
-
 @keyframes ytsc-short-fade {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -757,12 +725,6 @@ html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-guide {
 @keyframes ytsc-frost-snow {
   from { background-position: 0 0; }
   to { background-position: 0 64px; }
-}
-
-@keyframes ytsc-snow-puff {
-  0% { opacity: 0; transform: translateX(-50%) translateY(0.3em) scale(0.65); }
-  25% { opacity: 0.95; transform: translateX(-50%) translateY(0) scale(1); }
-  100% { opacity: 0; transform: translateX(-50%) translateY(-0.38em) scale(1.1); }
 }
 
 @keyframes ytsc-tray-text-in {
@@ -795,9 +757,6 @@ html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-guide {
   html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay::after {
     animation: none !important;
   }
-  html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-overlay .ytsc-word.ytsc-active::after {
-    display: none;
-  }
 }
 
 @media (forced-colors: active) {
@@ -810,11 +769,7 @@ html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-guide {
     box-shadow: none;
   }
   html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay::before,
-  html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay::after,
-  html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-overlay .ytsc-word.ytsc-active::after {
+  html[data-ytsc-festive="true"][data-ytsc-style="frosted"] #ytsc-overlay::after {
     display: none;
-  }
-  html[data-ytsc-festive="true"][data-ytsc-style="tiktok"] #ytsc-overlay {
-    --ytsc-tiktok-highlight-color: Highlight;
   }
 }
