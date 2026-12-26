@@ -976,7 +976,7 @@ test('peeking tray steps out around text wider than a short caption', () => {
 
 test('peeking tray text stays smaller than the caption at every caption size', () => {
   withTray((overlay, { px }) => {
-    for (const [caption, cap] of [[45, 36], [21.6, 17.28], [14, 12], [10, 8.6]]) {
+    for (const [caption, cap] of [[45, 36], [21.6, 17.28], [14, 13.02], [10, 9.3]]) {
       overlay.el.style.setProperty('font-size', `${caption}px`);
       overlay.render({ ...trayChunk }, 0, vi());
       assert.equal(px(overlay.guide, '--ytsc-tray-font-cap'), cap);

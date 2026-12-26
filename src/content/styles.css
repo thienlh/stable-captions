@@ -329,8 +329,8 @@ html[data-ytsc-festive="true"][data-ytsc-style="frosted"][data-ytsc-frosted-wind
   width: max-content;
   display: none;
   /* Always small: follows the player only, and stays below the caption's own size
-     (--ytsc-tray-font-cap) when that is set to a small one. */
-  font-size: min(clamp(12px, calc(var(--ytsc-player-h, 500px) * 0.02), 24px), var(--ytsc-tray-font-cap, 24px));
+     (--ytsc-tray-font-cap) when that is set to a small one. One step above Tiny. */
+  font-size: min(clamp(14px, calc(var(--ytsc-player-h, 500px) * 0.023), 28px), var(--ytsc-tray-font-cap, 28px));
   padding: 0.42em 0 0.62em;
 }
 

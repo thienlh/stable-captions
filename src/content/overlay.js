@@ -15,10 +15,10 @@
   const TRAY_MIN_WRAP = 12; // em: don't wrap a translation narrower than this to match a tiny caption
   const TRAY_MIN_THREE = 10; // em: the narrowest caption that a third line may be squeezed under
   const TRAY_CALM_WRAP = 18; // em: a longer line than this under a short caption becomes a third line instead
-  const TRAY_LINE_RATIO = 0.048; // one-line tray's height as a share of the player's (styles.css: 0.02 × 2.38em)
+  const TRAY_LINE_RATIO = 0.055; // one-line tray's height as a share of the player's (styles.css: 0.023 × 2.38em)
   const TRAY_FONT_RATIO = 0.8; // the translation never exceeds this share of the caption's font size...
-  const TRAY_FONT_LEGIBLE = 12; // ...except to stay readable under small captions,
-  const TRAY_FONT_RATIO_SMALL = 0.86; // where it may come this close
+  const TRAY_FONT_LEGIBLE = 14; // ...except to stay readable under small captions,
+  const TRAY_FONT_RATIO_SMALL = 0.93; // where it may come this close
   const TRAY_MAX_WIDTH_RATIO = 0.84; // of the player width, for sentences too long for two calm lines
   const SVG_NS = 'http://www.w3.org/2000/svg';
   // One-shot WAAPI keyframes for Shift+K/J feedback: no retained classes, timers, or animationend races.
@@ -683,7 +683,7 @@
         guide.style.setProperty('--ytsc-tray-font-cap', `${cap.toFixed(2)}px`);
       }
       const padBottom = parseFloat(getComputedStyle(traySlot).getPropertyValue('padding-bottom')) || 0;
-      const font = parseFloat(getComputedStyle(trayText).getPropertyValue('font-size')) || 12;
+      const font = parseFloat(getComputedStyle(trayText).getPropertyValue('font-size')) || 14;
       // Side padding that keeps the last line out of the tray's corner curves.
       const padX = Math.max(font, cornerInset(captionR, padBottom) + font * 0.6);
       const max = Math.round((player.clientWidth || 640) * TRAY_MAX_WIDTH_RATIO);
@@ -774,7 +774,7 @@
       const lifted = Math.min(box.maxBottom, box.rest + CONTROLS_OFFSET);
       const shifted = lifted - box.rest > 1;
       // Held Shift+L before the translation arrived: already make room for a line of it.
-      const room = Math.min(57, Math.max(29, playerH * TRAY_LINE_RATIO));
+      const room = Math.min(67, Math.max(33, playerH * TRAY_LINE_RATIO));
       const pending = shifted && this.tray?.peeking && !this._controlsVisible() ? room : 0;
       this._setOverlayTrayLift(pending);
       // Where a translation arriving now finds the caption, so that both move on together.
