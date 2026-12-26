@@ -75,7 +75,7 @@
   const TIKTOK_COLOR_LABELS = { pink: 'Pink', yellow: 'Yellow' };
 
   // The festive theme dresses the popup (snow and fairy lights on the TV, snow in the
-  // backdrop, a "ho ho!" sticker) and the Frosted and Short captions (leaving Boring
+  // backdrop, a "ho ho!" sticker) and the Frosted captions (leaving Short and Boring
   // alone). One setting, on by default, active from 1 December to 1 January (local time).
   const isFestiveSeason = (date = new Date()) =>
     date.getMonth() === 11 || (date.getMonth() === 0 && date.getDate() === 1);

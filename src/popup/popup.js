@@ -150,10 +150,9 @@
     for (const s of stickers) s.textContent = festive ? 'ho ho!' : 'picked!';
 
     // Short's colour: the previews and the TV's hopping word follow it (popup.css).
-    // Hidden while the festive override replaces Short's highlight colour.
     const tiktokColor = TIKTOK_COLORS.includes(state.tiktokColor) ? state.tiktokColor : DEFAULTS.tiktokColor;
     document.body.dataset.tiktokColor = tiktokColor;
-    $('tiktok-color').hidden = !(state.style === 'tiktok' && highlight && !festive);
+    $('tiktok-color').hidden = !(state.style === 'tiktok' && highlight);
     for (const b of swatches) {
       const picked = b.dataset.tiktokColor === tiktokColor;
       b.setAttribute('aria-checked', String(picked));

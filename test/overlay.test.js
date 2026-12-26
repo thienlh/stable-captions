@@ -525,8 +525,8 @@ test('Short entrance animation plays only on first show or when switching into S
     assert.equal(overlay.textEl, firstTextEl, 'reuses the same .ytsc-text node across chunks');
     assert.equal(overlay.el.classList.contains('ytsc-fresh'), true, 'in-flight intro continues across next sentence');
 
-    // Unrelated bubbling animations (e.g. festive snow puff) do not cancel the intro.
-    overlay.textEl.dispatchEvent({ type: 'animationend', target: overlay.spans[0], animationName: 'ytsc-snow-puff' });
+    // Unrelated bubbling animations do not cancel the intro.
+    overlay.textEl.dispatchEvent({ type: 'animationend', target: overlay.spans[0], animationName: 'ytsc-unrelated' });
     assert.equal(overlay.el.classList.contains('ytsc-fresh'), true);
 
     // Once the glow finishes, ytsc-fresh clears and later chunks or pauses do not replay it.

@@ -163,5 +163,7 @@ test('the title link survives tabs.create failing (the click event is over by th
 test("popup shows Short's pink/yellow swatches and defaults to pink in every browser", () => {
   assert.doesNotMatch(popup, /isSafari/, 'Short highlight colour is not gated to Safari');
   assert.match(popup, /const tiktokColor = TIKTOK_COLORS\.includes\(state\.tiktokColor\) \? state\.tiktokColor : DEFAULTS\.tiktokColor;/);
-  assert.match(popup, /\$\('tiktok-color'\)\.hidden = !\(state\.style === 'tiktok' && highlight && !festive\);/);
+  assert.match(popup, /\$\('tiktok-color'\)\.hidden = !\(state\.style === 'tiktok' && highlight\);/);
+  const popupCss = fs.readFileSync(path.join(__dirname, '../src/popup/popup.css'), 'utf8');
+  assert.doesNotMatch(popupCss, /data-festive="true"\][^{]*\.cap\.tiktok/, 'festive theme leaves Short previews alone');
 });
