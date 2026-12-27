@@ -36,6 +36,9 @@ const formats = {
   'project.pbxproj': {
     deploymentTarget: [/MACOSX_DEPLOYMENT_TARGET = [\d.]+;/g, `MACOSX_DEPLOYMENT_TARGET = ${MIN_MACOS};`],
     marketingVersion: [/MARKETING_VERSION = [^;]+;/g, `MARKETING_VERSION = ${version};`],
+    // App Store Connect rejects a build whose CFBundleVersion was already uploaded.
+    // The marketing version is unique per release, so it doubles as the build number.
+    buildVersion: [/CURRENT_PROJECT_VERSION = [^;]+;/g, `CURRENT_PROJECT_VERSION = ${version};`],
     block: /buildSettings = \{\n([\s\S]*?)\n(\t+)\};/g,
     wrap: (body, indent) => `buildSettings = {\n${body}\n${indent}};`,
     pad: (indent) => indent + '\t',
@@ -45,6 +48,7 @@ const formats = {
   'project.xcproj': {
     deploymentTarget: [/"MACOSX_DEPLOYMENT_TARGET": "[^"]*"/g, `"MACOSX_DEPLOYMENT_TARGET": "${MIN_MACOS}"`],
     marketingVersion: [/"MARKETING_VERSION": "[^"]*"/g, `"MARKETING_VERSION": "${version}"`],
+    buildVersion: [/"CURRENT_PROJECT_VERSION": "[^"]*"/g, `"CURRENT_PROJECT_VERSION": "${version}"`],
     block: /"build-settings": \{\n([\s\S]*?)\n( +)\}/g,
     wrap: (body, indent) => `"build-settings": {\n${body}\n${indent}}`,
     pad: (indent) => indent + '  ',
@@ -58,6 +62,7 @@ let project = fs.readFileSync(projectFile, 'utf8');
 // Covers the project level too, so the app (which inherits it in Xcode 27) gets it.
 project = project.replace(...fmt.deploymentTarget);
 project = project.replace(...fmt.marketingVersion);
+project = project.replace(...fmt.buildVersion);
 
 // Per-target settings live in each target's (or configuration's) build settings block.
 project = project.replace(fmt.block, (block, body, indent) => {
@@ -86,5 +91,5 @@ ensure('LSApplicationCategoryType', `<string>${CATEGORY}</string>`);
 ensure('ITSAppUsesNonExemptEncryption', '<false/>');
 fs.writeFileSync(plistPath, plist);
 
-console.log(`${xcodeproj} (${path.basename(projectFile)}): ${BUNDLE_ID}, macOS ${MIN_MACOS}+, version ${version}, category Utilities, ` +
+console.log(`${xcodeproj} (${path.basename(projectFile)}): ${BUNDLE_ID}, macOS ${MIN_MACOS}+, version ${version}, build ${version}, category Utilities, ` +
   `no non-exempt encryption${team ? `, team ${team}` : ' (no DEVELOPMENT_TEAM given)'}`);
