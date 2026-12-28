@@ -33,6 +33,7 @@ fs.copyFileSync(path.join(root, 'site/backdrop.js'), path.join(out, 'backdrop.js
 fs.copyFileSync(path.join(root, 'site/demo.js'), path.join(out, 'demo.js'));
 fs.copyFileSync(path.join(root, 'site/vi/index.html'), path.join(out, 'vi/index.html'));
 fs.copyFileSync(path.join(root, 'site/vi/demo.js'), path.join(out, 'vi/demo.js'));
+fs.copyFileSync(path.join(root, 'site/vi/support-qr.svg'), path.join(out, 'vi/support-qr.svg'));
 fs.copyFileSync(path.join(root, 'site/og.png'), path.join(out, 'og.png'));
 fs.copyFileSync(path.join(root, 'icons/icon-256.png'), path.join(out, 'icon.png'));
 for (const file of ['paper-shaders.js', 'paper-shaders.LICENSE', 'paper-shaders.NOTICE']) {
