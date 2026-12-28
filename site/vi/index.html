@@ -260,9 +260,132 @@
     font-size: 14px;
     letter-spacing: -0.03em;
     line-height: 18px;
+    white-space: nowrap;
+    cursor: pointer;
   }
   .tip-btn:hover { background: #8d3bde; }
   .tip-btn .buck { width: 20px; height: 21px; display: block; flex: none; }
+
+  /* Support popup: a self-hosted VietQR code for the author's bank account. */
+  .support {
+    width: min(340px, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
+    padding: 0;
+    border: 0;
+    border-radius: 18px;
+    background: var(--paper);
+    color: var(--ink);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .support:focus { outline: none; }
+  .support::backdrop { background: rgba(10, 14, 28, 0.66); }
+  .support[open] { animation: support-in 180ms ease-out; }
+  @keyframes support-in {
+    from { opacity: 0; translate: 0 8px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  .support-body { padding: 20px 22px 22px; }
+  .support-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .support h2 {
+    margin: 0;
+    font-family: "Noticia Text", Georgia, serif;
+    font-weight: 400;
+    font-size: 26px;
+    line-height: 32px;
+    letter-spacing: -0.01em;
+    color: var(--navy);
+  }
+  .support-close {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    margin-right: -6px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--ink);
+    font: 400 22px/1 Inter, system-ui, sans-serif;
+    cursor: pointer;
+  }
+  .support-close:hover { background: rgba(28, 28, 32, 0.08); }
+  .support-note {
+    margin: 6px 0 14px;
+    font-size: 14px;
+    line-height: 20px;
+    color: rgba(28, 28, 32, 0.72);
+  }
+  .support-qr {
+    display: block;
+    width: min(246px, 100%);
+    height: auto;
+    margin: 0 auto 14px;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgba(28, 28, 32, 0.1);
+  }
+  .support-details {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+  }
+  .support-details dt {
+    font-size: 12px;
+    line-height: 16px;
+    color: rgba(28, 28, 32, 0.62);
+  }
+  .support-details dd {
+    margin: 2px 0 0;
+    font-size: 15px;
+    line-height: 20px;
+    font-weight: 600;
+  }
+  .support-details dd small {
+    display: block;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 400;
+    color: rgba(28, 28, 32, 0.62);
+  }
+  .support-account {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .support-account span {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+    user-select: all;
+  }
+  .support-copy {
+    flex: none;
+    min-width: 92px;
+    height: 32px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--navy);
+    color: var(--paper);
+    font: 500 13px/18px Inter, system-ui, sans-serif;
+    cursor: pointer;
+  }
+  .support-copy:hover { background: #26375e; }
+  .support-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 
   /* The popup's "picked!" sticker, slapped on the install links. */
   .sticker {
@@ -648,17 +771,23 @@
     .sticker,
     .install-split { transition: none !important; }
     .sticker,
+    .support[open],
     .install .word { animation: none !important; }
   }
   @media (forced-colors: active) {
     .screen[data-ytsc-style="tiktok"] #ytsc-overlay.ytsc-fresh .ytsc-text { animation: none; }
   }
   @media (max-width: 640px) {
-    .for, .tip-btn { display: none; }
+    .for { display: none; }
     .lang { font-size: 13px; }
-    header { flex-wrap: wrap; gap: 14px 12px; }
+    header { flex-wrap: wrap; gap: 18px 12px; }
     .lockup { font-size: 24px; }
-    .nav-end { margin-left: auto; --action-spacing: 12px; }
+    /* Language beside the logo, then the support and install buttons on their own row. */
+    .nav-end { display: contents; --action-spacing: 12px; }
+    .lang { margin-left: auto; }
+    header::before { content: ""; order: 1; flex-basis: 100%; margin-top: -18px; }
+    .tip-btn, .install-split { order: 2; }
+    .tip-btn { margin-left: auto; }
     h1 { font-size: 52px; }
     #ytsc-toast { gap: 6px; padding: 5px 10px 5px 5px; font-size: 12px; line-height: 16px; }
     #ytsc-toast kbd { min-width: 20px; height: 20px; padding: 0 5px; font-size: 11px; }
@@ -667,8 +796,13 @@
     .ytsc-toast-hint { display: none; }
     .lockup { gap: 8px; font-size: 22px; white-space: nowrap; }
     .lockup img { width: 30px; height: 30px; }
-    .install, .browser-picker summary { height: 34px; }
-    .install { font-size: 13px; }
+    .tip-btn, .install, .browser-picker summary { height: 34px; }
+    .tip-btn, .install { font-size: 13px; }
+    header { column-gap: 8px; }
+    .nav-end { --action-spacing: 10px; }
+    .support-body { padding: 16px 18px 18px; }
+    .support-note { margin-bottom: 12px; }
+    .support-qr { margin-bottom: 12px; }
     .install .sticker { right: -10px; }
   }
 </style>
@@ -686,7 +820,7 @@
       </div>
       <div class="nav-end">
         <a class="lang" href="/" hreflang="en" lang="en">English</a>
-        <a class="tip-btn" href="https://ko-fi.com/stablecaptions"><svg class="buck" viewBox="0 0 80 84" aria-hidden="true"><g fill="currentColor"><rect x="14" y="10" width="24" height="6.8" rx="3.4"/><rect x="23" y="19" width="15" height="6.5" rx="3.25"/><rect x="27" y="10" width="10.6" height="28" rx="1.5"/><rect x="9.5" y="50" width="25" height="7" rx="3.5"/><path d="M63.49 59.37A18.6 18.6 0 1 1 63.49 44.23" fill="none" stroke="currentColor" stroke-width="13" stroke-linecap="round"/></g></svg>Ủng hộ tác giả</a>
+        <button class="tip-btn" type="button" aria-haspopup="dialog" aria-controls="support"><svg class="buck" viewBox="0 0 80 84" aria-hidden="true"><g fill="currentColor"><rect x="14" y="10" width="24" height="6.8" rx="3.4"/><rect x="23" y="19" width="15" height="6.5" rx="3.25"/><rect x="27" y="10" width="10.6" height="28" rx="1.5"/><rect x="9.5" y="50" width="25" height="7" rx="3.5"/><path d="M63.49 59.37A18.6 18.6 0 1 1 63.49 44.23" fill="none" stroke="currentColor" stroke-width="13" stroke-linecap="round"/></g></svg>Ủng hộ tác giả</button>
         <div class="install-split">
           <a class="install" href="https://chromewebstore.google.com/detail/stable-captions/pnbjnjdceehalphkhaibplklhjoboodd"><span class="label">Thêm vào Chrome</span><span class="sticker">miễn phí!</span></a>
           <details class="browser-picker">
@@ -795,6 +929,91 @@
       link.hidden = link.textContent === primaryBrowser;
       if (link.hidden) install.href = link.href;
       link.addEventListener('click', () => { browserPicker.open = false; });
+    });
+  </script>
+  <dialog class="support" id="support" aria-labelledby="support-title" aria-describedby="support-note" tabindex="-1">
+    <div class="support-body">
+      <div class="support-head">
+        <h2 id="support-title">Ủng hộ tác giả</h2>
+        <button class="support-close" type="button" aria-label="Đóng" title="Đóng">×</button>
+      </div>
+      <p class="support-note" id="support-note">Quét mã VietQR bằng ứng dụng ngân hàng để chuyển khoản.</p>
+      <img class="support-qr" src="support-qr.svg" width="246" height="246" alt="Mã VietQR chuyển khoản đến MB Bank, LE HUNG THIEN, số tài khoản 99909031994">
+      <dl class="support-details">
+        <div>
+          <dt>Ngân hàng</dt>
+          <dd>MB Bank<small>Ngân hàng TMCP Quân đội</small></dd>
+        </div>
+        <div>
+          <dt>Chủ tài khoản</dt>
+          <dd>LE HUNG THIEN</dd>
+        </div>
+        <div>
+          <dt>Số tài khoản</dt>
+          <dd class="support-account">
+            <span id="support-account">99909031994</span>
+            <button class="support-copy" type="button" aria-label="Sao chép số tài khoản">Sao chép</button>
+          </dd>
+        </div>
+      </dl>
+      <span class="support-status" role="status" aria-live="polite"></span>
+    </div>
+  </dialog>
+  <script>
+    const support = document.getElementById('support');
+    const supportOpen = document.querySelector('.tip-btn');
+    const supportCopy = support.querySelector('.support-copy');
+    const supportStatus = support.querySelector('.support-status');
+    const accountNumber = document.getElementById('support-account').textContent;
+    let copyTimer;
+    const resetCopy = () => {
+      clearTimeout(copyTimer);
+      supportCopy.textContent = 'Sao chép';
+      supportStatus.textContent = '';
+    };
+    supportOpen.addEventListener('click', () => {
+      support.showModal();
+      support.focus();
+    });
+    support.querySelector('.support-close').addEventListener('click', () => support.close());
+    support.addEventListener('close', () => {
+      resetCopy();
+      supportOpen.focus();
+    });
+    // Clicks on the backdrop land on the dialog itself. Require the press to start there too,
+    // so dragging a text selection out of the popup keeps it open.
+    let pressedBackdrop = false;
+    support.addEventListener('pointerdown', (event) => { pressedBackdrop = event.target === support; });
+    support.addEventListener('click', (event) => {
+      if (pressedBackdrop && event.target === support) support.close();
+      pressedBackdrop = false;
+    });
+    // Keep the demo's keyboard shortcuts from acting behind the popup.
+    support.addEventListener('keydown', (event) => event.stopPropagation());
+    const copyFallback = () => {
+      const field = document.createElement('textarea');
+      field.value = accountNumber;
+      field.setAttribute('readonly', '');
+      field.style.cssText = 'position:fixed;opacity:0;';
+      support.append(field);
+      field.select();
+      const copied = document.execCommand('copy');
+      field.remove();
+      supportCopy.focus();
+      return copied;
+    };
+    supportCopy.addEventListener('click', async () => {
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(accountNumber);
+        copied = true;
+      } catch {
+        copied = copyFallback();
+      }
+      clearTimeout(copyTimer);
+      supportCopy.textContent = copied ? 'Đã chép' : 'Thử lại';
+      supportStatus.textContent = copied ? 'Đã sao chép số tài khoản' : 'Không sao chép được số tài khoản';
+      copyTimer = setTimeout(resetCopy, 2000);
     });
   </script>
   <script src="../paper-shaders.js"></script>

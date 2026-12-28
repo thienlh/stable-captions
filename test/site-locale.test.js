@@ -80,3 +80,18 @@ test('English page links to Vietnamese, and Vietnamese page links back to Englis
   assert.match(viDemo, /'Frosted'/);
   assert.doesNotMatch(viDemo, /Hồi đại học/);
 });
+
+test('Vietnamese page opens a self-hosted VietQR support popup, English keeps Ko-fi', () => {
+  assert.match(english, /<a class="tip-btn" href="https:\/\/ko-fi\.com\/stablecaptions">/);
+  assert.doesNotMatch(vietnamese, /ko-fi\.com/i);
+  assert.doesNotMatch(viDemo, /ko-fi\.com/i);
+  assert.match(vietnamese, /<button class="tip-btn" type="button" aria-haspopup="dialog" aria-controls="support">/);
+  assert.match(vietnamese, /<dialog class="support" id="support"/);
+  assert.match(vietnamese, /<img class="support-qr" src="support-qr\.svg"/);
+  assert.match(vietnamese, /\.support h2 \{[^}]*font-family: "Noticia Text"/);
+  for (const text of ['MB Bank', 'LE HUNG THIEN', '99909031994', 'class="support-copy"']) {
+    assert.ok(vietnamese.includes(text), text);
+  }
+  const qr = fs.readFileSync(path.join(__dirname, '../site/vi/support-qr.svg'), 'utf8');
+  assert.ok(qr.includes('00020101021138550010A000000727012500069704220111999090319940208QRIBFTTA53037045802VN63048d08'));
+});
