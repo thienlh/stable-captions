@@ -10,6 +10,11 @@
   const MAX_TAG_WORDS = 6;
   const PAUSE_MS = 600;
 
+  /**
+   * Approximate spoken duration from letter/digit count, clamped to 200–550 ms.
+   * Word onset gaps minus this estimate reveal pauses that ASR can hide by
+   * stretching the previous word's endMs across the following silence.
+   */
   function estimatedSpokenMs(text) {
     if (!text) return 200;
     const s = typeof text === 'string' ? text : String(text);
