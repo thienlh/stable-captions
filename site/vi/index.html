@@ -9,6 +9,7 @@
 <link rel="canonical" href="https://stable.monster/vi/">
 <link rel="alternate" hreflang="en" href="https://stable.monster/">
 <link rel="alternate" hreflang="vi" href="https://stable.monster/vi/">
+<link rel="alternate" hreflang="zh-Hans" href="https://stable.monster/zh/">
 <link rel="alternate" hreflang="x-default" href="https://stable.monster/">
 <script src="../locale.js"></script>
 <link rel="icon" href="../icon.png" type="image/png">
@@ -81,6 +82,12 @@
     font-style: italic;
     font-display: swap;
   }
+  @font-face {
+    font-family: "Noto Sans SC";
+    src: url("../fonts/NotoSansSC-Regular.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+  }
   :root {
     --navy: #1a2744;
     --paper: #fbfaf8;
@@ -149,6 +156,11 @@
     align-items: center;
     gap: var(--action-spacing);
   }
+  .langs {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
   .lang {
     font-size: 14px;
     line-height: 18px;
@@ -156,6 +168,7 @@
     text-decoration: none;
     white-space: nowrap;
   }
+  .lang[lang="zh-Hans"] { font-family: "Noto Sans SC", sans-serif; }
   .lang:hover { color: #fff; }
   .for {
     font-size: 14px;
@@ -784,7 +797,7 @@
     .lockup { font-size: 24px; }
     /* Language beside the logo, then the support and install buttons on their own row. */
     .nav-end { display: contents; --action-spacing: 12px; }
-    .lang { margin-left: auto; }
+    .langs { margin-left: auto; }
     header::before { content: ""; order: 1; flex-basis: 100%; margin-top: -18px; }
     .tip-btn, .install-split { order: 2; }
     .tip-btn { margin-left: auto; }
@@ -819,7 +832,10 @@
         <span class="for">cho YouTube</span>
       </div>
       <div class="nav-end">
-        <a class="lang" href="/" hreflang="en" lang="en">English</a>
+        <span class="langs">
+          <a class="lang" href="/" hreflang="en" lang="en">English</a>
+          <a class="lang" href="/zh/" hreflang="zh-Hans" lang="zh-Hans">简体中文</a>
+        </span>
         <button class="tip-btn" type="button" aria-haspopup="dialog" aria-controls="support"><svg class="buck" viewBox="0 0 80 84" aria-hidden="true"><g fill="currentColor"><rect x="14" y="10" width="24" height="6.8" rx="3.4"/><rect x="23" y="19" width="15" height="6.5" rx="3.25"/><rect x="27" y="10" width="10.6" height="28" rx="1.5"/><rect x="9.5" y="50" width="25" height="7" rx="3.5"/><path d="M63.49 59.37A18.6 18.6 0 1 1 63.49 44.23" fill="none" stroke="currentColor" stroke-width="13" stroke-linecap="round"/></g></svg>Ủng hộ tác giả</button>
         <div class="install-split">
           <a class="install" href="https://chromewebstore.google.com/detail/stable-captions/pnbjnjdceehalphkhaibplklhjoboodd"><span class="label">Thêm vào Chrome</span><span class="sticker">miễn phí!</span></a>

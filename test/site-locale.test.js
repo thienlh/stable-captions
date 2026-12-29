@@ -8,6 +8,8 @@ const source = fs.readFileSync(path.join(__dirname, '../site/locale.js'), 'utf8'
 const english = fs.readFileSync(path.join(__dirname, '../site/index.html'), 'utf8');
 const vietnamese = fs.readFileSync(path.join(__dirname, '../site/vi/index.html'), 'utf8');
 const viDemo = fs.readFileSync(path.join(__dirname, '../site/vi/demo.js'), 'utf8');
+const chinese = fs.readFileSync(path.join(__dirname, '../site/zh/index.html'), 'utf8');
+const zhDemo = fs.readFileSync(path.join(__dirname, '../site/zh/demo.js'), 'utf8');
 
 function runLocale({ pathname = '/', languages = ['en-US'], language = 'en-US', stored = null } = {}) {
   const store = new Map();
@@ -40,7 +42,7 @@ function runLocale({ pathname = '/', languages = ['en-US'], language = 'en-US', 
   return { replaced, store, api: sandbox.StableCaptionsLocale, links };
 }
 
-test('English stays the default when the browser is not Vietnamese', () => {
+test('English stays the default when the browser is not Vietnamese or Chinese', () => {
   const result = runLocale({ languages: ['en-US', 'fr'] });
   assert.equal(result.replaced, null);
   assert.equal(result.api.preferredLocale(), 'en');
@@ -52,23 +54,48 @@ test('a Vietnamese browser language opens the Vietnamese page from the English U
   assert.equal(runLocale({ pathname: '/index.html', languages: ['vi'] }).replaced, '/vi/');
 });
 
+test('a Chinese browser language opens the Chinese page from the English URL', () => {
+  assert.equal(runLocale({ languages: ['zh-CN', 'en'] }).replaced, '/zh/');
+  assert.equal(runLocale({ languages: [], language: 'zh-Hans' }).replaced, '/zh/');
+  assert.equal(runLocale({ pathname: '/index.html', languages: ['zh'] }).replaced, '/zh/');
+});
+
+test('a Vietnamese browser still goes to Vietnamese when Chinese is also listed', () => {
+  assert.equal(runLocale({ languages: ['vi-VN', 'zh-CN'] }).replaced, '/vi/');
+});
+
 test('a saved manual choice wins over the browser language', () => {
   assert.equal(runLocale({ languages: ['vi-VN'], stored: 'en' }).replaced, null);
   assert.equal(runLocale({ languages: ['en-US'], stored: 'vi' }).replaced, '/vi/');
+  assert.equal(runLocale({ languages: ['zh-CN'], stored: 'en' }).replaced, null);
+  assert.equal(runLocale({ languages: ['en-US'], stored: 'zh' }).replaced, '/zh/');
+  assert.equal(runLocale({ languages: ['zh-CN'], stored: 'vi' }).replaced, '/vi/');
 });
 
-test('a direct visit to the Vietnamese page is not redirected away', () => {
+test('a direct visit to the Vietnamese or Chinese page is not redirected away', () => {
   assert.equal(runLocale({ pathname: '/vi/', languages: ['en-US'] }).replaced, null);
   assert.equal(runLocale({ pathname: '/vi/', languages: ['vi'], stored: 'en' }).replaced, null);
+  assert.equal(runLocale({ pathname: '/zh/', languages: ['en-US'] }).replaced, null);
+  assert.equal(runLocale({ pathname: '/zh/', languages: ['zh-CN'], stored: 'en' }).replaced, null);
 });
 
-test('English page links to Vietnamese, and Vietnamese page links back to English', () => {
+test('each page links to the other languages and declares Chinese hreflang', () => {
   assert.match(english, /<html lang="en">/);
+  assert.match(english, /hreflang="zh-Hans" href="https:\/\/stable\.monster\/zh\/"/);
+  assert.match(english, /<a class="lang" href="\/zh\/" hreflang="zh-Hans" lang="zh-Hans">简体中文<\/a>/);
   assert.match(english, /<a class="lang" href="\/vi\/" hreflang="vi" lang="vi">Tiếng Việt<\/a>/);
   assert.match(english, /<script src="locale\.js"><\/script>/);
   assert.match(vietnamese, /<html lang="vi">/);
+  assert.match(vietnamese, /hreflang="zh-Hans" href="https:\/\/stable\.monster\/zh\/"/);
   assert.match(vietnamese, /<a class="lang" href="\/" hreflang="en" lang="en">English<\/a>/);
+  assert.match(vietnamese, /<a class="lang" href="\/zh\/" hreflang="zh-Hans" lang="zh-Hans">简体中文<\/a>/);
   assert.match(vietnamese, /<script src="\.\.\/locale\.js"><\/script>/);
+  assert.match(chinese, /<html lang="zh-Hans">/);
+  assert.match(chinese, /<link rel="canonical" href="https:\/\/stable\.monster\/zh\/">/);
+  assert.match(chinese, /hreflang="zh-Hans" href="https:\/\/stable\.monster\/zh\/"/);
+  assert.match(chinese, /<a class="lang" href="\/" hreflang="en" lang="en">English<\/a>/);
+  assert.match(chinese, /<a class="lang" href="\/vi\/" hreflang="vi" lang="vi">Tiếng Việt<\/a>/);
+  assert.match(chinese, /<script src="\.\.\/locale\.js"><\/script>/);
   assert.match(vietnamese, /Ủng hộ tác giả/);
   assert.doesNotMatch(vietnamese, /BuckMe<\/a>/);
   assert.match(vietnamese, /<h1>Phụ đề<em>đứng yên\.<\/em><\/h1>/);
@@ -79,6 +106,35 @@ test('English page links to Vietnamese, and Vietnamese page links back to Englis
   assert.match(viDemo, /Kiểu: Short/);
   assert.match(viDemo, /'Frosted'/);
   assert.doesNotMatch(viDemo, /Hồi đại học/);
+});
+
+test('Chinese page uses the approved copy, fonts, and hides support', () => {
+  assert.match(chinese, /<h1>字幕<span>停住不动。<\/span><\/h1>/);
+  assert.match(chinese, /font-style: normal/);
+  assert.match(chinese, /LXGWWenKai-Regular\.woff2/);
+  assert.match(chinese, /NotoSansSC-Regular\.woff2/);
+  assert.match(chinese, /font-family: "LXGW WenKai"/);
+  assert.match(chinese, /font-family: "Noto Sans SC"/);
+  assert.doesNotMatch(chinese, /fonts\.googleapis\.com|fonts\.gstatic\.com|\.ttf/);
+  assert.doesNotMatch(chinese, /class="tip-btn"|ko-fi\.com|BuckMe|支持作者/);
+  assert.match(chinese, /添加至 Chrome/);
+  assert.match(chinese, /最多六个词，整段出现。/);
+  assert.match(zhDemo, /college,/);
+  assert.match(zhDemo, /样式：Short/);
+  assert.match(zhDemo, /'Frosted'/);
+  assert.doesNotMatch(zhDemo, /大学的时候/);
+  for (const file of [
+    'fonts/LXGWWenKai-Regular.woff2',
+    'fonts/NotoSansSC-Regular.woff2',
+    'fonts/NotoSansSC-Medium.woff2',
+    'fonts/NotoSansSC-SemiBold.woff2',
+    'fonts/NotoSansSC-Bold.woff2',
+    'fonts/NotoSansSC-ExtraBold.woff2',
+    'fonts/LXGWWenKai-OFL.txt',
+    'fonts/NotoSansSC-OFL.txt',
+  ]) {
+    assert.ok(fs.existsSync(path.join(__dirname, '..', file)), file);
+  }
 });
 
 test('Vietnamese page opens a self-hosted VietQR support popup, English keeps Ko-fi', () => {
