@@ -8,10 +8,21 @@ const SKIP_ROOT = new Set([
   'safari', 'dist', 'node_modules', '_site', 'site',
   'test', 'playground', 'design', 'docs', 'scripts', 'package.json', 'README.md',
 ]);
-// Site-only font (site/index.html); the popup uses Caveat-Bold-picked.woff2.
+// Site-only fonts and licenses. The popup uses the other files in fonts/.
 const SKIP_FILES = new Set([
-  path.join(root, 'fonts', 'Caveat-Bold-new-free.woff2'),
-]);
+  'Caveat-Bold-new-free.woff2',
+  'NoticiaText-Regular.woff2',
+  'NoticiaText-Italic.woff2',
+  'NoticiaText-LICENSE.txt',
+  'LXGWWenKai-Regular.woff2',
+  'LXGWWenKai-OFL.txt',
+  'NotoSansSC-Regular.woff2',
+  'NotoSansSC-Medium.woff2',
+  'NotoSansSC-SemiBold.woff2',
+  'NotoSansSC-Bold.woff2',
+  'NotoSansSC-ExtraBold.woff2',
+  'NotoSansSC-OFL.txt',
+].map((name) => path.join(root, 'fonts', name)));
 
 // exclude: extra files (relative to the repo root) this build leaves out.
 function stageExtension({ target, transformManifest, exclude = [] }) {

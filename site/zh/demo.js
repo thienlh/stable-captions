@@ -366,7 +366,7 @@
     state[key] = levels[(index + 1) % levels.length];
     apply();
     const name = short ? '背景' : '磨砂面板';
-    indicate('window', 'W', `${name}: ${windowText(state[key])}`);
+    indicate('window', 'W', `${name}：${windowText(state[key])}`);
   };
 
   const onDemoKey = (e) => {

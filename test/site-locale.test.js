@@ -65,6 +65,12 @@ test('a Vietnamese browser still goes to Vietnamese when Chinese is also listed'
   assert.equal(runLocale({ languages: ['vi-VN', 'zh-CN'] }).replaced, '/vi/');
 });
 
+test('the first Vietnamese or Chinese browser language wins', () => {
+  assert.equal(runLocale({ languages: ['zh-CN', 'vi-VN'] }).replaced, '/zh/');
+  assert.equal(runLocale({ languages: ['en-US', 'zh-CN', 'vi-VN'] }).replaced, '/zh/');
+  assert.equal(runLocale({ languages: ['en-US', 'vi-VN', 'zh-CN'] }).replaced, '/vi/');
+});
+
 test('a saved manual choice wins over the browser language', () => {
   assert.equal(runLocale({ languages: ['vi-VN'], stored: 'en' }).replaced, null);
   assert.equal(runLocale({ languages: ['en-US'], stored: 'vi' }).replaced, '/vi/');
@@ -88,7 +94,7 @@ test('each page uses one language dropdown and declares Chinese hreflang', () =>
   ];
   for (const [html, current] of [[english, 'English'], [vietnamese, 'Tiếng Việt'], [chinese, '简体中文']]) {
     assert.match(html, /<details class="lang-switch">/);
-    assert.match(html, new RegExp(`<summary aria-label="[^"]+">${current}</summary>`));
+    assert.match(html, new RegExp(`<summary aria-label="[^"]*${current}">${current}</summary>`));
     for (const option of options) assert.ok(html.includes(option), option);
     assert.match(html, /aria-current="page"/);
     assert.doesNotMatch(html, /class="langs"/);
@@ -160,4 +166,107 @@ test('Vietnamese page opens a self-hosted VietQR support popup, English keeps Ko
   }
   const qr = fs.readFileSync(path.join(__dirname, '../site/vi/support-qr.svg'), 'utf8');
   assert.ok(qr.includes('00020101021138550010A000000727012500069704220111999090319940208QRIBFTTA53037045802VN63048d08'));
+});
+
+function runSwitch() {
+  const store = new Map();
+  const links = ['en', 'vi', 'zh-Hans'].map((hreflang) => {
+    const link = {
+      hreflang,
+      getAttribute(name) { return name === 'hreflang' ? hreflang : null; },
+      addEventListener(type, listener) {
+        assert.equal(type, 'click');
+        this.click = listener;
+      },
+    };
+    return link;
+  });
+  const summary = { focused: false, focus() { this.focused = true; } };
+  const menu = {
+    open: true,
+    contains(target) { return target === summary || links.includes(target); },
+    querySelector(selector) {
+      assert.equal(selector, 'summary');
+      return summary;
+    },
+    addEventListener(type, listener) {
+      assert.equal(type, 'keydown');
+      this.keydown = listener;
+    },
+  };
+  let outsideClick = null;
+  const sandbox = {
+    navigator: { languages: ['en-US'], language: 'en-US' },
+    location: { pathname: '/', search: '', hash: '', replace() {} },
+    localStorage: {
+      getItem(key) { return store.has(key) ? store.get(key) : null; },
+      setItem(key, value) { store.set(key, String(value)); },
+    },
+    document: {
+      readyState: 'complete',
+      querySelectorAll(selector) {
+        assert.equal(selector, 'a.lang');
+        return links;
+      },
+      querySelector(selector) {
+        assert.equal(selector, 'details.lang-switch');
+        return menu;
+      },
+      addEventListener(type, listener) {
+        assert.equal(type, 'click');
+        outsideClick = listener;
+      },
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(source, sandbox);
+  return { store, links, menu, summary, outsideClick: (target) => outsideClick({ target }) };
+}
+
+test('choosing a language saves the matching locale, including Chinese', () => {
+  const ui = runSwitch();
+  ui.links[2].click();
+  assert.equal(ui.store.get('stable-captions-locale'), 'zh');
+  ui.links[1].click();
+  assert.equal(ui.store.get('stable-captions-locale'), 'vi');
+  ui.links[0].click();
+  assert.equal(ui.store.get('stable-captions-locale'), 'en');
+});
+
+test('the language dropdown closes on an outside click or Escape', () => {
+  const ui = runSwitch();
+  ui.outsideClick(ui.links[0]);
+  assert.equal(ui.menu.open, true);
+  ui.outsideClick({});
+  assert.equal(ui.menu.open, false);
+
+  ui.menu.open = true;
+  ui.menu.keydown({ key: 'Enter' });
+  assert.equal(ui.menu.open, true);
+  ui.menu.keydown({ key: 'Escape' });
+  assert.equal(ui.menu.open, false);
+  assert.equal(ui.summary.focused, true);
+});
+
+test('site-only Chinese and Vietnamese fonts stay out of the extension package', () => {
+  const stage = fs.readFileSync(path.join(__dirname, '../scripts/stage-extension.js'), 'utf8');
+  const pkg = fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8');
+  for (const file of [
+    'fonts/NoticiaText-Regular.woff2',
+    'fonts/NoticiaText-Italic.woff2',
+    'fonts/NoticiaText-LICENSE.txt',
+    'fonts/LXGWWenKai-Regular.woff2',
+    'fonts/LXGWWenKai-OFL.txt',
+    'fonts/NotoSansSC-Regular.woff2',
+    'fonts/NotoSansSC-Medium.woff2',
+    'fonts/NotoSansSC-SemiBold.woff2',
+    'fonts/NotoSansSC-Bold.woff2',
+    'fonts/NotoSansSC-ExtraBold.woff2',
+    'fonts/NotoSansSC-OFL.txt',
+  ]) {
+    assert.ok(stage.includes(path.basename(file)), file);
+    assert.ok(pkg.includes(file), file);
+  }
+  assert.match(zhDemo, /`\$\{name\}：\$\{windowText\(state\[key\]\)\}`/);
+  assert.match(chinese, /Tim Urban · TED<\/a>。视频默认静音。/);
 });

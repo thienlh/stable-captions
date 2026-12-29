@@ -40,8 +40,11 @@
   const preferredLocale = () => {
     const saved = readChoice();
     if (saved) return saved;
-    if (browserWantsVietnamese()) return 'vi';
-    if (browserWantsChinese()) return 'zh';
+    // navigator.languages is ordered. The first Vietnamese or Chinese tag wins.
+    for (const tag of browserLanguages()) {
+      const prefix = languagePrefix(tag);
+      if (prefix === 'vi' || prefix === 'zh') return prefix;
+    }
     return 'en';
   };
 
