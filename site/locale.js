@@ -83,6 +83,16 @@
     document.querySelectorAll('a.lang').forEach((link) => {
       link.addEventListener('click', () => saveChoice(localeFromLink(link)));
     });
+    const menu = document.querySelector('details.lang-switch');
+    if (!menu) return;
+    document.addEventListener('click', (event) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+    menu.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !menu.open) return;
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    });
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindSwitch);

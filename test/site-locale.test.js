@@ -34,6 +34,7 @@ function runLocale({ pathname = '/', languages = ['en-US'], language = 'en-US', 
         assert.equal(selector, 'a.lang');
         return links;
       },
+      querySelector() { return null; },
       addEventListener() {},
     },
   };
@@ -79,22 +80,31 @@ test('a direct visit to the Vietnamese or Chinese page is not redirected away', 
   assert.equal(runLocale({ pathname: '/zh/', languages: ['zh-CN'], stored: 'en' }).replaced, null);
 });
 
-test('each page links to the other languages and declares Chinese hreflang', () => {
+test('each page uses one language dropdown and declares Chinese hreflang', () => {
+  const options = [
+    '<a class="lang" href="/" hreflang="en" lang="en"',
+    '<a class="lang" href="/vi/" hreflang="vi" lang="vi"',
+    '<a class="lang" href="/zh/" hreflang="zh-Hans" lang="zh-Hans"',
+  ];
+  for (const [html, current] of [[english, 'English'], [vietnamese, 'Tiếng Việt'], [chinese, '简体中文']]) {
+    assert.match(html, /<details class="lang-switch">/);
+    assert.match(html, new RegExp(`<summary aria-label="[^"]+">${current}</summary>`));
+    for (const option of options) assert.ok(html.includes(option), option);
+    assert.match(html, /aria-current="page"/);
+    assert.doesNotMatch(html, /class="langs"/);
+  }
   assert.match(english, /<html lang="en">/);
   assert.match(english, /hreflang="zh-Hans" href="https:\/\/stable\.monster\/zh\/"/);
-  assert.match(english, /<a class="lang" href="\/zh\/" hreflang="zh-Hans" lang="zh-Hans">简体中文<\/a>/);
-  assert.match(english, /<a class="lang" href="\/vi\/" hreflang="vi" lang="vi">Tiếng Việt<\/a>/);
+  assert.match(english, /<a class="lang" href="\/" hreflang="en" lang="en" aria-current="page">English<\/a>/);
   assert.match(english, /<script src="locale\.js"><\/script>/);
   assert.match(vietnamese, /<html lang="vi">/);
   assert.match(vietnamese, /hreflang="zh-Hans" href="https:\/\/stable\.monster\/zh\/"/);
-  assert.match(vietnamese, /<a class="lang" href="\/" hreflang="en" lang="en">English<\/a>/);
-  assert.match(vietnamese, /<a class="lang" href="\/zh\/" hreflang="zh-Hans" lang="zh-Hans">简体中文<\/a>/);
+  assert.match(vietnamese, /<a class="lang" href="\/vi\/" hreflang="vi" lang="vi" aria-current="page">Tiếng Việt<\/a>/);
   assert.match(vietnamese, /<script src="\.\.\/locale\.js"><\/script>/);
   assert.match(chinese, /<html lang="zh-Hans">/);
   assert.match(chinese, /<link rel="canonical" href="https:\/\/stable\.monster\/zh\/">/);
   assert.match(chinese, /hreflang="zh-Hans" href="https:\/\/stable\.monster\/zh\/"/);
-  assert.match(chinese, /<a class="lang" href="\/" hreflang="en" lang="en">English<\/a>/);
-  assert.match(chinese, /<a class="lang" href="\/vi\/" hreflang="vi" lang="vi">Tiếng Việt<\/a>/);
+  assert.match(chinese, /<a class="lang" href="\/zh\/" hreflang="zh-Hans" lang="zh-Hans" aria-current="page">简体中文<\/a>/);
   assert.match(chinese, /<script src="\.\.\/locale\.js"><\/script>/);
   assert.match(vietnamese, /Ủng hộ tác giả/);
   assert.doesNotMatch(vietnamese, /BuckMe<\/a>/);
