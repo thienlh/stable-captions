@@ -316,7 +316,36 @@ test('capitalizes after paused sound tags without inventing capitals from silenc
   const cleaner = new Disfluency();
   const musicWords = cleaner.clean(parser.parseWords(clips.music, { asr: true }), { language: 'en' });
   const musicNorm = normalizer.normalize(musicWords, { language: 'en' }).map((w) => w.text).join(' ');
-  assert.match(musicNorm, /I went ♪ over to his big table/);
+  assert.match(musicNorm, /I went over to his big table/);
+
+  // Integrated cleaner -> normalizer: a paused sound tag dropped by Disfluency.clean
+  // still capitalizes the next word, while plain silence without a tag does not.
+  const cleanedPausedTag = cleaner.clean([
+    { text: 'please', startMs: 0, endMs: 300 },
+    { text: 'welcome', startMs: 300, endMs: 600 },
+    { text: 'everybody', startMs: 600, endMs: 1000 },
+    { text: '[Applause]', startMs: 1200, endMs: 4500 },
+    { text: 'hello', startMs: 4500, endMs: 4800 },
+    { text: 'there', startMs: 4800, endMs: 5100 },
+    { text: 'because', startMs: 6600, endMs: 6900 }, // 1.5s plain silence stays lowercase
+  ], { language: 'en', auto: true });
+  assert.equal(
+    normalizer.normalize(cleanedPausedTag, { language: 'en' }).map((w) => w.text).join(' '),
+    'Please welcome everybody Hello there because'
+  );
+
+  // Even when a filler right after the dropped tag is also removed, the boundary survives.
+  const cleanedTagAndFiller = cleaner.clean([
+    { text: 'please', startMs: 0, endMs: 300 },
+    { text: 'everybody', startMs: 300, endMs: 1000 },
+    { text: '[Applause]', startMs: 1200, endMs: 4200 },
+    { text: 'um', startMs: 4200, endMs: 4500 },
+    { text: 'hello', startMs: 4500, endMs: 4800 },
+  ], { language: 'en', auto: true });
+  assert.equal(
+    normalizer.normalize(cleanedTagAndFiller, { language: 'en' }).map((w) => w.text).join(' '),
+    'Please everybody Hello'
+  );
 });
 
 test('auto-translated tracks ignore synthetic word-onset spans when repairing mid-sentence capitals', () => {

@@ -41,7 +41,7 @@ remove the flowing-text distraction.
 - `src/core/json3-parser.js` — JSON3 → stable cues (rollup + streaming paths)
 - `src/core/cue-lookup.js` — binary-search `cueAtTime`
 - `src/core/chunker.js` — timed words → short chunks (batch + live)
-- `src/core/disfluency.js` — cleans hesitation sounds and unfinished restarts, formats sound tags, and repairs punctuation and timing
+- `src/core/disfluency.js` — cleans hesitation sounds and unfinished restarts, drops sound tags, and repairs punctuation and timing
 - `src/core/caption-normalizer.js` — normalizes erratic ALL-CAPS bursts, sentence-start casing, and malformed punctuation on auto-generated and auto-translated tracks
 - `src/content/timedtext-tap.js` — captures the player's caption response
 - `src/content/live-source.js` — caption DOM → new words → live chunks
@@ -116,25 +116,20 @@ The cleaner also recognizes unfinished phrases up to four words long, such as
 Matching stops at sentence ends, speaker changes, caption cues and pauses.
 Punctuation, opening quotes and capitals move onto neighbouring words. Short
 hesitations can extend the previous word, but new sentences, speaker turns and long pauses
-do not. In normal Clean verbatim, YouTube's `>>` speaker markers stay visible beside the
-next surviving word (except on Glass lens, which signals speaker turns with reflected light).
+do not.
 
-YouTube's `[Music]` tags (`[Musik]`, `[âm nhạc]`, …) become a standalone ♪ chunk, merged when
-adjacent, including brief music cues. On auto-generated and auto-translated tracks, an isolated
-`Heat.` or `Foreign` guess is treated the same way: YouTube's English speech recognition writes
-those one-word sentences over music and noise. A real phrase such as `turn up the heat` stays.
-Other tags like `[Applause]` and `[Laughter]` stay whole in their own chunk (while `[ __ ]` stays inline). In live mode cleaning works per chunk,
-so repeats spanning two chunks remain; an entirely removed chunk clears the previous caption.
+Every sound tag YouTube's auto-captions insert (`[Applause]`, `[Laughter]`, `[Music]`,
+`[Musik]`, `[âm nhạc]`, `[snorts]`, …, up to six words) is dropped so only speech is left.
+A tag's sentence stop stays on the word before it, and its time is left as a gap (the
+pause is real). `[ __ ]`, YouTube's bleeped swear word, is kept. On auto-generated and
+auto-translated tracks, isolated `Heat.` or `Foreign` guesses (which YouTube's English
+speech recognition writes over music and noise) are dropped too, while real phrases such as
+`turn up the heat` stay. `>>` speaker markers are removed across all styles (speaker turns
+still begin new chunks and still shift Glass lens's reflected light). In live mode cleaning
+works per chunk, so repeats spanning two chunks remain; an entirely removed chunk clears the
+previous caption.
 
 On auto-generated (`kind=asr`) and auto-translated (`tlang`) tracks, Clean verbatim also calms broadcast-style ALL-CAPS bursts (restoring acronyms and recurring proper nouns from the rest of the video), repairs lowercase sentence starts (including after speaker turns and paused sound tags), cleans colliding punctuation, and fixes mid-sentence capitals added at auto-translate boundaries (leaving German nouns and manual tracks untouched).
-
-**Strict**, "squeaky clean" (popup: the sparkly aqua dot beside the clean verbatim switch; the mint one is the default level) goes further: every sound tag
-YouTube's auto-captions insert (`[Applause]`, `[Laughter]`, `[Music]`, `[snorts]`, …, up to six
-words) is dropped, so only speech is left; no ♪ either, isolated `Heat.` / `Foreign` guesses
-are dropped with them, and `>>` speaker markers are removed
-across all styles (speaker turns still begin new chunks and still shift Glass lens's reflected
-light). A tag's sentence stop stays on the word before it, and its time is left as a gap (the
-pause is real). `[ __ ]`, YouTube's bleeped swear word, is kept.
 
 ## Popup
 
@@ -160,7 +155,7 @@ Same keys as YouTube's own captions:
 | `w` | Cycle background: frosted panel Glass lens → Clear → Light → Medium → Dark → Solid; Short box Off → 25–100% |
 | `h` | Word highlight on/off — off shows each caption plainly, without marking the spoken word |
 | `Alt+C` / `⌥C` | Switch style: Frosted ↔ Short |
-| `Shift+C` | Clean verbatim on/off — hide fillers and false starts |
+| `Shift+C` | Clean verbatim on/off — hide fillers, false starts, sound tags and `>>` |
 | `Shift+L` | Toggle between the video's original captions and your preferred language |
 | `Shift+K` / `Shift+J` | Move the captions up (`K`) or down (`J`), vim-style, e.g. off subtitles burned into the video. Applies to the current video only and is never saved; the next video starts at the default position |
 

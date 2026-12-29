@@ -216,7 +216,7 @@
           if (style === 'tiktok') this.overlay.armIntro?.();
           else this.overlay.clearIntro?.();
         }
-        if (styleChanged || changed('data-ytsc-clean') || changed('data-ytsc-clean-strict')) this.rechunk();
+        if (styleChanged || changed('data-ytsc-clean')) this.rechunk();
         if (changed('data-ytsc-dual-tray') || changed('data-ytsc-learned-language')) {
           this.invalidateSecondaryPlan();
           this.renderNow();
@@ -225,7 +225,7 @@
       }).observe(document.documentElement, {
         attributes: true,
         attributeFilter: [
-          'data-ytsc-enabled', 'data-ytsc-clean', 'data-ytsc-clean-strict',
+          'data-ytsc-enabled', 'data-ytsc-clean',
           'data-ytsc-style', 'data-ytsc-dual-tray', 'data-ytsc-learned-language',
         ],
       });
@@ -521,15 +521,10 @@
       return globalThis.document?.documentElement?.dataset?.ytscClean === 'true';
     }
 
-    strictCleanEnabled() {
-      return this.cleanEnabled() && globalThis.document?.documentElement?.dataset?.ytscCleanStrict === 'true';
-    }
-
-    /** Options for Disfluency.clean: strict also drops "[Applause]"-style sound tags. */
+    /** Options for Disfluency.clean. */
     cleanOptions(language = this.activeCaptionLanguage, url = this.loadedUrl) {
       const { TrackProvider } = globalThis.YTSC;
       return {
-        strict: globalThis.document?.documentElement?.dataset?.ytscCleanStrict === 'true',
         language,
         auto: Boolean(TrackProvider?.isAutoCaptionUrl?.(url)),
       };
@@ -606,7 +601,7 @@
       const { TrackProvider } = globalThis.YTSC;
       const language = TrackProvider?.languageFromUrl(url) || '';
       const translated = Boolean(TrackProvider?.isAutoTranslatedUrl?.(url));
-      const speakerMarkers = !this.strictCleanEnabled();
+      const speakerMarkers = !this.cleanEnabled();
       if (this.cleanEnabled()) {
         words = this.disfluency.clean(words, this.cleanOptions(language, url));
         if (TrackProvider.isAutoCaptionUrl(url)) {
@@ -623,10 +618,10 @@
     }
 
     rechunk() {
-      this.live?.chunker.setSpeakerMarkers?.(!this.strictCleanEnabled());
+      this.live?.chunker.setSpeakerMarkers?.(!this.cleanEnabled());
       if (!this.words.length) return;
       const sourceWords = typeof this.words.toArray === 'function' ? this.words.toArray() : this.words;
-      const speakerMarkers = !this.strictCleanEnabled();
+      const speakerMarkers = !this.cleanEnabled();
       const chunks = this.buildChunks(sourceWords);
       this.lookup.reset?.();
       this._sentence = null;
@@ -826,7 +821,7 @@
       if (videoId && videoId !== this.videoId) this.overlay.armIntro?.();
       // Drop the previous timeline before building the new chunks to lower peak heap.
       this.stop();
-      const speakerMarkers = !this.strictCleanEnabled();
+      const speakerMarkers = !this.cleanEnabled();
       const chunks = this.buildChunks(rawWords, url);
       const packedCues = chunks.length && CompactCues
         ? CompactCues.from(chunks, rawWords, CompactWords && packedWords instanceof CompactWords ? packedWords : null, { speakerMarkers })
@@ -1250,14 +1245,16 @@
       this.observeCcButton();
       this.log('[ytsc] live mode: stabilizing native captions (enable CC in player)');
       let previousWord = null;
+      let pendingDroppedTag = false;
       this.live = new DomSource({
         chunker: new NS.LiveChunker({
           style: document.documentElement.dataset.ytscStyle,
-          speakerMarkers: !this.strictCleanEnabled(),
+          speakerMarkers: !this.cleanEnabled(),
         }),
         onChunk: (chunk) => {
           if (!this.captionsEnabled()) {
             previousWord = null;
+            pendingDroppedTag = false;
             this.hideLiveChunk();
             return;
           }
@@ -1269,11 +1266,19 @@
             const selection = this.liveCaptionSelection();
             const liveAuto = this.isAutoCaptionSelection(selection);
             const opts = { ...this.cleanOptions(), auto: liveAuto };
-            let words = this.disfluency.clean(chunk.words, { ...opts, previousWord: preceding });
+            let words = this.disfluency.clean(chunk.words, {
+              ...opts,
+              previousWord: preceding,
+              leadingTag: pendingDroppedTag,
+            });
+            const endedWithTag = Boolean(this.disfluency.constructor._trailingTag?.has(words));
             if (!words.length) {
+              pendingDroppedTag = pendingDroppedTag || endedWithTag;
+              previousWord = preceding;
               this.hideLiveChunk();
               return;
             }
+            pendingDroppedTag = endedWithTag;
             if (liveAuto) {
               words = this.normalizer.normalize(words, {
                 language: this.activeCaptionLanguage,
@@ -1282,7 +1287,9 @@
               });
             }
             previousWord = words.at(-1);
-            chunk = { ...chunk, words, text: NS.TextUtils.captionText(words, { speakerMarkers: !opts.strict }) };
+            chunk = { ...chunk, words, text: NS.TextUtils.captionText(words, { speakerMarkers: false }) };
+          } else {
+            pendingDroppedTag = false;
           }
           this.overlay.render(chunk);
           clearTimeout(this.liveHold);

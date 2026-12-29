@@ -186,7 +186,7 @@ test('emoji keep their full sequences and the surrounding word timing', () => {
   overlay.destroy();
 });
 
-test('strict cleaning removes >> speaker markers across all styles while preserving speaker turns', () => {
+test('clean verbatim removes >> speaker markers across all styles while preserving speaker turns', () => {
   const { Json3Parser } = require('../src/core/json3-parser.js');
   const { Disfluency } = require('../src/core/disfluency.js');
   const { CaptionChunker } = require('../src/core/chunker.js');
@@ -195,13 +195,11 @@ test('strict cleaning removes >> speaker markers across all styles while preserv
     { tStartMs: 1000, dDurationMs: 1000, segs: [{ utf8: '>> something', isSpeakerChange: 1 }] },
   ] };
   const words = new Json3Parser().parseWords(payload, { asr: true });
-  const cleaned = new Disfluency().clean(words, { strict: true });
+  const cleaned = new Disfluency().clean(words);
   const prevClean = root.dataset.ytscClean;
-  const prevStrict = root.dataset.ytscCleanStrict;
   const prevStyle = root.dataset.ytscStyle;
   try {
     root.dataset.ytscClean = 'true';
-    root.dataset.ytscCleanStrict = 'true';
     for (const style of ['frosted', 'tiktok', 'boring']) {
       root.dataset.ytscStyle = style;
       const overlay = new CaptionOverlay();
@@ -213,7 +211,7 @@ test('strict cleaning removes >> speaker markers across all styles while preserv
         assert.equal(chunks[0].speakerTurn, 0);
         overlay.render(chunks[0], chunks[0].startMs);
         assert.equal(overlay.el.textContent, 'something');
-        assert.equal(overlay.textEl.children.length, 1, 'no .ytsc-speaker span rendered in strict mode');
+        assert.equal(overlay.textEl.children.length, 1, 'no .ytsc-speaker span rendered in clean verbatim');
         assert.equal(overlay.spans.length, 1);
         assert.equal(overlay.spans[0].textContent, 'something');
         assert.ok(overlay.spans[0].classList.contains('ytsc-active'));
@@ -222,7 +220,7 @@ test('strict cleaning removes >> speaker markers across all styles while preserv
       }
     }
 
-    // cleanStrict does nothing when clean verbatim is off: >> stays visible.
+    // With clean verbatim off, >> stays visible.
     root.dataset.ytscClean = 'false';
     const overlayOff = new CaptionOverlay();
     try {
@@ -235,15 +233,13 @@ test('strict cleaning removes >> speaker markers across all styles while preserv
     }
   } finally {
     if (prevClean === undefined) delete root.dataset.ytscClean; else root.dataset.ytscClean = prevClean;
-    if (prevStrict === undefined) delete root.dataset.ytscCleanStrict; else root.dataset.ytscCleanStrict = prevStrict;
     if (prevStyle === undefined) delete root.dataset.ytscStyle; else root.dataset.ytscStyle = prevStyle;
   }
 });
 
-test('toggling strict clean verbatim updates an active caption and preserves Glass lens speaker turns', () => {
+test('toggling clean verbatim updates an active caption and preserves Glass lens speaker turns', () => {
   const prevMO = globalThis.MutationObserver;
   const prevClean = root.dataset.ytscClean;
-  const prevStrict = root.dataset.ytscCleanStrict;
   let styleObserverCb = null;
   const observed = [];
   globalThis.MutationObserver = class {
@@ -262,8 +258,7 @@ test('toggling strict clean verbatim updates an active caption and preserves Gla
   globalThis.YTSC.LiquidGlass = FakeGlass;
   const overlay = new CaptionOverlay();
   try {
-    root.dataset.ytscClean = 'true';
-    root.dataset.ytscCleanStrict = 'false';
+    root.dataset.ytscClean = 'false';
     const chunk = {
       text: '>> hello world',
       speakerTurn: 1,
@@ -273,20 +268,20 @@ test('toggling strict clean verbatim updates an active caption and preserves Gla
       ],
     };
     overlay.render(chunk, 1500);
-    assert.ok(observed.some(([t, o]) => t === root && o.attributeFilter?.includes('data-ytsc-clean') && o.attributeFilter?.includes('data-ytsc-clean-strict')));
+    assert.ok(observed.some(([t, o]) => t === root && o.attributeFilter?.includes('data-ytsc-clean')));
     assert.equal(overlay.el.textContent, '>> hello world');
     assert.ok(overlay.spans[1].classList.contains('ytsc-active'));
     assert.deepEqual(calls.find(([c]) => c === 'speaker'), ['speaker', 1, true]);
 
-    // Turning strict on repaints without >>, keeps active word highlight, and does not replay setSpeaker.
+    // Turning clean verbatim on repaints without >>, keeps active word highlight, and does not replay setSpeaker.
     calls.length = 0;
-    root.dataset.ytscCleanStrict = 'true';
-    styleObserverCb([{ target: root, attributeName: 'data-ytsc-clean-strict' }]);
+    root.dataset.ytscClean = 'true';
+    styleObserverCb([{ target: root, attributeName: 'data-ytsc-clean' }]);
     assert.equal(overlay.el.textContent, 'hello world');
-    assert.ok(overlay.spans[1].classList.contains('ytsc-active'), 'active word highlight survives strict repaint');
-    assert.ok(!calls.some(([c]) => c === 'speaker'), 'strict repaint does not re-trigger speaker glint');
+    assert.ok(overlay.spans[1].classList.contains('ytsc-active'), 'active word highlight survives clean repaint');
+    assert.ok(!calls.some(([c]) => c === 'speaker'), 'clean repaint does not re-trigger speaker glint');
 
-    // A brand-new speaker chunk painted under strict mode omits >> yet still updates Glass lens speaker light.
+    // A brand-new speaker chunk painted under clean verbatim omits >> yet still updates Glass lens speaker light.
     calls.length = 0;
     overlay.render({
       text: 'next speaker',
@@ -308,31 +303,32 @@ test('toggling strict clean verbatim updates an active caption and preserves Gla
     delete globalThis.YTSC.LiquidGlass;
     globalThis.MutationObserver = prevMO;
     if (prevClean === undefined) delete root.dataset.ytscClean; else root.dataset.ytscClean = prevClean;
-    if (prevStrict === undefined) delete root.dataset.ytscCleanStrict; else root.dataset.ytscCleanStrict = prevStrict;
   }
 });
 
-test('brief music notes and their speaker markers remain visible in normal cleaning', () => {
+test('clean verbatim drops music tags while preserving the following speaker turn', () => {
   const { Disfluency } = require('../src/core/disfluency.js');
   const { CaptionChunker } = require('../src/core/chunker.js');
+  const prevClean = root.dataset.ytscClean;
   const words = [
     { text: '[Music]', startMs: 1000, endMs: 1083, speakerStart: true },
     { text: 'something', startMs: 1083, endMs: 1400, speakerStart: true },
   ];
-  const chunks = new CaptionChunker().build(new Disfluency().clean(words));
-  assert.deepEqual(chunks.map(c => c.text), ['>> ♪', '>> something']);
+  const chunks = new CaptionChunker().build(new Disfluency().clean(words), { speakerMarkers: false });
+  assert.deepEqual(chunks.map(c => c.text), ['something']);
+  assert.equal(chunks[0].words[0].speakerStart, true);
   const overlay = new CaptionOverlay();
   try {
-    overlay.render(chunks[0], 1000);
-    assert.equal(overlay.el.textContent, '>> ♪');
-    overlay.render(chunks[1], 1083);
-    assert.equal(overlay.el.textContent, '>> something');
+    root.dataset.ytscClean = 'true';
+    overlay.render(chunks[0], 1083);
+    assert.equal(overlay.el.textContent, 'something');
   } finally {
     overlay.destroy();
+    if (prevClean === undefined) delete root.dataset.ytscClean; else root.dataset.ytscClean = prevClean;
   }
 });
 
-test('a music tag on a second authored line becomes a note without an empty first line', () => {
+test('a music tag on a second authored line is dropped without leaving an empty line', () => {
   const { Json3Parser } = require('../src/core/json3-parser.js');
   const { Disfluency } = require('../src/core/disfluency.js');
   const { CaptionChunker } = require('../src/core/chunker.js');
@@ -341,15 +337,15 @@ test('a music tag on a second authored line becomes a note without an empty firs
     { tStartMs: 3000, dDurationMs: 1000, segs: [{ utf8: 'Bye' }] },
   ] });
   assert.equal(words.find(w => w.text === '[Music]').lineBreak, true);
-  const note = new CaptionChunker().build(new Disfluency().clean(words)).find(c => c.text === '♪');
-  assert.equal(note.words[0].lineBreak, undefined);
+  const chunks = new CaptionChunker().build(new Disfluency().clean(words), { speakerMarkers: false });
+  assert.deepEqual(chunks.map(c => c.text), ['Hello', 'Bye']);
   const overlay = new CaptionOverlay();
   try {
-    overlay.render(note, note.startMs);
+    overlay.render(chunks[0], chunks[0].startMs);
     assert.equal(overlay.el.children.length, 1);
     assert.equal(overlay.el.children[0].className, 'ytsc-text');
     assert.equal(overlay.el.children[0].children[0].tagName, 'span');
-    assert.equal(overlay.el.textContent, '♪');
+    assert.equal(overlay.el.textContent, 'Hello');
   } finally {
     overlay.destroy();
   }

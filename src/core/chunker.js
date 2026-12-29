@@ -17,7 +17,7 @@
     minCommaWords: 3, // break after a comma once the chunk has this many words
     strandWords: 3, // a sentence end this close to a full chunk is not left on its own
     lineChars: 32, // wrap a manual caption line once it is longer than this
-    speakerMarkers: true, // render ">> " before speaker turns; false in strict clean verbatim
+    speakerMarkers: true, // render ">> " before speaker turns; false in clean verbatim
   };
   // Per caption style (the `style` option). Boring, for accessibility, fills one
   // line of its 42ch panel, so captions change less often.

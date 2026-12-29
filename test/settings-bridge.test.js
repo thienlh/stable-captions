@@ -188,6 +188,37 @@ test('settings shortcuts ask the page world to show a toast via ytsc:toast', asy
   assert.equal(dispatched.length, 1);
   assert.equal(dispatched[0].type, 'ytsc:toast');
   assert.deepEqual(JSON.parse(dispatched[0].detail), { text: 'Word highlight: off', durationMs: 1200 });
+
+  keydownHandler({
+    key: 'C',
+    shiftKey: true,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    repeat: false,
+    target: null,
+    preventDefault() {},
+    stopImmediatePropagation() {},
+  });
+  assert.equal(documentElement.dataset.ytscClean, 'false');
+  assert.deepEqual(JSON.parse(dispatched.at(-1).detail), { text: 'Clean captions: off', durationMs: 1200 });
+
+  keydownHandler({
+    key: 'C',
+    shiftKey: true,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    repeat: false,
+    target: null,
+    preventDefault() {},
+    stopImmediatePropagation() {},
+  });
+  assert.equal(documentElement.dataset.ytscClean, 'true');
+  assert.deepEqual(JSON.parse(dispatched.at(-1).detail), {
+    text: 'Clean captions: on (hides fillers, false starts, sound tags and >>)',
+    durationMs: 1200,
+  });
 });
 
 test('data-ytsc-festive is published only during the festive season when enabled', async () => {

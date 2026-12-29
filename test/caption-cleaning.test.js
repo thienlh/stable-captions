@@ -10,50 +10,49 @@ const cleaner = new Disfluency();
 const parse = name => parser.parseWords(clips[name], { asr: true });
 const text = words => words.map(w => w.text).join(' ');
 
-for (const strict of [false, true]) {
-  const clean = name => cleaner.clean(parse(name), { strict });
-  test(`video: questions, grammatical repetition and emphasis survive (strict=${strict})`, () => {
-    assert.equal(text(clean('question')), 'What do I do? I what?');
-    assert.match(text(clean('secondQuestion')), /What What do I do\? I thought/);
-    assert.match(text(clean('grammar')), /tell you you did such a beautiful job/);
-    assert.match(text(clean('that')), /believe that that was me/);
-    assert.match(text(clean('no')), /No\. No, no, no, no,/);
-    assert.match(text(clean('whoa')), /WHOA WHOA WHOA\?/);
-    assert.equal(text(clean('hurry')), 'Hurry. Hurry. Hurry.');
-    assert.equal(text(clean('speakers')), text(parse('speakers')));
-  });
+const clean = name => cleaner.clean(parse(name));
 
-  test(`video: three- and four-word unfinished restarts are cleaned (strict=${strict})`, () => {
-    assert.equal(text(clean('restart')), 'I had a really big crush on you.');
-    const result = text(clean('longRestart'));
-    assert.match(result, /all week I was like he's going to ask me out/);
-    assert.match(result, /And so I was like okay/);
-    assert.doesNotMatch(result, /I was like I was like|so I was like so I was like/);
-    assert.match(result, /I'm doing it\. I'm doing it\./, 'complete repeated sentences are intentional');
-  });
+test('video: questions, grammatical repetition and emphasis survive', () => {
+  assert.equal(text(clean('question')), 'What do I do? I what?');
+  assert.match(text(clean('secondQuestion')), /What What do I do\? I thought/);
+  assert.match(text(clean('grammar')), /tell you you did such a beautiful job/);
+  assert.match(text(clean('that')), /believe that that was me/);
+  assert.match(text(clean('no')), /No\. No, no, no, no,/);
+  assert.match(text(clean('whoa')), /WHOA WHOA WHOA\?/);
+  assert.equal(text(clean('hurry')), 'Hurry. Hurry. Hurry.');
+  assert.equal(text(clean('speakers')), text(parse('speakers')));
+});
 
-  test(`video: speaker starts and quoted fillers retain capitals and quotes (strict=${strict})`, () => {
-    const capital = clean('capital');
-    assert.match(text(capital), /^She taught me/);
-    assert.equal(capital[0].speakerStart, true);
-    const quoted = text(clean('quotes'));
-    assert.match(quoted, /I go, "Hi Clive, I'm Jimmy Fallon\."/);
-    assert.match(quoted, /he goes, "Is he going to kiss him on the cheek\?"/);
-  });
+test('video: three- and four-word unfinished restarts are cleaned', () => {
+  assert.equal(text(clean('restart')), 'I had a really big crush on you.');
+  const result = text(clean('longRestart'));
+  assert.match(result, /all week I was like he's going to ask me out/);
+  assert.match(result, /And so I was like okay/);
+  assert.doesNotMatch(result, /I was like I was like|so I was like so I was like/);
+  assert.match(result, /I'm doing it\. I'm doing it\./, 'complete repeated sentences are intentional');
+});
 
-  test(`video: removed restarts and long hesitations do not extend earlier sentences (strict=${strict})`, () => {
-    const raw = parse('timing');
-    const cleaned = clean('timing');
-    assert.match(text(cleaned), /wine\. And then I went/);
-    assert.deepEqual(cleaned.find(w => w.text === 'wine.'), raw.find(w => w.text === 'wine.'));
-    const hesitation = clean('hesitation');
-    assert.deepEqual(hesitation.find(w => w.text === 'were'), parse('hesitation').find(w => w.text === 'were'));
-    for (const style of ['frosted', 'tiktok', 'boring']) {
-      const chunks = new CaptionChunker({ style }).build(hesitation);
-      assert.ok(!chunks.some(c => /were I wrote/.test(c.text)), 'a long hesitation remains a caption break');
-    }
-  });
-}
+test('video: speaker starts and quoted fillers retain capitals and quotes', () => {
+  const capital = clean('capital');
+  assert.match(text(capital), /^She taught me/);
+  assert.equal(capital[0].speakerStart, true);
+  const quoted = text(clean('quotes'));
+  assert.match(quoted, /I go, "Hi Clive, I'm Jimmy Fallon\."/);
+  assert.match(quoted, /he goes, "Is he going to kiss him on the cheek\?"/);
+});
+
+test('video: removed restarts and long hesitations do not extend earlier sentences', () => {
+  const raw = parse('timing');
+  const cleaned = clean('timing');
+  assert.match(text(cleaned), /wine\. And then I went/);
+  assert.deepEqual(cleaned.find(w => w.text === 'wine.'), raw.find(w => w.text === 'wine.'));
+  const hesitation = clean('hesitation');
+  assert.deepEqual(hesitation.find(w => w.text === 'were'), parse('hesitation').find(w => w.text === 'were'));
+  for (const style of ['frosted', 'tiktok', 'boring']) {
+    const chunks = new CaptionChunker({ style }).build(hesitation);
+    assert.ok(!chunks.some(c => /were I wrote/.test(c.text)), 'a long hesitation remains a caption break');
+  }
+});
 
 test('video: repeated speech retains its own timestamps before the clean switch is applied', () => {
   const repeated = parse('repeatedSentence');
@@ -66,16 +65,16 @@ test('video: repeated speech retains its own timestamps before the clean switch 
   assert.equal(text(parse('restart')), 'I had a I had a really big crush on you.');
 });
 
-test('video: every style and cleaning level keeps sound tags and speaker boundaries with their content', () => {
+test('video: every style keeps speaker boundaries with their content whether clean verbatim is off or on', () => {
   for (const name of Object.keys(clips)) {
     const words = parse(name);
     const original = structuredClone(words);
     for (const style of ['frosted', 'tiktok', 'boring']) {
-      for (const strict of [null, false, true]) {
-        const cleaned = strict === null ? words : cleaner.clean(words, { strict });
-        const chunks = new CaptionChunker({ style }).build(cleaned, { speakerMarkers: strict !== true });
+      for (const cleanOn of [false, true]) {
+        const cleaned = cleanOn ? cleaner.clean(words) : words;
+        const chunks = new CaptionChunker({ style }).build(cleaned, { speakerMarkers: !cleanOn });
         for (const [i, chunk] of chunks.entries()) {
-          if (strict === true) {
+          if (cleanOn) {
             assert.doesNotMatch(chunk.text, />>/, `${name}: ${chunk.text}`);
             assert.doesNotMatch(chunk.text, /\[/);
           } else {
@@ -93,14 +92,10 @@ test('video: every style and cleaning level keeps sound tags and speaker boundar
   }
 });
 
-test('video: brief background music still becomes a music note', () => {
+test('video: brief background music tag is dropped cleanly', () => {
   const words = parse('music');
   assert.ok(words.some(w => w.text === '[music]'));
-  const normal = cleaner.clean(words);
-  const note = normal.find(w => w.text === '♪');
-  const tag = words.find(w => w.text === '[music]');
-  assert.ok(note);
-  assert.equal(note.startMs, tag.startMs);
-  assert.equal(note.endMs, tag.endMs);
-  assert.equal(text(normal), text(words).replace('[music]', '♪'));
+  const cleaned = cleaner.clean(words);
+  assert.ok(!cleaned.some(w => w.text === '[music]' || w.text === '♪'));
+  assert.equal(text(cleaned), text(words.filter(w => w.text !== '[music]')));
 });

@@ -156,7 +156,7 @@
       this.styleObserver = null;
       this.fittedWidth = false;
       this.wasLiquid = false;
-      this.wasStrict = false;
+      this.wasClean = false;
       this.onFontsLoaded = () => {
         if (!this.chunk || !this.el?.classList.contains('ytsc-visible')) return;
         this._fitWidth();
@@ -211,24 +211,24 @@
             const isLiquid = Boolean(this.el?.classList.contains('ytsc-liquid'));
             const liquidChanged = isLiquid !== this.wasLiquid;
             this.wasLiquid = isLiquid;
-            const isStrict = this._strictClean();
-            const strictChanged = isStrict !== this.wasStrict;
-            this.wasStrict = isStrict;
+            const isClean = this._cleanEnabled();
+            const cleanChanged = isClean !== this.wasClean;
+            this.wasClean = isClean;
             let htmlChanged = false;
             let kickGlass = false;
             if (Array.isArray(records)) {
               for (const r of records) {
                 if (r.target !== document.documentElement) continue;
-                if (r.attributeName === 'data-ytsc-clean' || r.attributeName === 'data-ytsc-clean-strict') continue;
+                if (r.attributeName === 'data-ytsc-clean') continue;
                 htmlChanged = true;
                 if (r.attributeName !== 'data-ytsc-glass') kickGlass = true;
               }
             } else {
               htmlChanged = kickGlass = true;
             }
-            if (!htmlChanged && !liquidChanged && !strictChanged) return;
+            if (!htmlChanged && !liquidChanged && !cleanChanged) return;
             if (!this.chunk || !this.el?.classList.contains('ytsc-visible')) return;
-            if (strictChanged) {
+            if (cleanChanged) {
               const prevActive = this.activeIndex;
               this._paint(this.chunk, { repaint: true });
               if (prevActive >= 0 && this.spans[prevActive]) {
@@ -247,7 +247,6 @@
               'data-ytsc-size',
               'data-ytsc-style',
               'data-ytsc-clean',
-              'data-ytsc-clean-strict',
               'data-ytsc-frosted-window',
               'data-ytsc-tiktok-window',
               'data-ytsc-boring-window',
@@ -408,7 +407,7 @@
       this.styleObserver?.disconnect();
       this.styleObserver = null;
       this.wasLiquid = false;
-      this.wasStrict = false;
+      this.wasClean = false;
       document.fonts?.removeEventListener?.('loadingdone', this.onFontsLoaded);
       clearTimeout(this.toastTimer);
       this.toastTimer = 0;
@@ -581,9 +580,8 @@
       this.el.classList.add('ytsc-fresh');
     }
 
-    _strictClean() {
-      const d = document.documentElement?.dataset;
-      return d?.ytscClean === 'true' && d?.ytscCleanStrict === 'true';
+    _cleanEnabled() {
+      return document.documentElement?.dataset?.ytscClean === 'true';
     }
 
     _paint(chunk, { repaint = false } = {}) {
@@ -591,14 +589,14 @@
       this.activeIndex = -1;
       const text = this.textEl;
       text.textContent = '';
-      const hideSpeaker = this._strictClean();
-      this.wasStrict = hideSpeaker;
+      const hideSpeaker = this._cleanEnabled();
+      this.wasClean = hideSpeaker;
       const words = chunk.words?.length ? chunk.words : [{ text: chunk.text }];
       this.spans = words.map((word, i) => {
         if (i && word.lineBreak) text.appendChild(document.createElement('br'));
         else if (i && !word.glue) text.appendChild(document.createTextNode(' '));
         // The marker follows its surviving speech, without its own timing/highlight.
-        // Omitted in strict clean verbatim across all styles, and wrapped in a span
+        // Omitted in clean verbatim across all styles, and wrapped in a span
         // so the Glass lens can hide it and signal turns with reflected light.
         if (word.speakerStart && !hideSpeaker) {
           const marker = document.createElement('span');

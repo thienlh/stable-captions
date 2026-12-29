@@ -297,8 +297,9 @@
      * @param {string} [options.language] BCP-47 language code of displayed captions
      * @param {boolean} [options.translated=false] true for YouTube `tlang=` tracks
      * @param {Object} [options.previousWord=null] preceding word (live chunks)
+     * @param {WeakSet<Object>} [options.afterTag] words following a sound tag dropped by Disfluency.clean
      */
-    normalize(words, { language = '', translated = false, previousWord = null } = {}) {
+    normalize(words, { language = '', translated = false, previousWord = null, afterTag = null } = {}) {
       if (!Array.isArray(words) || !words.length) return [];
       const baseLang = String(language || '').trim().toLowerCase().split(/[-_]/)[0];
       const locale = resolveLocale(language, baseLang);
@@ -338,6 +339,7 @@
       // Pass 4: restore casing for shouting runs, repair sentence starts, and clean
       // mid-sentence cue-boundary capitals on auto-translated tracks.
       const midLower = translated && baseLang !== 'de' ? MID_LOWER_WORDS.get(baseLang) : null;
+      const droppedTagBefore = afterTag || globalThis.YTSC?.Disfluency?._afterTag?.get(words) || null;
       const out = new Array(nWords);
       let prev = previousWord || null;
       let sawTag = false;
@@ -363,8 +365,8 @@
           if (onsetGap > gapMs) gapMs = onsetGap;
         }
         const afterSpeaker = Boolean(word.speakerStart && (!prev || afterStop || gapMs >= PAUSE_MS));
-        const afterTag = Boolean(sawTag && rawGap >= PAUSE_MS);
-        const startsSentence = !prev || afterStop || afterSpeaker || afterTag;
+        const afterTagBoundary = Boolean((sawTag || droppedTagBefore?.has(word)) && rawGap >= PAUSE_MS);
+        const startsSentence = !prev || afterStop || afterSpeaker || afterTagBoundary;
         sawTag = false;
 
         if (shouting?.[i]) {

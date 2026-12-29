@@ -65,7 +65,6 @@
     b.title = TIKTOK_COLOR_LABELS[b.dataset.tiktokColor];
     b.setAttribute('aria-label', b.title);
   }
-  const levels = [...$('clean-level').querySelectorAll('.level')];
   const stickers = [...document.querySelectorAll('.sticker')];
 
   // ---------- Rendering ----------
@@ -128,19 +127,10 @@
     $('highlight').setAttribute('aria-checked', String(highlight));
     $('highlight-hint').textContent = highlight ? 'Mark the spoken word' : 'Show each caption plainly';
     $('clean').setAttribute('aria-checked', String(state.clean));
-    $('clean-hint').textContent = state.clean && state.cleanStrict
-      ? 'Also hide [sound tags] and >>' : 'Hide fillers and false starts';
     $('dual-tray').setAttribute('aria-checked', String(state.dualTray));
     // Keep each hint to one line so the popup stays inside the 600px limit.
     $('dual-hint').textContent = state.dualTray
       ? 'Pause shows the other language' : 'Hold ⇧L to peek translation';
-    $('clean-level').hidden = !state.clean;
-    const cleanLevel = state.cleanStrict ? 'strict' : 'light';
-    for (const b of levels) {
-      const picked = b.dataset.cleanLevel === cleanLevel;
-      b.setAttribute('aria-checked', String(picked));
-      b.tabIndex = picked ? 0 : -1;
-    }
 
     // The festive theme dresses the popup and its caption previews (popup.css keys off
     // body[data-festive]; backdrop.js watches it to let it snow). Its switch only shows in season.
@@ -192,7 +182,6 @@
     else if (t.dataset.sizeStep) stepSize(Number(t.dataset.sizeStep));
     else if (t.dataset.window) update({ [WINDOWS[state.style].key]: t.dataset.window });
     else if (t.dataset.tiktokColor) update({ tiktokColor: t.dataset.tiktokColor });
-    else if (t.dataset.cleanLevel) update({ cleanStrict: t.dataset.cleanLevel === 'strict' });
     else if (t.id === 'highlight') toggleHighlight();
     else if (t.id === 'clean') update({ clean: !state.clean });
     else if (t.id === 'dual-tray') update({ dualTray: !state.dualTray });
@@ -203,19 +192,17 @@
     }
   });
 
-  // A radio group: the arrow keys move the pick (and focus) to the next option, wrapping.
+  // A radio group: the arrow keys move the pick (and focus) to the next dot, wrapping.
   const ARROWS = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
-  const radioKeys = (group, options, patchFor) => group.addEventListener('keydown', (e) => {
+  $('tiktok-color').addEventListener('keydown', (e) => {
     const step = ARROWS[e.key];
-    const i = options.indexOf(e.target);
+    const i = swatches.indexOf(e.target);
     if (!step || i < 0) return;
     e.preventDefault();
-    const next = options[(i + step + options.length) % options.length];
-    update(patchFor(next));
+    const next = swatches[(i + step + swatches.length) % swatches.length];
+    update({ tiktokColor: next.dataset.tiktokColor });
     next.focus();
   });
-  radioKeys($('tiktok-color'), swatches, (b) => ({ tiktokColor: b.dataset.tiktokColor }));
-  radioKeys($('clean-level'), levels, (b) => ({ cleanStrict: b.dataset.cleanLevel === 'strict' }));
 
   $('status').addEventListener('animationend', (e) => {
     if (e.animationName === 'crt-on' || e.animationName === 'crt-off') $('status').classList.remove('switching');
