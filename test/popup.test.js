@@ -187,3 +187,13 @@ test("popup shows Short's pink/yellow swatches and defaults to pink in every bro
   const popupCss = fs.readFileSync(path.join(__dirname, '../src/popup/popup.css'), 'utf8');
   assert.doesNotMatch(popupCss, /data-festive="true"\][^{]*\.cap\.tiktok/, 'festive theme leaves Short previews alone');
 });
+
+test('popup exposes clean verbatim as a single on/off switch with no middle level', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../src/popup/popup.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../src/popup/popup.css'), 'utf8');
+  assert.match(html, /id="clean" role="switch"/);
+  assert.match(html, /Hide fillers, \[sound tags\], >>/);
+  assert.doesNotMatch(html, /clean-level|data-clean-level/);
+  assert.doesNotMatch(popup, /cleanStrict|clean-level|cleanLevel/);
+  assert.doesNotMatch(css, /data-clean-level/);
+});

@@ -13,9 +13,6 @@
     'äh', 'ähm', 'öh', 'ehm', // de
     'ờ', 'ừm', 'ừ', 'ơ', 'ờm', // vi
   ]);
-  // Sound tags YouTube's ASR inserts for music ("[Music]", "[Musik]", "[âm nhạc]").
-  const MUSIC_TAGS = new Set(['music', 'musik', 'música', 'musique', 'musica', 'muziek', 'âm nhạc', 'nhạc']);
-  const MUSIC_NOTE = '♪';
   // YouTube's English ASR writes these one-word sentences over music and noise.
   const ASR_MUSIC_WORDS = new Set(['heat', 'foreign']);
 
@@ -29,7 +26,7 @@
     'và', 'hoặc', 'nhưng',
   ]);
 
-  // Longest "[…]" sound tag strict cleaning looks for ("[indistinct chatter in the background]").
+  // Longest "[…]" sound tag clean verbatim looks for ("[indistinct chatter in the background]").
   const MAX_TAG_WORDS = 6;
   const PAUSE_MS = 600;
   const MAX_REPEAT_WORDS = 4;
@@ -73,24 +70,12 @@
   const NON_ASCII = /[^\x00-\x7F]/;
 
   const toNfc = (s) => (s ? (NON_ASCII.test(s) ? s.normalize('NFC') : s) : '');
-  const cloneWithoutLineBreak = (word, overrides) => {
-    const out = { text: word.text, startMs: word.startMs, endMs: word.endMs };
-    if (word.speakerStart) out.speakerStart = true;
-    if (word.cueStart) out.cueStart = true;
-    if (word.estimated) out.estimated = true;
-    if (word.preserveLine) out.preserveLine = true;
-    if (word.standalone) out.standalone = true;
-    if (word.glue) out.glue = true;
-    return Object.assign(out, overrides);
-  };
 
   /**
-   * "Clean verbatim" captions: drops fillers (um, uh, äh, ờ…) and stumbles
-   * ("I I I think", "It's, um, it's"), the way subtitle guidelines ask, and
-   * turns "[Music]" tags into a standalone ♪. On auto-generated tracks it also
-   * treats isolated "Heat." / "Foreign" ASR guesses as music. Strict cleaning
-   * drops every sound tag instead ("[Applause]", "[Laughter]", "[Music]"…),
-   * leaving only speech, and drops those isolated guesses too.
+   * "Clean verbatim" captions: drops fillers (um, uh, äh, ờ…), stumbles
+   * ("I I I think", "It's, um, it's"), and every sound tag ("[Applause]",
+   * "[Laughter]", "[Music]"…), leaving only speech. On auto-generated tracks it
+   * also drops isolated "Heat." / "Foreign" ASR guesses.
    * Works on timed words { text, startMs, endMs }. Pure, no DOM.
    * Single responsibility: disfluency detection and removal.
    */
@@ -282,110 +267,65 @@
     }
 
     /**
-     * "[Music]" (possibly spanning words, like "[âm nhạc]") -> one standalone ♪
-     * covering the tag's time; consecutive tags merge into a single note.
-     */
-    replaceMusicTags(words) {
-      let out = null;
-      for (let i = 0; i < words.length; i++) {
-        const w = words[i];
-        if (w.text.charCodeAt(0) !== 91) {
-          if (out) out.push(w);
-          continue;
-        }
-        const end = this._bracketEnd(words, i);
-        const inner = end < 0 ? null : (end === i ? w.text : words.slice(i, end + 1).map((x) => x.text).join(' '));
-        const tag = inner?.replace(/^\[|\]\p{P}*$/gu, '').trim().toLowerCase();
-        if (!tag || !MUSIC_TAGS.has(tag)) {
-          if (out) out.push(w);
-          continue;
-        }
-        if (!out) out = words.slice(0, i);
-        const prev = out[out.length - 1];
-        if (prev?.text === MUSIC_NOTE && !w.speakerStart && !w.cueStart &&
-          w.startMs - prev.endMs < PAUSE_MS) {
-          out[out.length - 1] = { ...prev, endMs: Math.max(prev.endMs, words[end].endMs) };
-        } else {
-          out.push(cloneWithoutLineBreak(w, { text: MUSIC_NOTE, endMs: words[end].endMs, standalone: true }));
-        }
-        i = end;
-      }
-      return out || words;
-    }
-
-    /**
-     * Isolated "Heat." / "Foreign" on an auto-generated track -> one standalone ♪.
-     * Consecutive notes merge when they sit closer than a pause, matching [Music].
-     */
-    replaceAsrMusicWords(words, previousWord = null) {
-      let out = null;
-      for (let i = 0; i < words.length; i++) {
-        const w = words[i];
-        if (!this._isIsolatedAsrMusicWord(words, i, previousWord)) {
-          if (out) out.push(w);
-          continue;
-        }
-        if (!out) out = words.slice(0, i);
-        const prev = out[out.length - 1];
-        if (prev?.text === MUSIC_NOTE && !w.speakerStart && !w.cueStart &&
-          w.startMs - prev.endMs < PAUSE_MS) {
-          out[out.length - 1] = { ...prev, endMs: Math.max(prev.endMs, w.endMs) };
-        } else {
-          out.push(cloneWithoutLineBreak(w, { text: MUSIC_NOTE, standalone: true }));
-        }
-      }
-      return out || words;
-    }
-
-    /**
      * Drops isolated "Heat." / "Foreign" guesses. Their time stays a gap, like a
      * dropped sound tag. A dropped word's speaker or cue start moves to the next kept word.
+     * afterTag/beforeTag record adjacent dropped sound tags so brief tags still count as
+     * utterance boundaries.
      */
-    dropAsrMusicWords(words, previousWord = null) {
+    dropAsrMusicWords(words, previousWord = null, { afterTag = null, beforeTag = null } = {}) {
       let out = null;
       let carryCueStart = false;
       let carrySpeakerStart = false;
+      let carryAfterTag = false;
+      let droppedTrailing = false;
       for (let i = 0; i < words.length; i++) {
         const w = words[i];
-        if (this._isIsolatedAsrMusicWord(words, i, previousWord)) {
+        if (this._isIsolatedAsrMusicWord(words, i, previousWord, afterTag, beforeTag)) {
           if (!out) out = words.slice(0, i);
           if (w.cueStart) carryCueStart = true;
           if (w.speakerStart) carrySpeakerStart = true;
+          carryAfterTag = true;
+          droppedTrailing = true;
           continue;
         }
         let word = w;
         if (carryCueStart && !word.cueStart) word = { ...word, cueStart: true };
         if (carrySpeakerStart && !word.speakerStart) word = { ...word, speakerStart: true };
+        if (afterTag && (carryAfterTag || (word !== w && afterTag.has(w)))) afterTag.add(word);
         carryCueStart = false;
         carrySpeakerStart = false;
+        carryAfterTag = false;
+        droppedTrailing = false;
         if (out) out.push(word);
       }
-      return out || words;
+      const result = out || words;
+      if (droppedTrailing) Disfluency._trailingTag.add(result);
+      return result;
     }
 
     /**
      * True when this word is a one-word "Heat" / "Foreign" utterance, not part of
      * a longer phrase such as "turn up the heat."
      */
-    _isIsolatedAsrMusicWord(words, i, previousWord) {
+    _isIsolatedAsrMusicWord(words, i, previousWord, afterTag = null, beforeTag = null) {
       const word = words[i];
       if (!word || word.standalone) return false;
       if (!ASR_MUSIC_WORDS.has(this.text.comparableWord(toNfc(word.text)))) return false;
       const prev = i > 0 ? words[i - 1] : previousWord;
       const next = words[i + 1];
-      return this._startsUtterance(prev, word) && this._endsUtterance(word, next);
+      return this._startsUtterance(prev, word, afterTag) && this._endsUtterance(word, next, beforeTag);
     }
 
-    _startsUtterance(prev, word) {
-      if (!prev || prev.standalone || word.speakerStart || word.cueStart) return true;
+    _startsUtterance(prev, word, afterTag = null) {
+      if (!prev || prev.standalone || word.speakerStart || word.cueStart || afterTag?.has(word)) return true;
       if (this.text.sentenceIsComplete(prev.text)) return true;
       return Number.isFinite(word.startMs) && Number.isFinite(prev.endMs) &&
         word.startMs - prev.endMs >= PAUSE_MS;
     }
 
-    _endsUtterance(word, next) {
+    _endsUtterance(word, next, beforeTag = null) {
       if (this.text.sentenceIsComplete(word.text) || !next) return true;
-      if (next.speakerStart || next.cueStart || next.standalone) return true;
+      if (next.speakerStart || next.cueStart || next.standalone || beforeTag?.has(word)) return true;
       return Number.isFinite(next.startMs) && Number.isFinite(word.endMs) &&
         next.startMs - word.endMs >= PAUSE_MS;
     }
@@ -393,17 +333,19 @@
     /**
      * Without "[Applause]", "[Laughter]", "[Music]" and other sound tags. A tag's
      * sentence stop stays on the word before it; its time is not absorbed (the pause
-     * is real). A tag that opened a caption cue hands that cue start to the cue's next
-     * word. "[ __ ]" is YouTube's bleeped swear word, not a sound: it stays.
+     * is real). A tag that opened a caption cue or manual line hands a cue start to
+     * the next surviving word. "[ __ ]" is YouTube's bleeped swear word, not a sound:
+     * it stays.
      */
     dropSoundTags(words) {
       return this._dropSoundTags(words).words;
     }
 
-    /** dropSoundTags, plus the words that directly follow a dropped tag. */
+    /** dropSoundTags, plus the words directly before/after a dropped tag. */
     _dropSoundTags(words) {
       const out = [];
       const afterTag = new WeakSet();
+      const beforeTag = new WeakSet();
       let follows = false; // the next kept word comes right after a dropped tag
       let carryCueStart = false;
       let carrySpeakerStart = false;
@@ -413,7 +355,13 @@
         const inner = end < 0 ? '' : (end === i ? w.text : words.slice(i, end + 1).map((x) => x.text).join(' '));
         if (!inner || !/\p{L}/u.test(inner)) {
           let word = w;
-          if (carryCueStart && !word.cueStart) word = { ...word, cueStart: true };
+          const prev = out[out.length - 1];
+          // A dropped tag inside a preserved manual cue (e.g. "- Hello\n[Music] - Hi")
+          // leaves a line or pause boundary that ChunkRules.hardBreak would otherwise
+          // ignore because both lines have preserveLine. Split into a new cue instead.
+          const splitPreserved = follows && w.preserveLine && prev?.preserveLine &&
+            (w.lineBreak || (Number.isFinite(w.startMs) && Number.isFinite(prev.endMs) && w.startMs - prev.endMs >= PAUSE_MS));
+          if ((carryCueStart || splitPreserved) && !word.cueStart) word = { ...word, cueStart: true };
           if (carrySpeakerStart && !word.speakerStart) word = { ...word, speakerStart: true };
           if (follows) afterTag.add(word);
           out.push(word);
@@ -423,17 +371,21 @@
           continue;
         }
         const terminal = words[end].text.match(/\]\p{P}*?([.!?…。！？؟]+)\p{P}*$/u)?.[1];
-        const prev = out[out.length - 1];
+        let prev = out[out.length - 1];
         if (terminal && prev && !prev.standalone && !words[i].speakerStart && !carrySpeakerStart) {
           const text = this._repairTerminal(prev.text, terminal);
-          if (text !== prev.text) out[out.length - 1] = { ...prev, text };
+          if (text !== prev.text) {
+            prev = { ...prev, text };
+            out[out.length - 1] = prev;
+          }
         }
-        if (words[i].cueStart) carryCueStart = true;
+        if (prev) beforeTag.add(prev);
+        if (words[i].cueStart || (words[i].lineBreak && out.length > 0)) carryCueStart = true;
         if (words[i].speakerStart) carrySpeakerStart = true;
         follows = true;
         i = end;
       }
-      return { words: out, afterTag };
+      return { words: out, afterTag, beforeTag, trailingTag: follows };
     }
 
     /**
@@ -472,54 +424,27 @@
     }
 
     /**
-     * Marks non-music "[…]" sound tags ("[Applause]", "[Laughter]"…) as standalone
-     * so they get their own clean chunk instead of fusing onto surrounding speech.
-     * "[ __ ]" (bleeped word) has no letters and stays inline.
-     */
-    _isolateSoundTags(words) {
-      let out = null;
-      for (let i = 0; i < words.length; i++) {
-        const w = words[i];
-        if (w.text.charCodeAt(0) !== 91) {
-          if (out) out.push(w);
-          continue;
-        }
-        const end = this._bracketEnd(words, i, MAX_TAG_WORDS);
-        const inner = end < 0 ? '' : (end === i ? w.text : words.slice(i, end + 1).map((x) => x.text).join(' '));
-        if (!inner || !/\p{L}/u.test(inner)) {
-          if (out) out.push(w);
-          continue;
-        }
-        if (end === i && w.standalone && !w.lineBreak) {
-          if (out) out.push(w);
-          continue;
-        }
-        if (!out) out = words.slice(0, i);
-        out.push(cloneWithoutLineBreak(w, { text: inner, endMs: words[end].endMs, standalone: true }));
-        i = end;
-      }
-      return out || words;
-    }
-
-    /**
-     * Returns a new word list without fillers and repeats, kept well-formed:
-     * a dropped word's terminal punctuation moves to the previous word, a
-     * dropped sentence-initial capital passes to the next word, and the
+     * Returns a new word list without sound tags, fillers and repeats, kept
+     * well-formed: a dropped word's terminal punctuation moves to the previous
+     * word, a dropped sentence-initial capital passes to the next word, and the
      * previous word absorbs the dropped time (so no fake pause splits chunks).
      * Unchanged words are shared with the input; repaired words are cloned on
      * demand so a typical clean track does not duplicate every word object.
-     * strict: also drop every sound tag, "[Music]" included (see dropSoundTags).
      * auto: the track is auto-generated or auto-translated, so isolated "Heat."
-     * and "Foreign" guesses can be treated as music.
+     * and "Foreign" guesses are also dropped.
      */
-    clean(words, { strict = false, language, previousWord, auto = false } = {}) {
+    clean(words, { language, previousWord, auto = false, afterTag: callerAfterTag = null, leadingTag = false } = {}) {
       words = this.text.withSpeakerBoundaries(words);
-      let afterTag = null;
-      if (strict) ({ words, afterTag } = this._dropSoundTags(words));
-      else words = this._isolateSoundTags(this.replaceMusicTags(words));
+      const dropped = this._dropSoundTags(words);
+      words = dropped.words;
+      const { afterTag, beforeTag } = dropped;
       const kinds = this.detect(words, { language, previousWord });
       const out = [];
       const owned = new WeakSet(); // clones made here; safe to repair again later
+      const cleanAfterTag = callerAfterTag || new WeakSet();
+      const cleanBeforeTag = new WeakSet();
+      let hasAfterTag = false;
+      let sawDroppedTag = Boolean(leadingTag);
       let capitalizeNext = false;
       let opening = '';
       let speakerStart = false;
@@ -527,7 +452,7 @@
       let previousOriginalEndMs = null;
       // Right after a dropped sound tag the pause is real: words dropped there
       // ("[Applause] um anyway") give the word before the tag none of their time.
-      let pauseBefore = false;
+      let pauseBefore = Boolean(leadingTag);
       words.forEach((word, i) => {
         if (word.speakerStart) {
           // A removed filler-only turn must not donate punctuation to another speaker.
@@ -536,12 +461,13 @@
           speakerStart = true;
         }
         if (word.cueStart) cueStart = true;
-        if (afterTag?.has(word) || word.speakerStart || word.cueStart ||
+        if (afterTag.has(word)) sawDroppedTag = true;
+        if (afterTag.has(word) || word.speakerStart || word.cueStart ||
           (i && word.startMs - words[i - 1].endMs >= PAUSE_MS)) pauseBefore = true;
         if (!this.drop.has(kinds[i])) {
           pauseBefore = false;
           let { text } = word;
-          // A ♪ cue is not a word: the capital waits for the word after it.
+          // A standalone cue is not a word: the capital waits for the word after it.
           if (capitalizeNext && !word.standalone) {
             text = text.replace(/\p{L}/u, letter => letter.toLocaleUpperCase());
             capitalizeNext = false;
@@ -551,20 +477,27 @@
             opening = '';
           }
           const boundary = (speakerStart && !word.speakerStart) || (cueStart && !word.cueStart);
-          if (text === word.text && !boundary) out.push(word);
-          else {
-            const clone = { ...word, text };
-            if (speakerStart) clone.speakerStart = true;
-            if (cueStart) clone.cueStart = true;
-            owned.add(clone);
-            out.push(clone);
+          let kept = word;
+          if (text !== word.text || boundary) {
+            kept = { ...word, text };
+            if (speakerStart) kept.speakerStart = true;
+            if (cueStart) kept.cueStart = true;
+            owned.add(kept);
           }
+          if (sawDroppedTag) {
+            cleanAfterTag.add(kept);
+            hasAfterTag = true;
+            sawDroppedTag = false;
+          }
+          if (beforeTag.has(word)) cleanBeforeTag.add(kept);
+          out.push(kept);
           speakerStart = false;
           cueStart = false;
           previousOriginalEndMs = word.endMs;
           return;
         }
         let prev = out[out.length - 1];
+        if (beforeTag.has(word) && prev) cleanBeforeTag.add(prev);
         const { opening: lead, terminal, closing } = this._droppedPunctuation(word.text);
         opening += lead;
         const startsSentence = !prev || speakerStart || cueStart || this.text.sentenceIsComplete(prev.text);
@@ -576,7 +509,10 @@
         if (longHesitation) pauseBefore = true;
         if (!prev || prev.standalone || speakerStart || cueStart) return;
         if (!owned.has(prev)) {
-          prev = { ...prev };
+          const origPrev = prev;
+          prev = { ...origPrev };
+          if (cleanAfterTag.has(origPrev)) cleanAfterTag.add(prev);
+          if (cleanBeforeTag.has(origPrev)) cleanBeforeTag.add(prev);
           owned.add(prev);
           out[out.length - 1] = prev;
         }
@@ -590,12 +526,20 @@
         if (longHesitation) prev.endMs = previousOriginalEndMs;
         else if (!pauseBefore) prev.endMs = Math.max(prev.endMs, word.endMs);
       });
-      if (!auto) return out;
-      return strict ? this.dropAsrMusicWords(out, previousWord) : this.replaceAsrMusicWords(out, previousWord);
+      const result = auto
+        ? this.dropAsrMusicWords(out, previousWord, { afterTag: cleanAfterTag, beforeTag: cleanBeforeTag })
+        : out;
+      if (hasAfterTag || result !== out) Disfluency._afterTag.set(result, cleanAfterTag);
+      if (dropped.trailingTag || sawDroppedTag) Disfluency._trailingTag.add(result);
+      return result;
     }
   }
 
-  Disfluency.MUSIC_NOTE = MUSIC_NOTE;
+  // Dropped-tag boundary metadata keyed weakly by the returned word array so
+  // CaptionNormalizer can still capitalize after paused sound tags without
+  // adding properties to word objects.
+  Disfluency._afterTag = new WeakMap();
+  Disfluency._trailingTag = new WeakSet();
 
   const api = { Disfluency };
   globalThis.YTSC = Object.assign(globalThis.YTSC || {}, api);

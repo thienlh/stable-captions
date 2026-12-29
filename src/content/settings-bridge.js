@@ -92,7 +92,6 @@
     style: 'ytscStyle',
     size: 'ytscSize',
     clean: 'ytscClean',
-    cleanStrict: 'ytscCleanStrict',
     highlight: 'ytscHighlight',
     boringHighlight: 'ytscBoringHighlight',
     dualTray: 'ytscDualTray',
@@ -199,10 +198,9 @@
       }
       if (cleanKey) {
         const on = !current.clean;
-        const message = !on ? 'Clean captions: off'
-          : current.cleanStrict ? 'Clean captions: strict (hides fillers, false starts, sound tags and >>)'
-            : 'Clean captions: on (hides fillers and false starts)';
-        setting('clean', on, message);
+        setting('clean', on, on
+          ? 'Clean captions: on (hides fillers, false starts, sound tags and >>)'
+          : 'Clean captions: off');
         return;
       }
       if (highlightKey) {

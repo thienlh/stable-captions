@@ -49,7 +49,7 @@ test('CompactWords and CompactCues round-trip flags, Unicode, speaker turns, and
   assert.deepEqual(packedCues.toArray(), chunks);
   assert.deepEqual(packedCues[0], chunks[0]);
 
-  // Strict clean verbatim omits ">> " in materialized cue.text while preserving speakerStart and speakerTurn.
+  // Clean verbatim omits ">> " in materialized cue.text while preserving speakerStart and speakerTurn.
   const noMarkerChunks = [
     { startMs: 100, endMs: 1400, text: 'Xin chào!', words: words.slice(0, 2), index: 0, speakerTurn: 0 },
     { startMs: 1500, endMs: 2500, text: '♪', words: words.slice(2), index: 1, speakerTurn: 0 },

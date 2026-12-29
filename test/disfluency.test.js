@@ -43,18 +43,14 @@ test('keeps a repeated phrase in a manual caption', () => {
 test('keeps adjacent pairs, even when the repeated word can start a false start', () => {
   for (const input of ['with with the photos', 'What does the “the” mean?', 'By “I” I mean myself.', 'và và rồi']) {
     const words = timed(input);
-    for (const strict of [false, true]) {
-      assert.deepEqual(new Disfluency().clean(words, { strict }), words);
-    }
+    assert.deepEqual(new Disfluency().clean(words), words);
   }
 });
 
 test('keeps the last timed copy of a repeated start when the speaker continues', () => {
   for (const input of ['I I think', 'I I I think']) {
     const words = timed(input);
-    for (const strict of [false, true]) {
-      assert.deepEqual(new Disfluency().clean(words, { strict }), words.slice(-2));
-    }
+    assert.deepEqual(new Disfluency().clean(words), words.slice(-2));
   }
   assert.equal(cleanText('I, I think so.'), 'I think so.');
   assert.equal(cleanText('I I I think the the main thing'), 'I think the the main thing');
@@ -74,10 +70,8 @@ test('repeated subject pronouns start a clause in Vietnamese, English and German
     ['de', 'Ich ich glaube schon.', 'Ich glaube schon.'],
     ['de', 'Er er kommt.', 'Er kommt.'],
   ]) {
-    for (const strict of [false, true]) {
-      const words = new Disfluency().clean(timed(input), { language, strict });
-      assert.equal(textOf(words), expected, input);
-    }
+    const words = new Disfluency().clean(timed(input), { language });
+    assert.equal(textOf(words), expected, input);
   }
 });
 
@@ -129,9 +123,7 @@ test('clean verbatim preserves both timed words in the Vietnamese expression “
       { text: 'vân.', startMs: 127492, endMs: 127992 },
     ],
   ]) {
-    for (const strict of [false, true]) {
-      assert.deepEqual(new Disfluency().clean(words, { strict }), words);
-    }
+    assert.deepEqual(new Disfluency().clean(words), words);
   }
 });
 
@@ -141,33 +133,29 @@ test('sees repeats through fillers', () => {
 });
 
 test('cut-off punctuation allows a restart and quotes still keep separate words', () => {
-  for (const strict of [false, true]) {
-    for (const mark of ['—', '-', ';']) {
-      const words = timed(`I${mark} I think`);
-      assert.deepEqual(new Disfluency().clean(words, { strict }), words.slice(1));
-    }
-    for (const input of ['By “I”, I mean myself.', 'They called it “you”— you heard them.']) {
-      const words = timed(input);
-      assert.deepEqual(new Disfluency().clean(words, { strict }), words);
-    }
+  for (const mark of ['—', '-', ';']) {
+    const words = timed(`I${mark} I think`);
+    assert.deepEqual(new Disfluency().clean(words), words.slice(1));
+  }
+  for (const input of ['By “I”, I mean myself.', 'They called it “you”— you heard them.']) {
+    const words = timed(input);
+    assert.deepEqual(new Disfluency().clean(words), words);
   }
 });
 
 test('a hesitation or lead-in can identify a false start at a chunk end or before a pause', () => {
-  for (const strict of [false, true]) {
-    for (const [input, expected] of [
-      ['so I I', 'so I'], ['I uh I', 'I'], ['with uh with', 'with'],
-      ['very very', 'very very'], ['vân vân', 'vân vân'], ['I told you you', 'I told you you'],
-    ]) {
-      const words = timed(input);
-      const cleaned = new Disfluency().clean(words, { strict });
-      assert.equal(textOf(cleaned), expected, input);
-      assert.equal(cleaned.at(-1).startMs, words.at(-1).startMs);
-    }
-    const words = timed('so I I');
-    words.push({ text: 'think', startMs: 2000, endMs: 2300 });
-    assert.equal(textOf(new Disfluency().clean(words, { strict })), 'so I think');
+  for (const [input, expected] of [
+    ['so I I', 'so I'], ['I uh I', 'I'], ['with uh with', 'with'],
+    ['very very', 'very very'], ['vân vân', 'vân vân'], ['I told you you', 'I told you you'],
+  ]) {
+    const words = timed(input);
+    const cleaned = new Disfluency().clean(words);
+    assert.equal(textOf(cleaned), expected, input);
+    assert.equal(cleaned.at(-1).startMs, words.at(-1).startMs);
   }
+  const words = timed('so I I');
+  words.push({ text: 'think', startMs: 2000, endMs: 2300 });
+  assert.equal(textOf(new Disfluency().clean(words)), 'so I think');
 });
 
 test('a final comma stays on the surviving copy of an unfinished restart', () => {
@@ -177,9 +165,7 @@ test('a final comma stays on the surviving copy of an unfinished restart', () =>
     ['I was like, I was like, happy', 'I was like, happy'],
     ['I am, I am, and proud of it.', 'I am, I am, and proud of it.'],
   ]) {
-    for (const strict of [false, true]) {
-      assert.equal(textOf(new Disfluency().clean(timed(input), { strict })), expected, input);
-    }
+    assert.equal(textOf(new Disfluency().clean(timed(input))), expected, input);
   }
 });
 
@@ -189,9 +175,9 @@ test('repairs capitals and sentence punctuation', () => {
   assert.equal(cleanText('Um, hello'), 'Hello');
 });
 
-test('a ♪ between a dropped sentence start and the next word keeps the capital for that word', () => {
-  assert.equal(cleanText('Um [Music] so we start.'), '♪ So we start.');
-  assert.equal(cleanText('Done. Uh, [Music] and then'), 'Done. ♪ And then');
+test('a dropped sound tag between a dropped sentence start and the next word keeps the capital for that word', () => {
+  assert.equal(cleanText('Um [Music] so we start.'), 'So we start.');
+  assert.equal(cleanText('Done. Uh, [Music] and then'), 'Done. And then');
 });
 
 test('absorbs dropped time into the previous word', () => {
@@ -222,27 +208,6 @@ test('drop option removes only the chosen kinds', () => {
   assert.equal(cleanText('So, um, I I I think', { drop: ['filler'] }), 'So I I I think');
 });
 
-test('turns [Music] tags into a standalone ♪', () => {
-  assert.equal(cleanText('[Music] So today we'), '♪ So today we');
-  assert.equal(cleanText('[Musik] Also, äh, ich'), '♪ Also, ich');
-  assert.equal(cleanText('[âm nhạc] Xin chào'), '♪ Xin chào', 'multi-word tag');
-  assert.equal(cleanText('[Applause] [Laughter] thanks'), '[Applause] [Laughter] thanks', 'other tags stay');
-  assert.equal(cleanText('[Musical] notes'), '[Musical] notes', 'whole-tag match only');
-  assert.equal(cleanText('[Music] um. Hi'), '♪ Hi', 'the note takes no punctuation from dropped words');
-});
-
-test('merges consecutive music tags into one note spanning their time', () => {
-  const words = [
-    { text: '[Music]', startMs: 0, endMs: 2000 },
-    { text: '[Music]', startMs: 2000, endMs: 5000 },
-    { text: 'Hello', startMs: 5200, endMs: 5500 },
-  ];
-  const out = new Disfluency().clean(words);
-  assert.deepEqual(out.map((w) => [w.text, w.startMs, w.endMs]), [['♪', 0, 5000], ['Hello', 5200, 5500]]);
-  // The note is its own chunk even without a pause before the next words.
-  assert.deepEqual(new CaptionChunker().build(out).map((c) => c.text), ['♪', 'Hello']);
-});
-
 test('handles empty and filler-only input', () => {
   const d = new Disfluency();
   assert.deepEqual(d.clean([]), []);
@@ -265,59 +230,53 @@ test('shares unchanged words and copies only words repaired during cleaning', ()
   assert.deepEqual(words, snapshot);
 });
 
-const strictText = (sentence) => new Disfluency().clean(timed(sentence), { strict: true }).map((w) => w.text).join(' ');
-
-test('strict cleaning drops every sound tag, [Music] included', () => {
-  assert.equal(strictText('[Applause] Thank you so much'), 'Thank you so much');
-  assert.equal(strictText('that was great [Laughter] anyway'), 'that was great anyway');
-  assert.equal(strictText('[Music] So, um, today we'), 'So today we', 'no ♪ in strict mode');
-  assert.equal(strictText('[Musik] [Applaus] Also, äh, ich'), 'Also, ich');
-  assert.equal(strictText('[âm nhạc] Xin chào'), 'Xin chào', 'multi-word tag');
-  assert.equal(strictText('[indistinct chatter in the background] hi'), 'hi', 'long tag');
+test('clean verbatim drops every sound tag, [Music] included', () => {
+  assert.equal(cleanText('[Applause] Thank you so much'), 'Thank you so much');
+  assert.equal(cleanText('that was great [Laughter] anyway'), 'that was great anyway');
+  assert.equal(cleanText('[Music] So, um, today we'), 'So today we', 'no ♪');
+  assert.equal(cleanText('[Musik] [Applaus] Also, äh, ich'), 'Also, ich');
+  assert.equal(cleanText('[âm nhạc] Xin chào'), 'Xin chào', 'multi-word tag');
+  assert.equal(cleanText('[indistinct chatter in the background] hi'), 'hi', 'long tag');
+  assert.equal(cleanText('[Music]'), '', 'music-only caption disappears');
 });
 
-test('strict cleaning drops one-token and glued Vietnamese sound tags', () => {
+test('clean verbatim drops one-token and glued Vietnamese sound tags', () => {
   const words = [
     { text: 'Tan', startMs: 0, endMs: 400 },
     { text: '[âm nhạc]', startMs: 400, endMs: 640 },
     { text: '[ca hát]', startMs: 640, endMs: 900 },
     { text: 'nay', startMs: 900, endMs: 1200 },
   ];
-  assert.deepEqual(new Disfluency().clean(words, { strict: true }).map((w) => w.text), ['Tan', 'nay']);
-  assert.deepEqual(new Disfluency().clean(words).map((w) => w.text), ['Tan', '♪', '[ca hát]', 'nay']);
+  assert.deepEqual(new Disfluency().clean(words).map((w) => w.text), ['Tan', 'nay']);
 });
 
-test('strict cleaning keeps a tag’s stop, and bleeped words', () => {
-  assert.equal(strictText('and that was it [Laughter]. So'), 'and that was it. So');
-  assert.equal(strictText('It ended. [Applause]. Next'), 'It ended. Next');
-  assert.equal(strictText('what the [ __ ] is that'), 'what the [ __ ] is that', '"[ __ ]" is a word, not a sound');
-  assert.equal(strictText('[an unclosed bracket and many more words follow'), '[an unclosed bracket and many more words follow');
+test('clean verbatim keeps a tag’s stop, and bleeped words', () => {
+  assert.equal(cleanText('and that was it [Laughter]. So'), 'and that was it. So');
+  assert.equal(cleanText('It ended. [Applause]. Next'), 'It ended. Next');
+  assert.equal(cleanText('what the [ __ ] is that'), 'what the [ __ ] is that', '"[ __ ]" is a word, not a sound');
+  assert.equal(cleanText('[an unclosed bracket and many more words follow'), '[an unclosed bracket and many more words follow');
 });
 
-test('strict cleaning leaves the gap a sound tag covered, and finds repeats across it', () => {
+test('clean verbatim leaves the gap a sound tag covered, and finds repeats across it', () => {
   const words = [
     { text: 'Hello', startMs: 0, endMs: 300 },
     { text: '[Applause]', startMs: 300, endMs: 4000 },
     { text: 'everyone', startMs: 4000, endMs: 4400 },
   ];
-  const out = new Disfluency().clean(words, { strict: true });
+  const out = new Disfluency().clean(words);
   assert.deepEqual(out.map((w) => [w.text, w.startMs, w.endMs]), [['Hello', 0, 300], ['everyone', 4000, 4400]]);
-  assert.equal(strictText('I I [Laughter] I think'), 'I think');
+  assert.equal(cleanText('I I [Laughter] I think'), 'I think');
 });
 
-test('without strict, sound tags other than [Music] stay', () => {
-  assert.equal(cleanText('[Applause] Thank you'), '[Applause] Thank you');
+test('clean verbatim stops a tag at its first "]", even before a full-width stop', () => {
+  assert.equal(cleanText('[拍手]。 ありがとう [音楽]'), 'ありがとう');
+  assert.equal(cleanText('はい [拍手]。 ありがとう'), 'はい。 ありがとう');
+  assert.equal(cleanText('[Applause]and more] words'), '[Applause]and more] words', 'a "]" glued to letters is no tag end');
 });
 
-test('strict cleaning stops a tag at its first "]", even before a full-width stop', () => {
-  assert.equal(strictText('[拍手]。 ありがとう [音楽]'), 'ありがとう');
-  assert.equal(strictText('はい [拍手]。 ありがとう'), 'はい。 ありがとう');
-  assert.equal(strictText('[Applause]and more] words'), '[Applause]and more] words', 'a "]" glued to letters is no tag end');
-});
-
-test('strict cleaning turns a comma before a tag into the tag’s stop', () => {
-  assert.equal(strictText('Well, [Laughter]. Next'), 'Well. Next');
-  assert.equal(strictText('Well, [Laughter] next'), 'Well, next', 'no stop on the tag: the comma stays');
+test('clean verbatim turns a comma before a tag into the tag’s stop', () => {
+  assert.equal(cleanText('Well, [Laughter]. Next'), 'Well. Next');
+  assert.equal(cleanText('Well, [Laughter] next'), 'Well, next', 'no stop on the tag: the comma stays');
 });
 
 test('a dropped tag that opened a caption cue hands the cue start to the next word', () => {
@@ -328,7 +287,7 @@ test('a dropped tag that opened a caption cue hands the cue start to the next wo
     { text: 'Thank', startMs: 8500, endMs: 9000, estimated: true, preserveLine: true },
     { text: 'you', startMs: 9000, endMs: 10000, estimated: true, preserveLine: true },
   ];
-  const out = new Disfluency().clean(words, { strict: true });
+  const out = new Disfluency().clean(words);
   assert.deepEqual(out.map((w) => [w.text, Boolean(w.cueStart)]), [['First', true], ['line', false], ['Thank', true], ['you', false]]);
   assert.deepEqual(new CaptionChunker().build(out).map((c) => c.text), ['First line', 'Thank you']);
   assert.equal(words[3].cueStart, undefined, 'the input words are not changed');
@@ -341,7 +300,7 @@ test('a filler right after a dropped tag does not stretch the word before it ove
     { text: 'um', startMs: 5300, endMs: 5600 },
     { text: 'anyway', startMs: 5600, endMs: 6000 },
   ];
-  const out = new Disfluency().clean(words, { strict: true });
+  const out = new Disfluency().clean(words);
   assert.deepEqual(out.map((w) => [w.text, w.startMs, w.endMs]), [['well', 0, 300], ['anyway', 5600, 6000]]);
   assert.deepEqual(new CaptionChunker().build(out).map((c) => c.text), ['well', 'anyway']);
 });
@@ -368,8 +327,8 @@ test('repetition never crosses sentence, speaker, manual-cue or pause boundaries
 test('empty speaker turns disappear and never donate punctuation to another speaker', () => {
   assert.equal(cleanText('>> Um,'), '');
   assert.equal(cleanText('>> Um >> Hello'), 'Hello');
-  assert.equal(strictText('Hello >> [Laughter]. >> Bye'), 'Hello Bye');
-  assert.equal(strictText('>> [Applause] um'), '');
+  assert.equal(cleanText('Hello >> [Laughter]. >> Bye'), 'Hello Bye');
+  assert.equal(cleanText('>> [Applause] um'), '');
   const words = new Disfluency().clean(timed('Hello >> Um, she knows'));
   assert.equal(words[1].text, 'She');
   assert.equal(words[1].speakerStart, true);
@@ -383,23 +342,19 @@ test('quote repair preserves opening and closing marks around removed fillers', 
   assert.equal(cleanText('>> "Uh >> hello'), 'hello', 'an unfinished quote stays with its speaker');
 });
 
-test('brief music next to speech stays without losing speaker boundaries', () => {
+test('dropping a sound tag preserves the speaker boundary for the next word', () => {
   const input = timed('Hello >> [Music] bye');
   const output = new Disfluency().clean(input);
   assert.equal(output[1].speakerStart, true);
-  assert.equal(textOf(output), 'Hello ♪ bye');
+  assert.equal(textOf(output), 'Hello bye');
   assert.equal(input[1].text, '>>');
-  // Zero-duration words come from live captions: their actual duration is unknown.
-  const live = [{ text: '[Music]', startMs: 0, endMs: 0 }, { text: 'Hello', startMs: 0, endMs: 0 }];
-  assert.equal(textOf(new Disfluency().clean(live)), '♪ Hello');
-  assert.equal(textOf(new Disfluency().clean(timed('[Music]'))), '♪', 'an isolated note remains');
 });
 
 const textOf = words => words.map(w => w.text).join(' ');
 
-test('a retained sound description is not searched for hesitation fillers', () => {
-  assert.equal(cleanText('[um] hello'), '[um] hello');
-  assert.equal(cleanText('[people say uh] hello'), '[people say uh] hello');
+test('detect does not search bracketed sound descriptions for hesitation fillers', () => {
+  assert.deepEqual(new Disfluency().detect(timed('[um] hello')), [undefined, undefined]);
+  assert.deepEqual(new Disfluency().detect(timed('[people say uh] hello')), [undefined, undefined, undefined, undefined]);
 });
 
 test('self-contained quotes and parentheses disappear with a removed filler', () => {
@@ -426,8 +381,8 @@ test('terminal repair avoids duplicate stops and closers in multiple scripts', (
     ['I said， um.', 'I said.'],
     ['I said、 um.', 'I said.'],
   ]) assert.equal(cleanText(input), expected, input);
-  assert.equal(strictText('انتهى؟ [Laughter].'), 'انتهى؟');
-  assert.equal(strictText('I said، [Laughter].'), 'I said.');
+  assert.equal(cleanText('انتهى؟ [Laughter].'), 'انتهى؟');
+  assert.equal(cleanText('I said، [Laughter].'), 'I said.');
 });
 
 test('a chain of fillers preserves its entire pause once cumulative absorption reaches one second', () => {
@@ -466,46 +421,71 @@ test('complete emphatic replies stay while unfinished repeated prefixes still cl
   assert.equal(cleanText('I think I think well you never'), 'I think well you never');
 });
 
-test('non-music sound tags become standalone chunks while bleeped words stay inline', () => {
-  const words = new Disfluency().clean(timed('everybody [Applause] hello'));
-  assert.deepEqual(new CaptionChunker().build(words).map((c) => c.text), ['everybody', '[Applause]', 'hello']);
+test('bleeped words stay inline while sound tags are dropped', () => {
   const bleep = new Disfluency().clean(timed('what the [ __ ] is that'));
   assert.deepEqual(new CaptionChunker().build(bleep).map((c) => c.text), ['what the [ __ ] is that']);
+  const words = new Disfluency().clean(timed('everybody [Applause] hello'));
+  assert.deepEqual(new CaptionChunker().build(words).map((c) => c.text), ['everybody hello']);
 });
 
-test('isolated Heat and Foreign guesses on auto-captions become a music note', () => {
+test('clean verbatim drops isolated Heat and Foreign guesses on auto-captions', () => {
   const auto = { auto: true };
-  assert.equal(cleanText('Heat. Heat.', auto), '♪');
-  assert.equal(cleanText('Foreign! Foreign!', auto), '♪');
-  assert.equal(cleanText('Hello. Heat. Heat. Welcome back.', auto), 'Hello. ♪ Welcome back.');
-  assert.equal(cleanText('[Music] Heat.', auto), '♪');
-  assert.deepEqual(
-    new CaptionChunker().build(new Disfluency().clean(timed('Heat. Heat.'), auto)).map((c) => c.text),
-    ['♪']
-  );
+  assert.equal(cleanText('Heat. Heat.', auto), '');
+  assert.equal(cleanText('Foreign! Foreign!', auto), '');
+  assert.equal(cleanText('Hello. Heat. Heat. Welcome back.', auto), 'Hello. Welcome back.');
+  assert.equal(cleanText('[Music] Heat.', auto), '');
+  assert.equal(cleanText('hello [Music] Heat. [Music] welcome back.', auto), 'hello welcome back.');
+  assert.equal(cleanText('hello [Music] Heat [Music] welcome back.', auto), 'hello welcome back.');
+  assert.equal(cleanText('hello [Music] um Heat. [Applause] welcome', auto), 'hello welcome');
+  assert.equal(cleanText('Hello. Heat um [Music] welcome', auto), 'Hello. welcome');
 });
 
 test('real heat and foreign phrases stay, and manual tracks keep isolated Heat', () => {
   assert.equal(cleanText('Turn up the heat.', { auto: true }), 'Turn up the heat.');
   assert.equal(cleanText('I feel the heat', { auto: true }), 'I feel the heat');
+  assert.equal(cleanText('turn up the heat [Music] welcome', { auto: true }), 'turn up the heat welcome');
+  assert.equal(cleanText('[Music] heat up the room', { auto: true }), 'heat up the room');
   assert.equal(cleanText('foreign policy talks', { auto: true }), 'foreign policy talks');
   assert.equal(cleanText('Heat. Heat.'), 'Heat. Heat.');
   const manual = timed('Heat. Heat.').map((word) => ({ ...word, estimated: true }));
   assert.equal(new Disfluency().clean(manual).map((w) => w.text).join(' '), 'Heat. Heat.');
 });
 
-test('strict cleaning drops isolated Heat and Foreign guesses on auto-captions', () => {
-  assert.equal(cleanText('Hello. Heat. Heat. Welcome back.', { auto: true, strict: true }), 'Hello. Welcome back.');
-  assert.equal(cleanText('Heat. Heat.', { auto: true, strict: true }), '');
-  assert.equal(cleanText('Turn up the heat.', { auto: true, strict: true }), 'Turn up the heat.');
+test('dropping a sound tag on a manual cue line preserves the break and reply timestamp', () => {
+  require('../src/core/rolling-merger.js');
+  const { Json3Parser } = require('../src/core/json3-parser.js');
+  const words = new Json3Parser().parseWords({
+    events: [
+      { tStartMs: 0, dDurationMs: 4500, segs: [{ utf8: '- Hello\n[Music] - Hi' }] },
+      { tStartMs: 5000, dDurationMs: 1000, segs: [{ utf8: 'Next' }] },
+    ],
+  });
+  const snapshot = structuredClone(words);
+  const cleaned = new Disfluency().clean(words);
+  const chunks = new CaptionChunker().build(cleaned);
+  assert.deepEqual(chunks.map((c) => c.text), ['- Hello', '- Hi', 'Next']);
+  assert.equal(chunks[0].startMs, 0);
+  assert.ok(chunks[1].startMs >= 3000, `second line starts at its own timestamp (${chunks[1].startMs}ms)`);
+  assert.equal(chunks[2].startMs, 5000);
+  assert.deepEqual(words, snapshot, 'source words are not mutated');
+
+  // A standalone tag line between two manual lines splits them at their own timestamps too.
+  const threeLines = new Json3Parser().parseWords({
+    events: [
+      { tStartMs: 0, dDurationMs: 4500, segs: [{ utf8: '- Hello\n[Music]\n- Hi' }] },
+    ],
+  });
+  const threeChunks = new CaptionChunker().build(new Disfluency().clean(threeLines));
+  assert.deepEqual(threeChunks.map((c) => c.text), ['- Hello', '- Hi']);
+  assert.ok(threeChunks[1].startMs >= 3000);
 });
 
 test('live cleaning keeps heat when the previous chunk ended mid-phrase', () => {
   const words = [{ text: 'heat.', startMs: 900, endMs: 1150 }];
   const previousWord = { text: 'the', startMs: 600, endMs: 850 };
   assert.deepEqual(new Disfluency().clean(words, { auto: true, previousWord }), words);
-  assert.equal(
-    new Disfluency().clean(words, { auto: true, previousWord: { text: 'Hello.', startMs: 0, endMs: 400 } })[0].text,
-    '♪'
+  assert.deepEqual(
+    new Disfluency().clean(words, { auto: true, previousWord: { text: 'Hello.', startMs: 0, endMs: 400 } }),
+    []
   );
 });

@@ -81,13 +81,13 @@
     date.getMonth() === 11 || (date.getMonth() === 0 && date.getDate() === 1);
   const festiveActive = (festive, date) => festive !== false && isFestiveSeason(date);
 
-  // Clean verbatim hides fillers and false starts. Its stricter level, cleanStrict, also
-  // hides YouTube's sound tags ("[Applause]", "[Music]"…) and ">>" speaker markers; it does nothing while clean is off.
+  // Clean verbatim hides fillers, false starts, YouTube's sound tags ("[Applause]", "[Music]"…)
+  // and ">>" speaker markers.
   // enabled: the popup's master switch. Off leaves YouTube's own captions alone
   // everywhere and dims the toolbar icon (background.js).
   const DEFAULTS = {
     enabled: true,
-    style: 'frosted', size: 'medium', clean: true, cleanStrict: false, highlight: true, boringHighlight: false,
+    style: 'frosted', size: 'medium', clean: true, highlight: true, boringHighlight: false,
     dualTray: true,
     frostedWindow: 'medium', tiktokWindow: 'off', boringWindow: '75', tiktokColor: 'pink', festive: true,
   };
