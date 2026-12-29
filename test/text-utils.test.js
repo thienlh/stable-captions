@@ -27,6 +27,22 @@ test('overlapSize measures rolling suffix/prefix overlap case- and punctuation-i
   assert.equal(m.overlapSize(['Hallo', 'Welt'], ['Wie', 'geht', 'es?']), 0);
 });
 
+test('overlapSize handles empty, one-word, and shorter suffix/prefix matches', () => {
+  const merger = new RollingTextMerger();
+  const cases = [
+    { previous: [], next: ['word'], expected: 0 },
+    { previous: ['word'], next: [], expected: 0 },
+    { previous: ['same'], next: ['same'], expected: 1 },
+    { previous: ['same'], next: ['different'], expected: 0 },
+    { previous: ['one', 'two', 'three'], next: ['two', 'three', 'four'], expected: 2 },
+    { previous: ['one', 'two', 'three'], next: ['three', 'two', 'one'], expected: 1 },
+  ];
+
+  for (const { previous, next, expected } of cases) {
+    assert.equal(merger.overlapSize(previous, next), expected);
+  }
+});
+
 test('splitWords attaches stray punctuation to its word', () => {
   assert.deepEqual(TextUtils.splitWords('hello , world !'), ['hello,', 'world!']);
   assert.deepEqual(TextUtils.splitWords('« Bonjour » ? ¿ Qué ?'), ['«Bonjour»?', '¿Qué?']);
