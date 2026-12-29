@@ -2,13 +2,13 @@
   'use strict';
 
   // Saved choice wins over the browser language. English stays the default
-  // unless the browser asks for Vietnamese or the visitor picked it.
+  // unless the browser asks for Vietnamese or Chinese, or the visitor picked one.
   const KEY = 'stable-captions-locale';
 
   const readChoice = () => {
     try {
       const value = localStorage.getItem(KEY);
-      return value === 'en' || value === 'vi' ? value : null;
+      return value === 'en' || value === 'vi' || value === 'zh' ? value : null;
     } catch {
       return null;
     }
@@ -25,33 +25,76 @@
     return list.filter((tag) => typeof tag === 'string' && tag);
   };
 
-  const browserWantsVietnamese = () => browserLanguages().some((tag) => tag.toLowerCase().split('-')[0] === 'vi');
+  const languagePrefix = (tag) => tag.toLowerCase().split('-')[0];
 
-  const pageLocale = () => (/\/vi(?:\/index\.html)?\/?$/.test(location.pathname) ? 'vi' : 'en');
+  const browserWantsVietnamese = () => browserLanguages().some((tag) => languagePrefix(tag) === 'vi');
 
-  const preferredLocale = () => readChoice() || (browserWantsVietnamese() ? 'vi' : 'en');
+  const browserWantsChinese = () => browserLanguages().some((tag) => languagePrefix(tag) === 'zh');
 
-  const englishPath = (pathname) => pathname.replace(/\/vi(?:\/index\.html)?\/?$/, '/') || '/';
-
-  const vietnamesePath = (pathname) => {
-    if (/\/vi(?:\/index\.html)?\/?$/.test(pathname)) return pathname.replace(/\/vi(?:\/index\.html)?\/?$/, '/vi/');
-    if (pathname.endsWith('/index.html')) return `${pathname.slice(0, -'index.html'.length)}vi/`;
-    if (pathname.endsWith('/')) return `${pathname}vi/`;
-    return `${pathname}/vi/`;
+  const pageLocale = () => {
+    if (/\/zh(?:\/index\.html)?\/?$/.test(location.pathname)) return 'zh';
+    if (/\/vi(?:\/index\.html)?\/?$/.test(location.pathname)) return 'vi';
+    return 'en';
   };
 
-  // Only the English entry URL follows the preference. A direct /vi/ visit stays Vietnamese.
-  if (pageLocale() === 'en' && preferredLocale() === 'vi') {
-    location.replace(vietnamesePath(location.pathname) + location.search + location.hash);
-    return;
+  const preferredLocale = () => {
+    const saved = readChoice();
+    if (saved) return saved;
+    // navigator.languages is ordered. The first Vietnamese or Chinese tag wins.
+    for (const tag of browserLanguages()) {
+      const prefix = languagePrefix(tag);
+      if (prefix === 'vi' || prefix === 'zh') return prefix;
+    }
+    return 'en';
+  };
+
+  const stripLocale = (pathname) => {
+    let root = pathname.replace(/\/(?:vi|zh)(?:\/index\.html)?\/?$/, '/') || '/';
+    if (root.endsWith('/index.html')) root = root.slice(0, -'index.html'.length) || '/';
+    return root;
+  };
+
+  const englishPath = (pathname) => stripLocale(pathname);
+
+  const localePath = (pathname, locale) => {
+    const root = stripLocale(pathname);
+    if (locale === 'en') return root;
+    const prefix = root.endsWith('/') ? root : `${root}/`;
+    return `${prefix}${locale}/`;
+  };
+
+  const vietnamesePath = (pathname) => localePath(pathname, 'vi');
+  const chinesePath = (pathname) => localePath(pathname, 'zh');
+
+  // Only the English entry URL follows the preference. A direct /vi/ or /zh/ visit stays put.
+  if (pageLocale() === 'en') {
+    const preferred = preferredLocale();
+    if (preferred === 'vi' || preferred === 'zh') {
+      location.replace(localePath(location.pathname, preferred) + location.search + location.hash);
+      return;
+    }
   }
+
+  const localeFromLink = (link) => {
+    const tag = (link.getAttribute('hreflang') || '').toLowerCase();
+    if (tag === 'vi' || tag.startsWith('vi-')) return 'vi';
+    if (tag === 'zh' || tag.startsWith('zh-')) return 'zh';
+    return 'en';
+  };
 
   const bindSwitch = () => {
     document.querySelectorAll('a.lang').forEach((link) => {
-      link.addEventListener('click', () => {
-        const next = link.getAttribute('hreflang') === 'vi' ? 'vi' : 'en';
-        saveChoice(next);
-      });
+      link.addEventListener('click', () => saveChoice(localeFromLink(link)));
+    });
+    const menu = document.querySelector('details.lang-switch');
+    if (!menu) return;
+    document.addEventListener('click', (event) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+    menu.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !menu.open) return;
+      menu.open = false;
+      menu.querySelector('summary').focus();
     });
   };
 
@@ -64,9 +107,11 @@
     readChoice,
     saveChoice,
     browserWantsVietnamese,
+    browserWantsChinese,
     preferredLocale,
     pageLocale,
     englishPath,
     vietnamesePath,
+    chinesePath,
   };
 })();
