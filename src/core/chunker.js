@@ -13,6 +13,7 @@
     pauseMs: 600, // silence that forces a new chunk
     onsetPauseMs: 750, // estimated silence from word onset when ASR stretches endMs
     softPauseMs: 300, // internal pause preferred when cutting an unpunctuated full chunk
+    softTailPauseMs: 400, // pause after 1-2 words past a full unpunctuated chunk that marks a clause end
     holdMs: 500, // keep a chunk visible briefly after its last word
     minCommaWords: 3, // break after a comma once the chunk has this many words
     strandWords: 3, // a sentence end this close to a full chunk is not left on its own
@@ -51,6 +52,17 @@
     'và', 'nhưng', 'hoặc', 'của', 'là', 'trong', 'cho', 'với', 'một', 'những', 'các',
     'đã', 'đang', 'sẽ', 'không', 'rất', 'vì', 'nếu', 'khi', 'để',
   ]);
+
+  // Subset of DANGLING_END that also regularly close an English clause before a
+  // pause ("it really isn't", "any of this"), so they are not pulled across silence.
+  const PAUSE_CLOSERS = new Set([
+    "don't", "doesn't", "didn't", "can't", "won't", "wouldn't", "couldn't", "shouldn't",
+    "isn't", "aren't", "wasn't", "weren't", "haven't", "hasn't", "hadn't",
+    'this', 'that', 'these', 'those',
+  ]);
+
+  // Clause-opening coordinators that start a new clause rather than finishing the previous one.
+  const CLAUSE_STARTERS = new Set(['and', 'but', 'or', 'nor', 'so', 'if', 'when', 'while', 'because', 'although', 'though']);
 
   // English first-person contractions are always Title-Case even mid-sentence.
   const EN_FIRST_PERSON = new Set(['i', "i'm", "i've", "i'll", "i'd", 'i’m', 'i’ve', 'i’ll', 'i’d']);
@@ -285,6 +297,18 @@
       return /\p{Lu}.*['’]s$/u.test(t) && /^\p{Lu}/u.test(next.text);
     }
 
+    /** Speech pause between two adjacent words (real gap or onset-estimated silence). */
+    _pairPause(last, next) {
+      if (!last || !next) return 0;
+      return Math.max(next.startMs - last.endMs, this.onsetPauseMs(last, next));
+    }
+
+    /** True when `word` strongly pulls forward even across a speech pause. */
+    _isStrongDanglingEnd(word, next) {
+      if (!this.isDanglingEnd(word, next)) return false;
+      return !PAUSE_CLOSERS.has(this.text.comparableWord(word.text));
+    }
+
     /**
      * Preferred cut index inside a full unpunctuated chunk: first at the strongest
      * internal speech pause, then before a likely sentence-start capital, otherwise
@@ -292,15 +316,16 @@
      */
     unpunctuatedCut(current, next, sentenceStarts = null) {
       if (current.length < 3) return 0;
+      const last = current[current.length - 1];
       const nextLen = this._addedLength(next);
+      const boundaryPause = this._pairPause(last, next);
+      const cleanBoundaryPause = boundaryPause >= this.opts.softPauseMs && !this._isStrongDanglingEnd(last, next);
       // 1. Cut at the strongest internal speech pause when the moved tail fits with `next`.
-      let bestPause = this.opts.softPauseMs;
+      //    If there is already a clean pause right before `next`, only cut earlier for a stronger one.
+      let bestPause = cleanBoundaryPause ? boundaryPause + 1 : this.opts.softPauseMs;
       let pauseCut = 0;
       for (let cut = 2; cut < current.length; cut++) {
-        const pause = Math.max(
-          current[cut].startMs - current[cut - 1].endMs,
-          this.onsetPauseMs(current[cut - 1], current[cut])
-        );
+        const pause = this._pairPause(current[cut - 1], current[cut]);
         if (pause >= bestPause && this._sliceLength(current, cut, current.length) + nextLen <= this.opts.maxChars) {
           bestPause = pause;
           pauseCut = cut;
@@ -319,9 +344,11 @@
         }
         // When `next` itself starts a new sentence, keep the boundary right before it
         // instead of pulling a trailing word (e.g. Vietnamese question-final "không") across.
-        const last = current[current.length - 1];
         if (sentenceStarts.has(next) && !this._blocksSentenceCut(last, next)) return 0;
       }
+
+      // Keep a clean soft-pause boundary instead of pulling a trailing word across it.
+      if (cleanBoundaryPause) return 0;
 
       // 3. Step back past up to 2 dangling words (e.g. "what a", "of my", "I'm the").
       return this.danglingCut(current, next);
@@ -348,7 +375,7 @@
     }
 
     /** Steps back past up to 2 trailing dangling words when the moved words fit with `next`. */
-    danglingCut(current, next) {
+    danglingCut(current, next, { acrossPause = false } = {}) {
       if (current.length < 3) return 0;
       let cut = current.length;
       const minCut = Math.max(2, current.length - 2);
@@ -356,7 +383,10 @@
       while (cut > minCut) {
         const trailing = current[cut - 1];
         const following = current[cut] || next;
-        if (!this.isDanglingEnd(trailing, following)) break;
+        const dangling = acrossPause
+          ? this._isStrongDanglingEnd(trailing, following)
+          : this.isDanglingEnd(trailing, following);
+        if (!dangling) break;
         const nextCut = cut - 1;
         if (this._sliceLength(current, nextCut, current.length) + nextLen > this.opts.maxChars) break;
         cut = nextCut;
@@ -397,11 +427,35 @@
      * is at most strandWords; 0 when more follow. Cutting before them would
      * leave them stranded in a chunk of their own.
      */
-    strandedTail(words, i) {
+    strandedTail(words, i, { unpunctuated = false } = {}) {
       for (let n = 1; n <= this.opts.strandWords; n++) {
         const word = words[i + n - 1];
         if (!word || (n > 1 && this._mustBreakPair(words[i + n - 2], word))) return n - 1;
         if (this.text.sentenceIsComplete(word.text) || this._endsClause(word)) return n;
+      }
+      if (!unpunctuated || this.opts.strandWords < 1) return 0;
+      // On unpunctuated tracks, conversational sentence ends often pause 400-740 ms
+      // (below onsetPauseMs). Recognize 1-2 finishing words before such a pause so
+      // the final word ("anytime", "bored", "off", "of this") is not left out,
+      // unless there is already a clean boundary right before words[i] that is at
+      // least as strong.
+      const prev = i > 0 ? words[i - 1] : null;
+      const beforePause = prev ? this._pairPause(prev, words[i]) : 0;
+      const minTailPause = prev && beforePause >= this.opts.softPauseMs && !this._isStrongDanglingEnd(prev, words[i])
+        ? Math.max(this.opts.softTailPauseMs, beforePause + 1)
+        : this.opts.softTailPauseMs;
+      const limit = Math.min(2, this.opts.strandWords);
+      for (let n = 1; n <= limit; n++) {
+        const cur = words[i + n - 1];
+        const nxt = words[i + n];
+        if (!cur || !nxt) return 0;
+        if (n > 1) {
+          if (this._pairPause(words[i + n - 2], cur) >= this.opts.softPauseMs) return 0;
+          if (CLAUSE_STARTERS.has(this.text.comparableWord(words[i].text))) return 0;
+        }
+        if (this._pairPause(cur, nxt) >= minTailPause && !this._isStrongDanglingEnd(cur, nxt)) {
+          return n;
+        }
       }
       return 0;
     }
@@ -411,7 +465,7 @@
      * last comma, or else where the two chunks come out about even. 0 when the
      * tail fits with neither.
      */
-    earlyCut(current, tail) {
+    earlyCut(current, tail, { unpunctuated = false } = {}) {
       const tailLen = this._length(tail) + (tail[0].glue ? 0 : 1);
       for (let i = current.length - 2; i >= 1; i--) {
         if (this._endsClause(current[i])) {
@@ -420,14 +474,16 @@
         }
       }
       let best = 0;
-      let bestGap = Infinity;
+      let bestScore = Infinity;
       for (let cut = 2; cut < current.length; cut++) {
         const restLen = this._sliceLength(current, cut, current.length) + tailLen;
         if (restLen <= this.opts.maxChars) {
           const gap = Math.abs(this._sliceLength(current, 0, cut) - restLen);
-          if (gap < bestGap) {
+          const dangling = unpunctuated && this.isDanglingEnd(current[cut - 1], current[cut]);
+          const score = gap + (dangling ? 8 : 0);
+          if (score < bestScore || (score === bestScore && !dangling)) {
             best = cut;
-            bestGap = gap;
+            bestScore = score;
           }
         }
       }
@@ -578,16 +634,16 @@
         if (pulledIn) pulledIn--;
         else if (r.hardBreak(current, word)) close();
         else if (r.hasOnsetPause(current, word)) {
-          close((unpunctuated && r.danglingCut(current, word)) || current.length);
+          close((unpunctuated && r.danglingCut(current, word, { acrossPause: true })) || current.length);
         } else if (r.isFull(current, word)) {
           // The whole timeline is known, so look ahead: a sentence or clause that
           // ends a few words later goes into this chunk if it fits, or else the
           // chunk is cut early so those words don't end up on their own.
-          const tailLen = r.strandedTail(words, i);
+          const tailLen = r.strandedTail(words, i, { unpunctuated });
           if (tailLen) {
             const tail = words.slice(i, i + tailLen);
             if (r._length(current) + (tail[0].glue ? 0 : 1) + r._length(tail) <= r.opts.maxChars) pulledIn = tailLen - 1;
-            else close(r.earlyCut(current, tail) || current.length);
+            else close(r.earlyCut(current, tail, { unpunctuated }) || current.length);
           } else {
             close((unpunctuated && r.unpunctuatedCut(current, word, sentenceStarts)) || r.phraseCut(current, word) || current.length);
           }

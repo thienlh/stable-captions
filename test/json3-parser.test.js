@@ -652,3 +652,105 @@ test('ASR events keep an explicit space at their boundary', () => {
   ] }, { asr: true });
   assert.equal(globalThis.YTSC.TextUtils.captionText(replay), '我你好 world');
 });
+
+test('ASR pre-pause shifted tail words anchored 1000 ms before the next utterance are pulled back to their sentence', () => {
+  const parser = new Json3Parser();
+  // Real unpunctuated YouTube ASR shape (fa6piXJo-3s): "disgusting" belongs to
+  // "no it's" before a long pause, but YouTube anchors it at nextStart - 1000 ms.
+  const words = parser.parseWords({
+    events: [
+      {
+        tStartMs: 425720,
+        dDurationMs: 3319,
+        wWinId: 1,
+        segs: [
+          { utf8: 'own' },
+          { utf8: ' sausages', tOffsetMs: 280 },
+          { utf8: ' no', tOffsetMs: 919 },
+          { utf8: " it's", tOffsetMs: 1080 },
+        ],
+      },
+      { tStartMs: 431469, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      {
+        tStartMs: 431479,
+        dDurationMs: 4601,
+        wWinId: 1,
+        segs: [
+          { utf8: 'disgusting' },
+          { utf8: ' now', tOffsetMs: 1000 },
+          { utf8: ' I', tOffsetMs: 1160 },
+          { utf8: ' feel', tOffsetMs: 1321 },
+          { utf8: ' better', tOffsetMs: 1681 },
+        ],
+      },
+    ],
+  }, { asr: true });
+
+  const its = words.find((w) => w.text === "it's");
+  const disgusting = words.find((w) => w.text === 'disgusting');
+  const now = words.find((w) => w.text === 'now');
+  assert.equal(disgusting.startMs, its.startMs + 250, 'shifted word moves right after the previous word');
+  assert.equal(its.endMs, disgusting.startMs, 'no artificial silence before the final word');
+  assert.ok(now.startMs - disgusting.endMs > 3000, 'real pause now falls after the final word');
+
+  // Non-1000 ms offsets, punctuated sentence ends, speaker turns, sound tags and
+  // non-ASR tracks keep their original timestamps.
+  const nonAnchor = parser.parseWords({
+    events: [
+      { tStartMs: 1000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'for' }, { utf8: ' his', tOffsetMs: 200 }, { utf8: ' throat', tOffsetMs: 400 }] },
+      { tStartMs: 3400, dDurationMs: 3000, wWinId: 1, segs: [{ utf8: 'and' }, { utf8: ' the', tOffsetMs: 1201 }] },
+    ],
+  }, { asr: true });
+  assert.equal(nonAnchor.find((w) => w.text === 'and').startMs, 3400);
+
+  const punctuated = parser.parseWords({
+    events: [
+      { tStartMs: 1000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'All' }, { utf8: ' done.', tOffsetMs: 300 }] },
+      { tStartMs: 4000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'Next' }, { utf8: ' up', tOffsetMs: 1000 }] },
+    ],
+  }, { asr: true });
+  assert.equal(punctuated.find((w) => w.text === 'Next').startMs, 4000);
+
+  const speaker = parser.parseWords({
+    events: [
+      { tStartMs: 1000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'no' }, { utf8: " it's", tOffsetMs: 200 }] },
+      { tStartMs: 4000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'wait', isSpeakerChange: 1 }, { utf8: ' now', tOffsetMs: 1000 }] },
+    ],
+  }, { asr: true });
+  assert.equal(speaker.find((w) => w.text === 'wait').startMs, 4000);
+
+  const manual = parser.parseWords({
+    events: [
+      { tStartMs: 1000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'no' }, { utf8: " it's", tOffsetMs: 200 }] },
+      { tStartMs: 4000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'disgusting' }, { utf8: ' now', tOffsetMs: 1000 }] },
+    ],
+  }, { asr: false });
+  assert.equal(manual.find((w) => w.text === 'disgusting').startMs, 4000);
+
+  // Interpolated multi-word first segs with a synthetic 1000 ms gap must not split across silence.
+  const interpolated = parser.parseWords({
+    events: [
+      { tStartMs: 0, dDurationMs: 1000, wWinId: 1, segs: [{ utf8: 'he' }, { utf8: ' left', tOffsetMs: 200 }] },
+      { tStartMs: 5000, dDurationMs: 3000, wWinId: 1, segs: [{ utf8: 'good luck' }, { utf8: ' today', tOffsetMs: 2000 }] },
+    ],
+  }, { asr: true });
+  assert.equal(interpolated.find((w) => w.text === 'good').startMs, 5000);
+
+  // A multi-segment previous word checks its last segment onset so repair never cuts through it.
+  const multiSegPrev = parser.parseWords({
+    events: [
+      { tStartMs: 200, dDurationMs: 1000, wWinId: 1, segs: [{ utf8: 'can' }, { utf8: "'t", tOffsetMs: 450 }] },
+      { tStartMs: 1000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'go' }, { utf8: ' now', tOffsetMs: 1000 }] },
+    ],
+  }, { asr: true });
+  assert.equal(multiSegPrev.find((w) => w.text === 'go').startMs, 1000);
+  assert.ok(multiSegPrev.find((w) => w.text === "can't").endMs >= 1000);
+
+  const multiSegFar = parser.parseWords({
+    events: [
+      { tStartMs: 200, dDurationMs: 1000, wWinId: 1, segs: [{ utf8: 'can' }, { utf8: "'t", tOffsetMs: 450 }] },
+      { tStartMs: 4000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'go' }, { utf8: ' now', tOffsetMs: 1000 }] },
+    ],
+  }, { asr: true });
+  assert.equal(multiSegFar.find((w) => w.text === 'go').startMs, 650 + 300);
+});
