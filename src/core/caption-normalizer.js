@@ -25,14 +25,6 @@
     return Math.min(550, Math.max(200, 100 + len * 50));
   }
 
-  // Abbreviations that end with "." without ending a sentence.
-  // Deliberately excludes words like "No." which commonly end real utterances.
-  const ABBREVIATIONS = new Set([
-    'dr', 'mr', 'mrs', 'ms', 'prof', 'sr', 'jr', 'st', 'vs', 'etc',
-    'fig', 'vol', 'approx', 'inc', 'ltd', 'corp', 'dept', 'est', 'rev',
-    'e.g', 'i.e', 'u.s', 'u.k', 'a.m', 'p.m',
-  ]);
-
   // Language-independent acronyms that stay uppercase inside de-shouted runs.
   // Excludes short words that collide with ordinary words in common languages
   // (e.g. "us", "it", "in", "ai" = vi "who" / fr "have", "la" = fr/es "the").
@@ -263,20 +255,6 @@
     return baseLang === 'en' && EN_ONLY_ACRONYMS.has(clean);
   }
 
-  function isAbbreviation(text) {
-    if (!text) return false;
-    const last = text.charCodeAt(text.length - 1);
-    // Must end with "." or a closing quote/bracket after ".".
-    if (last !== 46 && isAsciiAlnum(last)) return false;
-    const body = last === 46 ? text : text.replace(TRAILING_CLOSERS, '');
-    if (!body.endsWith('.')) return false;
-    const trimmed = OPENING_MARKS.test(body) ? body.replace(OPENING_MARKS, '') : body;
-    // Dotted initialisms like "U.S." or "Ph.D."
-    if (/^(?:\p{L}\.){2,}$/u.test(trimmed)) return true;
-    const stem = trimmed.slice(0, -1).toLowerCase();
-    return ABBREVIATIONS.has(stem);
-  }
-
   /**
    * Normalizes erratic casing and punctuation in auto-generated (ASR) and
    * auto-translated captions: de-shouts broadcast ALL-CAPS bursts (restoring
@@ -342,6 +320,7 @@
       const droppedTagBefore = afterTag || globalThis.YTSC?.Disfluency?._afterTag?.get(words) || null;
       const out = new Array(nWords);
       let prev = previousWord || null;
+      let prevPrevText = '';
       let sawTag = false;
 
       for (let i = 0; i < nWords; i++) {
@@ -354,7 +333,7 @@
 
         let text = texts[i];
         const prevText = prev ? prev.text : '';
-        const afterStop = Boolean(prev && this.text.sentenceIsComplete(prevText) && !isAbbreviation(prevText));
+        const afterStop = Boolean(prev && this.text.sentenceIsComplete(prevText, text, prevPrevText));
         const rawGap = prev && Number.isFinite(word.startMs) && Number.isFinite(prev.endMs)
           ? word.startMs - prev.endMs
           : 0;
@@ -380,6 +359,7 @@
 
         const result = text === word.text ? word : { ...word, text };
         out[i] = result;
+        prevPrevText = prevText;
         prev = result;
       }
 
@@ -512,6 +492,7 @@
       const nonProper = MID_LOWER_WORDS.get(baseLang);
       let prevWord = previousWord || null;
       let prevText = previousWord ? previousWord.text : '';
+      let prevPrevText = '';
 
       for (let i = 0; i < words.length; i++) {
         const word = words[i];
@@ -534,7 +515,7 @@
             } else if (info.allLower) {
               entry.lower++;
             } else if (info.title && !INTERJECTIONS.has(key) && !nonProper?.has(key)) {
-              const afterStop = Boolean(prevWord && this.text.sentenceIsComplete(prevText) && !isAbbreviation(prevText));
+              const afterStop = Boolean(prevWord && this.text.sentenceIsComplete(prevText, text, prevPrevText));
               const afterDash = Boolean(prevText) && /[-—–]$/u.test(prevText.replace(TRAILING_CLOSERS, ''));
               const gapMs = prevWord && Number.isFinite(word.startMs) && Number.isFinite(prevWord.endMs)
                 ? word.startMs - prevWord.endMs
@@ -548,6 +529,7 @@
             }
           }
         }
+        prevPrevText = prevText;
         prevWord = word;
         prevText = text;
       }

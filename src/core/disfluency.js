@@ -122,7 +122,7 @@
         const word = words[i];
         const prev = i > 0 ? words[i - 1] : null;
         if (word.speakerStart || word.cueStart || (prev &&
-          (this.text.sentenceIsComplete(prev.text) || word.startMs - prev.endMs >= PAUSE_MS))) close();
+          (this.text.sentenceIsComplete(prev.text, word.text, i > 1 ? words[i - 2].text : '') || word.startMs - prev.endMs >= PAUSE_MS))) close();
         const tagEnd = word.text.charCodeAt(0) === 91 ? this._bracketEnd(words, i, MAX_TAG_WORDS) : -1;
         if (tagEnd >= i) {
           close();
@@ -318,13 +318,13 @@
 
     _startsUtterance(prev, word, afterTag = null) {
       if (!prev || prev.standalone || word.speakerStart || word.cueStart || afterTag?.has(word)) return true;
-      if (this.text.sentenceIsComplete(prev.text)) return true;
+      if (this.text.sentenceIsComplete(prev.text, word.text)) return true;
       return Number.isFinite(word.startMs) && Number.isFinite(prev.endMs) &&
         word.startMs - prev.endMs >= PAUSE_MS;
     }
 
     _endsUtterance(word, next, beforeTag = null) {
-      if (this.text.sentenceIsComplete(word.text) || !next) return true;
+      if (this.text.sentenceIsComplete(word.text, next?.text) || !next) return true;
       if (next.speakerStart || next.cueStart || next.standalone || beforeTag?.has(word)) return true;
       return Number.isFinite(next.startMs) && Number.isFinite(word.endMs) &&
         next.startMs - word.endMs >= PAUSE_MS;
@@ -500,7 +500,8 @@
         if (beforeTag.has(word) && prev) cleanBeforeTag.add(prev);
         const { opening: lead, terminal, closing } = this._droppedPunctuation(word.text);
         opening += lead;
-        const startsSentence = !prev || speakerStart || cueStart || this.text.sentenceIsComplete(prev.text);
+        const startsSentence = !prev || speakerStart || cueStart ||
+          this.text.sentenceIsComplete(prev.text, word.text, out[out.length - 2]?.text);
         if ((startsSentence || lead) && /^["'“‘«(（「『]*\p{Lu}/u.test(word.text)) capitalizeNext = true;
         // A new sentence, speaker, cue or real pause never extends the previous word.
         if (startsSentence) pauseBefore = true;

@@ -10,6 +10,8 @@
   const SENTENCE_PAUSE = /[.!?…。！？؟]["'»”’)}\]）」』]*$/u;
   const CLAUSE_PAUSE = /[,;:、，；：،؛]["'»”’)}\]）」』]*$/u;
   const OPENING = /^[(\[{«“‘¿¡（「『]+$/u;
+  const OPENING_PREFIX = /^["'“‘«(（「『¿¡]+/u;
+  const TRAILING_CLOSER = /["'»”’)\]}）」』]+$/u;
   const QUOTES = /^["']+$/u;
   const EDGE_NON_ALNUM = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
   const ZERO_WIDTH = /[\u200b\ufeff]/;
@@ -19,10 +21,159 @@
   // Scripts written without spaces between words.
   const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
   const HAS_ALNUM = /[\p{L}\p{N}]/u;
+  // Abbreviations ending in "." that never close a sentence and bind forward to the next word.
+  const PREFIX_ABBREVIATIONS = new Set([
+    'dr', 'mr', 'mrs', 'mx', 'prof', 'mt',
+    'sgt', 'capt', 'lt', 'cpl', 'pvt', 'cmdr', 'supt', 'msgr',
+    'sra', 'srta', 'mme', 'mlle', 'dott',
+    'vs', 'approx', 'dept', 'e.g', 'i.e',
+  ]);
+  // Titles that only bind when capitalized (avoids lowercase words like "rep.", "hon.").
+  const TITLE_CASE_PREFIX_ABBREVIATIONS = new Set([
+    'rev', 'gov', 'pres', 'col', 'maj', 'adm', 'rep', 'hon', 'ft', 'fr',
+  ]);
+  // Titles that also collide with names/streets ("St.", "Sen.", "Gen."): bind only before a capitalized non-opener.
+  const CONTEXT_TITLE_ABBREVIATIONS = new Set(['st', 'sen', 'gen']);
+  // Reference/month abbreviations that bind forward before a number ("No. 1", "Sept. 11").
+  const NUMBER_PREFIX_ABBREVIATIONS = new Set([
+    'no', 'fig', 'vol', 'ch', 'pt', 'sec', 'est', 'p', 'pp',
+    'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec',
+  ]);
+  // Abbreviations that can appear mid-sentence ("U.S. economy") or close a sentence ("in the U.S. Then...").
+  const GENERAL_ABBREVIATIONS = new Set([
+    'jr', 'sr', 'etc', 'inc', 'ltd', 'corp', 'ph.d', 'm.d', 'b.c', 'a.d',
+    'u.s', 'u.k', 'u.s.a', 'a.m', 'p.m',
+  ]);
+  // Explicit time-zone abbreviations that can follow "a.m." / "p.m." without ending a sentence.
+  const TIMEZONES = new Set([
+    'UTC', 'GMT', 'EST', 'EDT', 'CST', 'CDT', 'MST', 'MDT', 'PST', 'PDT',
+    'AKST', 'AKDT', 'HST', 'AST', 'ADT', 'NST', 'NDT', 'ET', 'CT', 'MT', 'PT',
+    'BST', 'CET', 'CEST', 'EET', 'EEST', 'IST', 'JST', 'KST', 'ICT', 'SGT', 'HKT',
+    'AEST', 'AEDT', 'ACST', 'ACDT', 'AWST', 'NZST', 'NZDT',
+  ]);
+  // Common capitalized sentence openers, used to separate sentence breaks after ambiguous abbreviations/initials.
+  const SENTENCE_OPENERS = new Set([
+    'the', 'a', 'an', 'this', 'that', 'these', 'those', 'there', 'here',
+    'i', "i'm", "i've", "i'll", "i'd", 'we', "we're", 'you', "you're", 'they', "they're",
+    'he', "he's", 'she', "she's", 'it', "it's",
+    'and', 'but', 'or', 'so', 'then', 'now', 'next', 'when', 'while', 'where', 'what', 'who', 'why', 'how',
+    'if', 'because', 'although', 'though', 'however', 'actually', 'also', 'well', 'yes', 'no', 'okay', 'ok',
+    'my', 'our', 'your', 'his', 'her', 'their', 'some', 'many', 'most', 'all', 'every', 'just', 'still',
+  ]);
+  // Words that introduce a letter label ("Plan B.", "Vitamin C.", "World War I.").
+  const LABEL_PREFIXES = new Set([
+    'plan', 'grade', 'vitamin', 'option', 'part', 'type', 'group', 'room',
+    'tier', 'gen', 'model', 'class', 'level', 'phase', 'stage', 'step', 'war',
+  ]);
+  // Single letters commonly used on their own at the end of a sentence (grades, plans, vitamins, pronoun I, Gen X/Z).
+  const STANDALONE_LETTERS = new Set(['A.', 'B.', 'C.', 'D.', 'F.', 'I.', 'X.', 'Z.']);
+  const DOTTED_INITIALISM = /^(?:\p{L}\.){2,}$/u;
+  const SINGLE_INITIAL = /^\p{Lu}\.$/u;
+  const STARTS_UPPER = /^["'“‘«(（「『¿¡]*\p{Lu}/u;
+  const STARTS_LOWER = /^["'“‘«(（「『¿¡]*\p{Ll}/u;
+  const STARTS_DIGIT = /^["'“‘«(（「『¿¡]*\d/u;
+  const ENDS_DIGIT = /\d["'»”’)\]}）」』]*$/u;
+  const SHORT_ALL_CAPS = /^["'“‘«(（「『¿¡]*[A-Z]{2,4}["'»”’)\]}）」』.,;:!?]*$/;
   let wordSegmenter; // created on first use; null where Intl.Segmenter is missing
 
+  const isAsciiUpper = (code) => code >= 65 && code <= 90;
+  const isAsciiLower = (code) => code >= 97 && code <= 122;
   const isAsciiAlnum = (code) =>
-    (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57);
+    isAsciiLower(code) || isAsciiUpper(code) || (code >= 48 && code <= 57);
+
+  const isAllUpperAscii = (s) => {
+    if (s.length < 2) return false;
+    for (let i = 0; i < s.length; i++) {
+      if (!isAsciiUpper(s.charCodeAt(i))) return false;
+    }
+    return true;
+  };
+
+  const isTitleCaseStem = (s) => {
+    if (s.length < 2) return false;
+    const c0 = s.charCodeAt(0);
+    if (c0 < 128) {
+      if (!isAsciiUpper(c0)) return false;
+      for (let i = 1; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        if (c >= 128) return /^\p{Lu}\p{Ll}+$/u.test(s);
+        if (!isAsciiLower(c)) return false;
+      }
+      return true;
+    }
+    return /^\p{Lu}\p{Ll}+$/u.test(s);
+  };
+
+  const isTimezoneToken = (text) => {
+    if (!text) return false;
+    const core = text.replace(EDGE_NON_ALNUM, '');
+    return Boolean(core && TIMEZONES.has(core));
+  };
+
+  const stripOpening = (s) => (s && !isAsciiAlnum(s.charCodeAt(0)) ? s.replace(OPENING_PREFIX, '') : s);
+
+  const extractDotBody = (text, allowClosers) => {
+    if (!text) return '';
+    const last = text.charCodeAt(text.length - 1);
+    if (isAsciiAlnum(last)) return '';
+    let s = last <= 32 || (last >= 128 && (last === 0xfeff || last === 0x200b || /\s$/u.test(text)))
+      ? TextUtils.normalize(text)
+      : text;
+    if (!s) return '';
+    const sp = s.lastIndexOf(' ');
+    if (sp >= 0) s = s.slice(sp + 1);
+    const tail = s.charCodeAt(s.length - 1);
+    const body = tail === 46 ? s : (allowClosers ? s.replace(TRAILING_CLOSER, '') : '');
+    if (body.length < 2 || body.charCodeAt(body.length - 1) !== 46 || body.charCodeAt(body.length - 2) === 46) return '';
+    return stripOpening(body);
+  };
+
+  const isNameInitial = (trimmed, nextText, prevText) => {
+    if (!nextText) return false;
+    const prevKey = prevText ? TextUtils.comparableWord(prevText) : '';
+    if (prevKey && LABEL_PREFIXES.has(prevKey)) return false;
+    const nextTrimmed = stripOpening(nextText);
+    if (SINGLE_INITIAL.test(nextTrimmed)) return true;
+    const nextKey = TextUtils.comparableWord(nextText);
+    if (STARTS_LOWER.test(nextText)) {
+      // Allow scientific binomials ("T. rex", "E. coli") while excluding pronoun "I."
+      // and standalone grades/labels followed by lowercase ASR continuations.
+      if (trimmed === 'I.' || nextKey.length < 3 || SENTENCE_OPENERS.has(nextKey)) return false;
+      if (STANDALONE_LETTERS.has(trimmed) && (prevKey === 'a' || prevKey === 'an')) return false;
+      return true;
+    }
+    if (!STARTS_UPPER.test(nextText) || SENTENCE_OPENERS.has(nextKey)) return false;
+    if (prevText) {
+      const prevTrimmed = stripOpening(prevText);
+      if (SINGLE_INITIAL.test(prevTrimmed)) return true;
+      if (STARTS_UPPER.test(prevText)) return true;
+    }
+    return !STANDALONE_LETTERS.has(trimmed) && !SHORT_ALL_CAPS.test(nextText);
+  };
+
+  const isMsPrefix = (stem, nextText, prevText) => {
+    if (stem === 'Ms') return true;
+    if (prevText && ENDS_DIGIT.test(prevText)) return false;
+    if (stem === 'MS') {
+      return !nextText || !SENTENCE_OPENERS.has(TextUtils.comparableWord(nextText));
+    }
+    // Lowercase "ms." only acts as a title in all-lowercase captions ("ms. smith"), not "in ms. Then".
+    return Boolean(nextText && STARTS_LOWER.test(nextText) && !SENTENCE_OPENERS.has(TextUtils.comparableWord(nextText)));
+  };
+
+  const isPrefixAbbreviation = (trimmed, nextText, prevText) => {
+    const stem = trimmed.slice(0, -1);
+    const lower = stem.toLowerCase();
+    if (PREFIX_ABBREVIATIONS.has(lower)) return true;
+    if (lower === 'ms') return isMsPrefix(stem, nextText, prevText);
+    if (TITLE_CASE_PREFIX_ABBREVIATIONS.has(lower) && isTitleCaseStem(stem)) return true;
+    if (CONTEXT_TITLE_ABBREVIATIONS.has(lower) && (isTitleCaseStem(stem) || isAllUpperAscii(stem))) {
+      return Boolean(nextText && STARTS_UPPER.test(nextText) && !SENTENCE_OPENERS.has(TextUtils.comparableWord(nextText)));
+    }
+    if (NUMBER_PREFIX_ABBREVIATIONS.has(lower)) return Boolean(nextText && STARTS_DIGIT.test(nextText));
+    if (SINGLE_INITIAL.test(trimmed)) return isNameInitial(trimmed, nextText, prevText);
+    return false;
+  };
 
   /**
    * Pure helpers for caption text and token boundaries. No DOM.
@@ -246,24 +397,90 @@
       return out;
     }
 
+    /**
+     * True when `text` ends with a period whose sentence-end status depends on the
+     * following word ("p.m.", "U.S.", "St.", "No.", "John F."), so streaming chunkers
+     * wait for the next word (or idle flush) before deciding whether to close.
+     */
+    static isAmbiguousPeriod(text, prevText = '') {
+      const trimmed = extractDotBody(text, true);
+      if (!trimmed) return false;
+      const stem = trimmed.slice(0, -1);
+      const lower = stem.toLowerCase();
+      if (PREFIX_ABBREVIATIONS.has(lower)) return false;
+      if (TITLE_CASE_PREFIX_ABBREVIATIONS.has(lower) && isTitleCaseStem(stem)) return false;
+      if (lower === 'ms') {
+        if (stem === 'Ms') return false;
+        return !(prevText && ENDS_DIGIT.test(prevText));
+      }
+      if (CONTEXT_TITLE_ABBREVIATIONS.has(lower) && (isTitleCaseStem(stem) || isAllUpperAscii(stem))) return true;
+      if (NUMBER_PREFIX_ABBREVIATIONS.has(lower)) return true;
+      if (GENERAL_ABBREVIATIONS.has(lower) || DOTTED_INITIALISM.test(trimmed)) return true;
+      if (SINGLE_INITIAL.test(trimmed)) {
+        const prevKey = prevText ? TextUtils.comparableWord(prevText) : '';
+        if (prevKey && LABEL_PREFIXES.has(prevKey)) return false;
+        if (STANDALONE_LETTERS.has(trimmed) &&
+          (!prevText || !STARTS_UPPER.test(prevText) || prevKey === 'a' || prevKey === 'an')) {
+          return false;
+        }
+        return true;
+      }
+      return false;
+    }
+
+    /**
+     * True when `text` is a forward-binding prefix abbreviation or initial ("Dr.", "Mr.",
+     * "J. K.", "No. 1") that should stay attached to `nextText` in the same chunk.
+     */
+    static isBoundPrefix(text, nextText = '', prevText = '') {
+      const trimmed = extractDotBody(text, false);
+      return Boolean(trimmed && isPrefixAbbreviation(trimmed, nextText, prevText));
+    }
+
+    /**
+     * True when `text` ends with a non-sentence-ending abbreviation period ("Dr.", "e.g.",
+     * "U.S. economy", "No. 1", "John F. Kennedy").
+     */
+    static isAbbreviation(text, nextText = '', prevText = '') {
+      const trimmed = extractDotBody(text, true);
+      if (!trimmed) return false;
+      if (isPrefixAbbreviation(trimmed, nextText, prevText)) return true;
+      const stem = trimmed.slice(0, -1);
+      const lower = stem.toLowerCase();
+      // Street address or millisecond abbreviation continuing mid-sentence ("Main St. near...", "5 ms. to run").
+      if ((lower === 'st' || lower === 'ms') && nextText && STARTS_LOWER.test(nextText)) return true;
+      if (GENERAL_ABBREVIATIONS.has(lower) || DOTTED_INITIALISM.test(trimmed)) {
+        if (!nextText) return true;
+        if (STARTS_LOWER.test(nextText)) return true;
+        if (lower === 'etc' || lower === 'a.m' || lower === 'p.m') {
+          return (lower === 'a.m' || lower === 'p.m') && isTimezoneToken(nextText);
+        }
+        return !(STARTS_UPPER.test(nextText) && SENTENCE_OPENERS.has(TextUtils.comparableWord(nextText)));
+      }
+      return false;
+    }
+
     /** 'sentence' | 'clause' when a speaker pauses after this word, else null. */
-    static pauseAfter(text) {
+    static pauseAfter(text, nextText = '', prevText = '') {
       if (!text) return null;
       if (isAsciiAlnum(text.charCodeAt(text.length - 1))) return null;
-      if (SENTENCE_PAUSE.test(text)) return 'sentence';
+      if (SENTENCE_PAUSE.test(text)) {
+        return TextUtils.isAbbreviation(text, nextText, prevText) ? null : 'sentence';
+      }
       if (CLAUSE_PAUSE.test(text)) return 'clause';
       return null;
     }
 
-    static sentenceIsComplete(text) {
+    static sentenceIsComplete(text, nextText = '', prevText = '') {
       if (!text) return false;
       const last = text.charCodeAt(text.length - 1);
       if (isAsciiAlnum(last)) return false;
       // Avoid normalizing when there's no trailing whitespace or zero-width char.
-      if (last > 32 && (last < 128 || (last !== 0xfeff && last !== 0x200b && !/\s$/u.test(text)))) {
-        return SENTENCE_PAUSE.test(text);
-      }
-      return SENTENCE_PAUSE.test(TextUtils.normalize(text));
+      const s = (last > 32 && (last < 128 || (last !== 0xfeff && last !== 0x200b && !/\s$/u.test(text))))
+        ? text
+        : TextUtils.normalize(text);
+      if (!SENTENCE_PAUSE.test(s)) return false;
+      return !TextUtils.isAbbreviation(s, nextText, prevText);
     }
 
     static rawEventText(event) {

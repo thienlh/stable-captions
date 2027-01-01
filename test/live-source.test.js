@@ -53,6 +53,50 @@ test('live chunker closes at sentence end', () => {
   assert.deepEqual(closed.map((x) => x.text), ['Das ist fertig.']);
 });
 
+test('live chunker keeps titles like Dr. Oz in the same chunk', () => {
+  const mid = new LiveChunker();
+  assert.deepEqual(mid.push(['I', 'watched', 'Dr.', 'Oz', 'today.'], 0).map((x) => x.text), ['I watched Dr. Oz today.']);
+
+  const edge = new LiveChunker(); // 5-word live cap: "Dr." lands at word 5
+  assert.deepEqual(
+    edge.push(['I', 'went', 'to', 'see', 'Dr.', 'Oz', 'today.'], 0).map((x) => x.text),
+    ['I went to see', 'Dr. Oz today.']
+  );
+
+  // Ambiguous periods evaluate with the next word both within one push and across pushes.
+  assert.deepEqual(
+    new LiveChunker().push(['At', '5', 'p.m.', 'Then', 'what?'], 0).map((x) => x.text),
+    ['At 5 p.m.', 'Then what?']
+  );
+  const acrossPm = new LiveChunker();
+  assert.deepEqual(acrossPm.push(['At', '5', 'p.m.'], 0), []);
+  assert.deepEqual(acrossPm.push(['Then', 'what?'], 100).map((x) => x.text), ['At 5 p.m.', 'Then what?']);
+
+  assert.deepEqual(
+    new LiveChunker().push(['No.', '1', 'fan.'], 0).map((x) => x.text),
+    ['No. 1 fan.']
+  );
+  const acrossNo = new LiveChunker();
+  assert.deepEqual(acrossNo.push(['No.'], 0), []);
+  assert.deepEqual(acrossNo.push(['1', 'fan.'], 100).map((x) => x.text), ['No. 1 fan.']);
+
+  assert.deepEqual(
+    new LiveChunker().push(['John', 'F.', 'Kennedy', 'spoke.'], 0).map((x) => x.text),
+    ['John F. Kennedy spoke.']
+  );
+  const acrossInitial = new LiveChunker();
+  assert.deepEqual(acrossInitial.push(['John', 'F.'], 0), []);
+  assert.deepEqual(acrossInitial.push(['Kennedy', 'spoke.'], 100).map((x) => x.text), ['John F. Kennedy spoke.']);
+
+  const acrossStreet = new LiveChunker();
+  assert.deepEqual(acrossStreet.push(['Meet', 'me', 'on', 'Main', 'St.'], 0), []);
+  assert.deepEqual(acrossStreet.push(['Then', 'go.'], 100).map((x) => x.text), ['Meet me on Main St.', 'Then go.']);
+
+  const acrossSaint = new LiveChunker();
+  assert.deepEqual(acrossSaint.push(['I', 'went', 'to', 'visit', 'St.'], 0), []);
+  assert.deepEqual(acrossSaint.push(['Louis', 'today.'], 100).map((x) => x.text), ['I went to visit', 'St. Louis today.']);
+});
+
 test('live chunks keep a "[…]" sound tag whole, so clean verbatim can drop it', () => {
   const live = new LiveChunker(); // five words a chunk
   const chunks = live.push('one two three four [âm nhạc] Hello'.split(' '), 0);

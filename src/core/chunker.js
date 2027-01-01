@@ -283,9 +283,16 @@
       return Math.max(0, next.startMs - last.startMs - estimatedSpokenMs(last.text));
     }
 
+    /** True when `word` is a bound prefix ("Dr.", "Mr.", "J. K.", "No. 1") that stays with `next`. */
+    isBoundPrefix(word, next, prev = null) {
+      if (!word || !next) return false;
+      return this.text.isBoundPrefix(word.text, next.text, prev?.text);
+    }
+
     /** True when leaving `word` at the end of an unpunctuated chunk cuts mid-phrase. */
-    isDanglingEnd(word, next) {
-      if (!word || this.text.pauseAfter(word.text)) return false;
+    isDanglingEnd(word, next, prev = null) {
+      if (!word || this.text.pauseAfter(word.text, next?.text, prev?.text)) return false;
+      if (this.isBoundPrefix(word, next, prev)) return true;
       const key = this.text.comparableWord(word.text);
       if (DANGLING_END.has(key)) return true;
       // Keep capitalized possessive pairs together ("Valentine's Day").
@@ -304,9 +311,31 @@
     }
 
     /** True when `word` strongly pulls forward even across a speech pause. */
-    _isStrongDanglingEnd(word, next) {
-      if (!this.isDanglingEnd(word, next)) return false;
+    _isStrongDanglingEnd(word, next, prev = null) {
+      if (!this.isDanglingEnd(word, next, prev)) return false;
+      if (this.isBoundPrefix(word, next, prev)) return true;
       return !PAUSE_CLOSERS.has(this.text.comparableWord(word.text));
+    }
+
+    /**
+     * Steps back past a trailing bound prefix ("Dr.", "Mr.", "J. K.", "No. 1")
+     * so it stays with `next` in the following chunk when that fits.
+     */
+    boundPrefixCut(current, next) {
+      if (current.length < 2) return 0;
+      let cut = current.length;
+      const minCut = Math.max(1, current.length - 3);
+      const nextLen = this._addedLength(next);
+      while (cut > minCut) {
+        const trailing = current[cut - 1];
+        const following = current[cut] || next;
+        const before = cut >= 2 ? current[cut - 2] : null;
+        if (!this.isBoundPrefix(trailing, following, before)) break;
+        const nextCut = cut - 1;
+        if (this._sliceLength(current, nextCut, current.length) + nextLen > this.opts.maxChars) break;
+        cut = nextCut;
+      }
+      return cut < current.length ? cut : 0;
     }
 
     /**
@@ -317,14 +346,16 @@
     unpunctuatedCut(current, next, sentenceStarts = null) {
       if (current.length < 3) return 0;
       const last = current[current.length - 1];
+      const beforeLast = current[current.length - 2];
       const nextLen = this._addedLength(next);
       const boundaryPause = this._pairPause(last, next);
-      const cleanBoundaryPause = boundaryPause >= this.opts.softPauseMs && !this._isStrongDanglingEnd(last, next);
+      const cleanBoundaryPause = boundaryPause >= this.opts.softPauseMs && !this._isStrongDanglingEnd(last, next, beforeLast);
       // 1. Cut at the strongest internal speech pause when the moved tail fits with `next`.
       //    If there is already a clean pause right before `next`, only cut earlier for a stronger one.
       let bestPause = cleanBoundaryPause ? boundaryPause + 1 : this.opts.softPauseMs;
       let pauseCut = 0;
       for (let cut = 2; cut < current.length; cut++) {
+        if (this.isBoundPrefix(current[cut - 1], current[cut], current[cut - 2])) continue;
         const pause = this._pairPause(current[cut - 1], current[cut]);
         if (pause >= bestPause && this._sliceLength(current, cut, current.length) + nextLen <= this.opts.maxChars) {
           bestPause = pause;
@@ -339,12 +370,12 @@
         for (let cut = 2; cut < current.length; cut++) {
           if (!sentenceStarts.has(current[cut])) continue;
           const prev = current[cut - 1];
-          if (this._blocksSentenceCut(prev, current[cut])) continue;
+          if (this._blocksSentenceCut(prev, current[cut], current[cut - 2])) continue;
           if (this._sliceLength(current, cut, current.length) + nextLen <= this.opts.maxChars) return cut;
         }
         // When `next` itself starts a new sentence, keep the boundary right before it
         // instead of pulling a trailing word (e.g. Vietnamese question-final "không") across.
-        if (sentenceStarts.has(next) && !this._blocksSentenceCut(last, next)) return 0;
+        if (sentenceStarts.has(next) && !this._blocksSentenceCut(last, next, beforeLast)) return 0;
       }
 
       // Keep a clean soft-pause boundary instead of pulling a trailing word across it.
@@ -369,9 +400,9 @@
       return 0;
     }
 
-    _blocksSentenceCut(prev, next) {
+    _blocksSentenceCut(prev, next, beforePrev = null) {
       // Vietnamese "không" also closes yes/no questions ("đúng không", "phải không").
-      return this.isDanglingEnd(prev, next) && wordCore(prev?.text).toLowerCase() !== 'không';
+      return this.isDanglingEnd(prev, next, beforePrev) && wordCore(prev?.text).toLowerCase() !== 'không';
     }
 
     /** Steps back past up to 2 trailing dangling words when the moved words fit with `next`. */
@@ -383,9 +414,10 @@
       while (cut > minCut) {
         const trailing = current[cut - 1];
         const following = current[cut] || next;
+        const before = cut >= 2 ? current[cut - 2] : null;
         const dangling = acrossPause
-          ? this._isStrongDanglingEnd(trailing, following)
-          : this.isDanglingEnd(trailing, following);
+          ? this._isStrongDanglingEnd(trailing, following, before)
+          : this.isDanglingEnd(trailing, following, before);
         if (!dangling) break;
         const nextCut = cut - 1;
         if (this._sliceLength(current, nextCut, current.length) + nextLen > this.opts.maxChars) break;
@@ -408,10 +440,11 @@
       return this._length(words) <= this.opts.maxChars;
     }
 
-    breakAfter(current) {
+    breakAfter(current, next = null) {
       const last = current[current.length - 1];
       if (!last || last.preserveLine) return false;
-      if (this.text.sentenceIsComplete(last.text)) return true;
+      const prev = current.length >= 2 ? current[current.length - 2] : null;
+      if (this.text.sentenceIsComplete(last.text, next?.text, prev?.text)) return true;
       return this._wordCount(current) >= this.opts.minCommaWords && this._endsClause(last);
     }
 
@@ -429,9 +462,11 @@
      */
     strandedTail(words, i, { unpunctuated = false } = {}) {
       for (let n = 1; n <= this.opts.strandWords; n++) {
-        const word = words[i + n - 1];
-        if (!word || (n > 1 && this._mustBreakPair(words[i + n - 2], word))) return n - 1;
-        if (this.text.sentenceIsComplete(word.text) || this._endsClause(word)) return n;
+        const idx = i + n - 1;
+        const word = words[idx];
+        if (!word || (n > 1 && this._mustBreakPair(words[idx - 1], word))) return n - 1;
+        const prev = idx > 0 ? words[idx - 1] : null;
+        if (this.text.sentenceIsComplete(word.text, words[idx + 1]?.text, prev?.text) || this._endsClause(word)) return n;
       }
       if (!unpunctuated || this.opts.strandWords < 1) return 0;
       // On unpunctuated tracks, conversational sentence ends often pause 400-740 ms
@@ -440,8 +475,9 @@
       // unless there is already a clean boundary right before words[i] that is at
       // least as strong.
       const prev = i > 0 ? words[i - 1] : null;
+      const prev2 = i > 1 ? words[i - 2] : null;
       const beforePause = prev ? this._pairPause(prev, words[i]) : 0;
-      const minTailPause = prev && beforePause >= this.opts.softPauseMs && !this._isStrongDanglingEnd(prev, words[i])
+      const minTailPause = prev && beforePause >= this.opts.softPauseMs && !this._isStrongDanglingEnd(prev, words[i], prev2)
         ? Math.max(this.opts.softTailPauseMs, beforePause + 1)
         : this.opts.softTailPauseMs;
       const limit = Math.min(2, this.opts.strandWords);
@@ -453,7 +489,8 @@
           if (this._pairPause(words[i + n - 2], cur) >= this.opts.softPauseMs) return 0;
           if (CLAUSE_STARTERS.has(this.text.comparableWord(words[i].text))) return 0;
         }
-        if (this._pairPause(cur, nxt) >= minTailPause && !this._isStrongDanglingEnd(cur, nxt)) {
+        const beforeCur = i + n - 2 >= 0 ? words[i + n - 2] : null;
+        if (this._pairPause(cur, nxt) >= minTailPause && !this._isStrongDanglingEnd(cur, nxt, beforeCur)) {
           return n;
         }
       }
@@ -479,13 +516,21 @@
         const restLen = this._sliceLength(current, cut, current.length) + tailLen;
         if (restLen <= this.opts.maxChars) {
           const gap = Math.abs(this._sliceLength(current, 0, cut) - restLen);
-          const dangling = unpunctuated && this.isDanglingEnd(current[cut - 1], current[cut]);
-          const score = gap + (dangling ? 8 : 0);
+          const bound = this.isBoundPrefix(current[cut - 1], current[cut], current[cut - 2]);
+          const dangling = bound || (unpunctuated && this.isDanglingEnd(current[cut - 1], current[cut], current[cut - 2]));
+          const score = gap + (bound ? 100 : dangling ? 8 : 0);
           if (score < bestScore || (score === bestScore && !dangling)) {
             best = cut;
             bestScore = score;
           }
         }
+      }
+      // If the best >=2 cut still splits a bound prefix ("Dr. | Oz"), try cut = 1.
+      if ((!best || this.isBoundPrefix(current[best - 1], current[best], current[best - 2])) &&
+          current.length >= 2 &&
+          !this.isBoundPrefix(current[0], current[1]) &&
+          this._sliceLength(current, 1, current.length) + tailLen <= this.opts.maxChars) {
+        return 1;
       }
       return best;
     }
@@ -560,9 +605,10 @@
           // where CSS `text-wrap: balance` wraps far better than stranding an orphan.
           const rawDist = Math.abs(ends[i - 1] - goal);
           if (rawDist > maxDist) continue;
-          // Don't split an echo pair ("lang thang") just because it sits on the midpoint.
+          // Don't split an echo pair ("lang thang") or bound prefix ("Dr. Oz") just because it sits on the midpoint.
           // Nor start a line with a Japanese particle or ending ("は", "ました").
           const dist = rawDist + this._echoPenalty(words[i - 1].text, words[i].text) +
+            (this.isBoundPrefix(words[i - 1], words[i], words[i - 2]) ? 12 : 0) +
             (words[i].glue && KANA_START.test(words[i].text) && !this.text.pauseAfter(words[i - 1].text) ? 4 : 0);
           if (dist < bestDist) {
             bestDist = dist;
@@ -613,7 +659,7 @@
       const nWords = words.length;
       let punctuated = 0;
       for (let i = 0; i < nWords; i++) {
-        if (!words[i].standalone && r.text.pauseAfter(words[i].text)) punctuated++;
+        if (!words[i].standalone && r.text.pauseAfter(words[i].text, words[i + 1]?.text, i > 0 ? words[i - 1].text : '')) punctuated++;
       }
       const unpunctuated = nWords >= 8 && punctuated * 50 < nWords;
       const sentenceStarts = unpunctuated ? likelySentenceStarts(words, language || this.options.language) : null;
@@ -634,7 +680,9 @@
         if (pulledIn) pulledIn--;
         else if (r.hardBreak(current, word)) close();
         else if (r.hasOnsetPause(current, word)) {
-          close((unpunctuated && r.danglingCut(current, word, { acrossPause: true })) || current.length);
+          const cut = (unpunctuated && r.danglingCut(current, word, { acrossPause: true })) || r.boundPrefixCut(current, word);
+          if (cut) close(cut);
+          else if (!r.isBoundPrefix(current[current.length - 1], word, current[current.length - 2]) || r.isFull(current, word)) close();
         } else if (r.isFull(current, word)) {
           // The whole timeline is known, so look ahead: a sentence or clause that
           // ends a few words later goes into this chunk if it fits, or else the
@@ -643,13 +691,18 @@
           if (tailLen) {
             const tail = words.slice(i, i + tailLen);
             if (r._length(current) + (tail[0].glue ? 0 : 1) + r._length(tail) <= r.opts.maxChars) pulledIn = tailLen - 1;
-            else close(r.earlyCut(current, tail, { unpunctuated }) || current.length);
+            else close(r.earlyCut(current, tail, { unpunctuated }) || r.boundPrefixCut(current, word) || current.length);
           } else {
-            close((unpunctuated && r.unpunctuatedCut(current, word, sentenceStarts)) || r.phraseCut(current, word) || current.length);
+            close(
+              (unpunctuated && r.unpunctuatedCut(current, word, sentenceStarts)) ||
+              r.boundPrefixCut(current, word) ||
+              r.phraseCut(current, word) ||
+              current.length
+            );
           }
         }
         current.push(word);
-        if (r.breakAfter(current)) close();
+        if (r.breakAfter(current, words[i + 1])) close();
       }
       if (current.length) close();
 
@@ -718,7 +771,8 @@
     push(texts, nowMs) {
       const r = this.rules;
       const closed = [];
-      for (const text of texts) {
+      for (let i = 0; i < texts.length; i++) {
+        const text = texts[i];
         if (text === '>>') {
           if (this.pending.length) closed.push(this._close());
           this.speakerStart = true;
@@ -730,10 +784,26 @@
           this.speakerStart = false;
         }
         // A "[…]" sound tag stays in one chunk, so clean verbatim can recognise it.
-        if (!this.openTag && r.breakBefore(this.pending, word)) closed.push(this._close());
+        if (!this.openTag && this.pending.length) {
+          if (r.mustBreak(this.pending, word) || r.breakAfter(this.pending, word)) {
+            closed.push(this._close());
+          } else if (r.isFull(this.pending, word)) {
+            closed.push(this._close(r.boundPrefixCut(this.pending, word) || this.pending.length));
+          }
+        }
         this.pending.push(word);
         this._followTag(text);
-        if (!this.openTag && r.breakAfter(this.pending)) closed.push(this._close());
+        if (!this.openTag) {
+          const nextText = i + 1 < texts.length && texts[i + 1] !== '>>' ? texts[i + 1] : '';
+          if (nextText) {
+            if (r.breakAfter(this.pending, { text: nextText })) closed.push(this._close());
+          } else {
+            const prevText = this.pending.length >= 2 ? this.pending[this.pending.length - 2].text : '';
+            if (!r.text.isAmbiguousPeriod(text, prevText) && r.breakAfter(this.pending)) {
+              closed.push(this._close());
+            }
+          }
+        }
       }
       return closed;
     }
@@ -749,14 +819,15 @@
       return this.pending.length ? this._close() : null;
     }
 
-    _close() {
-      if (this.pending[0]?.speakerStart) {
+    _close(count = this.pending.length) {
+      const words = count < this.pending.length ? this.pending.slice(0, count) : this.pending;
+      if (words[0]?.speakerStart) {
         this.speakerTurn = this.speakerTurn < 0 ? (this.count ? 1 : 0) : this.speakerTurn + 1;
       }
-      const chunk = { ...this.rules.toChunk(this.pending), index: this.count++ };
+      const chunk = { ...this.rules.toChunk(words), index: this.count++ };
       if (this.speakerTurn >= 0) chunk.speakerTurn = this.speakerTurn;
-      this.pending = [];
-      this.openTag = 0;
+      this.pending = count < this.pending.length ? this.pending.slice(count) : [];
+      if (!this.pending.length) this.openTag = 0;
       return chunk;
     }
   }

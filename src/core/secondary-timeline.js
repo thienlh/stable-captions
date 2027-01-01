@@ -62,7 +62,7 @@
           (word.startMs - last.endMs >= this.opts.pauseMs)
         )) flush();
         current.push(word);
-        if (!word.preserveLine && this.text.sentenceIsComplete(word.text)) flush();
+        if (!word.preserveLine && this.text.sentenceIsComplete(word.text, grouped[i + 1]?.text, grouped[i - 1]?.text)) flush();
       }
       if (current.length) flush();
 
@@ -271,7 +271,7 @@
       const last = words[i - 1];
       if (this.text.pauseAfter(last.text) === 'clause') return CUT_COST.clause;
       if (words[i].startMs - last.endMs >= this.opts.softPauseMs) return CUT_COST.pause;
-      return this.rules.isDanglingEnd(last, words[i]) ? CUT_COST.dangling : CUT_COST.plain;
+      return this.rules.isDanglingEnd(last, words[i], words[i - 2]) ? CUT_COST.dangling : CUT_COST.plain;
     }
 
     _join(words) {
