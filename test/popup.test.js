@@ -216,3 +216,10 @@ test("only Safari's build gets the macOS popup, without the shader backdrop", ()
   const { scripts } = require('../package.json');
   for (const name of ['firefox', 'firefox:lint', 'firefox:build']) assert.ok(scripts[name].includes('src/popup/popup-safari.css'), name);
 });
+
+test("Safari's popup takes the macOS accent colour, under the one name that gives the real one", () => {
+  const css = fs.readFileSync(path.join(__dirname, '../src/popup/popup-safari.css'), 'utf8');
+  assert.match(css, /@supports \(color: oklch\(from -apple-system-control-accent l c h\)\)/, 'older engines keep Kanagawa blue');
+  assert.match(css, /--accent: -apple-system-control-accent;/, '`AccentColor` is always the default blue in Safari');
+  assert.doesNotMatch(css, /#7e9cd8|126, 156, 216/i, 'nothing is fixed to Kanagawa blue');
+});

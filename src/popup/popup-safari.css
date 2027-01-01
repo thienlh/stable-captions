@@ -10,7 +10,9 @@
   --ink: #34322f;
   --dim: #686764;
   --ink-rgb: 40, 36, 30;
-  --accent-ink: #4464a8;
+  --accent-ink: #4464a8; /* the accent as text on the light background */
+  --on-gel: #fff; /* marks and text on gel */
+  --gel-dim: rgba(0, 0, 0, 0.32); /* deepens the gel under white text */
   --line: rgba(40, 36, 30, 0.1);
   --spring: cubic-bezier(.3, 1.35, .5, 1);
 
@@ -25,13 +27,15 @@
   --well-edge: rgba(60, 56, 48, 0.24);
   --well-shadow: inset 0 0 0 .5px var(--well-edge), inset 0 1.5px 3px rgba(40, 36, 30, 0.16), 0 .5px 0 #fff;
 
-  /* Gel, in Kanagawa blue: lit from above, glowing from below. */
+  /* Gel, in the accent colour: lit from above, glowing from below. */
+  --gel-hi: color-mix(in oklab, var(--accent) 72%, #fff);
+  --gel-lo: color-mix(in oklab, var(--accent) 88%, #000);
   --gel:
-    radial-gradient(ellipse 65% 105% at 50% 82%, #94b0e8, transparent 70%),
-    linear-gradient(#a5bdee, #7e9cd8 38%, #6c8bcb 72%, #7e9cd8);
+    radial-gradient(ellipse 65% 105% at 50% 82%, color-mix(in oklab, var(--accent) 84%, #fff), transparent 70%),
+    linear-gradient(var(--gel-hi), var(--accent) 38%, var(--gel-lo) 72%, var(--accent));
   --gel-shadow:
-    inset 0 0 0 .5px #4c618e, inset 0 1.5px 1px -.5px rgba(255, 255, 255, 0.6), inset 0 -1.5px 1px -.5px rgba(255, 255, 255, 0.5),
-    0 1px 2px rgba(108, 139, 203, 0.35), 0 3px 6px -1px rgba(126, 156, 216, 0.4);
+    inset 0 0 0 .5px color-mix(in oklab, var(--accent) 65%, #000), inset 0 1.5px 1px -.5px rgba(255, 255, 255, 0.6), inset 0 -1.5px 1px -.5px rgba(255, 255, 255, 0.5),
+    0 1px 2px color-mix(in srgb, var(--gel-lo) 35%, transparent), 0 3px 6px -1px color-mix(in srgb, var(--accent) 40%, transparent);
 
   /* A lake at dusk behind the previews: detail for the glass and frost to work on. */
   --scene: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 180' preserveAspectRatio='xMidYMid slice'%3E%3Cdefs%3E%3ClinearGradient id='s' x2='0' y2='1'%3E%3Cstop stop-color='%23314a78'/%3E%3Cstop offset='.45' stop-color='%23877fa6'/%3E%3Cstop offset='.66' stop-color='%23eda882'/%3E%3C/linearGradient%3E%3ClinearGradient id='w' x2='0' y2='1'%3E%3Cstop stop-color='%23c98d80'/%3E%3Cstop offset='.5' stop-color='%23566089'/%3E%3Cstop offset='1' stop-color='%23253154'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23s)' d='M0 0h320v122H0z'/%3E%3Ccircle cx='222' cy='88' r='15' fill='%23ffe6bd'/%3E%3Cpath fill='%236d6b93' d='M0 92l42-24 30 18 46-38 52 44 34-16 46 26 30-14 40 20v16H0z'/%3E%3Cpath fill='%23424b74' d='M0 106l60-18 44 16 50-12 62 18 48-12 56 12v14H0z'/%3E%3Cpath fill='url(%23w)' d='M0 120h320v60H0z'/%3E%3Cg fill='%23ffdcb0'%3E%3Cpath opacity='.75' d='M206 124h34v1.6h-34zM212 129h24v1.6h-24zM202 135h38v1.8h-38z'/%3E%3Cpath opacity='.45' d='M214 142h22v2h-22zM196 149h44v2h-44zM210 157h34v2.4h-34zM190 166h50v2.6h-50z'/%3E%3C/g%3E%3Cpath fill='%23b9c0e0' opacity='.28' d='M30 134h60v1.4H30zM76 144h70v1.6H76zM18 154h48v1.8H18zM92 163h60v2H92zM260 146h44v1.6h-44zM270 160h40v2h-40z'/%3E%3C/svg%3E");
@@ -57,6 +61,22 @@
   }
 }
 
+/* The accent colour picked in System Settings. Safari gives an extension's own pages the
+   real one under this name only: `AccentColor`, and either name on a web page, is always
+   the default blue. Kanagawa blue (popup.css) stays where it can't be read or mixed. */
+@supports (color: oklch(from -apple-system-control-accent l c h)) and (color: color-mix(in oklab, -apple-system-control-accent, #fff)) {
+  :root {
+    --accent: -apple-system-control-accent;
+    --accent-ink: oklch(from var(--accent) min(l, 0.5) c h);
+    /* White on every accent but yellow, which is too light for it: dark there, on undimmed gel. */
+    --on-gel: oklch(from var(--accent) clamp(0.25, (0.78 - l) * 1000, 1) 0 0);
+    --gel-dim: oklch(from var(--accent) 0 0 0 / clamp(0, (0.78 - l) * 1000, 0.32));
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --accent-ink: oklch(from var(--accent) max(l, 0.78) c h); }
+  }
+}
+
 .backdrop { display: none; } /* a plain window; the build drops its shader too */
 .popup { padding: 16px; font-family: system-ui, sans-serif; line-height: 1.3; }
 button:focus-visible { outline: 2.5px solid color-mix(in srgb, var(--accent) 75%, transparent); }
@@ -78,12 +98,12 @@ button:focus-visible { outline: 2.5px solid color-mix(in srgb, var(--accent) 75%
   background: #54565d; box-shadow: inset 0 .5px .5px rgba(255, 255, 255, 0.4);
   transition: background-color 200ms, box-shadow 200ms;
 }
-.status[data-state="standby"] #status-text::before { background: #5a6c94; }
+.status[data-state="standby"] #status-text::before { background: color-mix(in oklab, var(--accent) 60%, #333); }
 .status[data-state="on"] #status-text::before { background: var(--gel); box-shadow: inset 0 .5px .5px #fff, 0 0 7px var(--accent); }
 .title:has(+ .grant:not([hidden])) .status:not([data-state="off"]) #status-text::before { background: linear-gradient(#ffd27a, #f0a030); }
 .tv { /* the power button, in the TV's place */
   display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
-  color: #fff; background: var(--gel); box-shadow: var(--gel-shadow);
+  color: var(--on-gel); background: var(--gel); box-shadow: var(--gel-shadow);
 }
 .tv svg, .tv::before { display: none; }
 .tv::after {
@@ -94,11 +114,11 @@ button:focus-visible { outline: 2.5px solid color-mix(in srgb, var(--accent) 75%
 .status[data-state="off"] .tv { color: var(--dim); background: var(--key); box-shadow: var(--key-shadow); }
 .status:active .tv { transform: scale(0.93); }
 
-.grant { /* white text needs a deeper gel than the switches do */
+.grant { /* its text needs a deeper gel than the switches do */
   justify-self: stretch; justify-content: center; margin: 0; height: 30px; border-radius: 99px;
-  font-size: 12.5px; font-weight: 600; color: #fff;
+  font-size: 12.5px; font-weight: 600; color: var(--on-gel);
 }
-.grant, .grant:hover { background: linear-gradient(rgba(0, 0, 0, 0.26), rgba(0, 0, 0, 0.26)), var(--gel); box-shadow: var(--gel-shadow); }
+.grant, .grant:hover { background: linear-gradient(var(--gel-dim), var(--gel-dim)), var(--gel); box-shadow: var(--gel-shadow); }
 .grant:active { transform: scale(0.98); }
 
 /* ---------- Style cards ---------- */
@@ -134,10 +154,14 @@ body[data-festive="true"] .pv::after { /* snow over the lake, behind the caption
 .sticker, body[data-festive="true"] .sticker {
   top: auto; right: 9px; bottom: 23px; width: 18px; height: 18px; padding: 0; border-radius: 50%;
   font-size: 0; transform: scale(0);
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 6.5 2.5 2.5 4.5-6'/%3E%3C/svg%3E") center / 11px no-repeat, var(--gel);
-  box-shadow: var(--gel-shadow);
+  background: var(--gel); box-shadow: var(--gel-shadow);
 }
-body[data-festive="true"] .sticker::before { display: none; }
+.sticker::before, body[data-festive="true"] .sticker::before {
+  content: ""; position: absolute; inset: 0; width: auto; height: auto; margin: 0; border-radius: 0;
+  background: var(--on-gel);
+  --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 6.5 2.5 2.5 4.5-6'/%3E%3C/svg%3E") center / 11px no-repeat;
+  -webkit-mask: var(--glyph); mask: var(--glyph);
+}
 body .style-card.sel .sticker { transform: scale(1); }
 
 /* ---------- Settings ---------- */
@@ -158,7 +182,7 @@ kbd {
 .step { border-radius: 50%; font: 400 15px/1 system-ui, sans-serif; }
 .bars { gap: 4px; }
 .bars span { border-radius: 9px; background: var(--well); box-shadow: inset 0 0 0 .5px var(--well-edge); }
-.bars span.lit, .bars span.here { background: linear-gradient(#a5bdee, #6c8bcb); box-shadow: none; transform: none; }
+.bars span.lit, .bars span.here { background: linear-gradient(var(--gel-hi), var(--gel-lo)); box-shadow: none; transform: none; }
 
 /* Each level is as wide as its word plus an equal share of what is left, so the
    highlight keeps the same room around "Medium" as around "Lens". */
