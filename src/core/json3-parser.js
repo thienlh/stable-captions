@@ -16,7 +16,7 @@
   // utterance starts instead of where it was spoken before the pause.
   const ASR_PRE_PAUSE_OFFSET_MS = 1000;
   const MIN_SHIFTED_TAIL_GAP_MS = 250;
-  const MAX_SHIFTED_TAIL_GAP_MS = 10000;
+  const MAX_SHIFTED_TAIL_GAP_MS = 30000;
   const HAN = /\p{Script=Han}/gu;
   const isAsciiSpace = (c) => c === 32 || (c >= 9 && c <= 13);
   const isAsciiAlnum = (c) => (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57);
@@ -350,9 +350,10 @@
     /**
      * Repairs word-timed ASR events where YouTube flushed the previous sentence's
      * final word onto the start of the next line with a synthetic 1000 ms offset
-     * before the next utterance ("no it's" --4.7s--> "disgusting"@0 "now"@1000).
-     * Pulling that word back to immediately follow the previous event's last word
-     * restores both its spoken timing and the real pause after it.
+     * before the next utterance ("no it's" --4.7s--> "disgusting"@0 "now"@1000,
+     * or "Jimmy" --[Applause]/[Music] 13.7s--> "Fallon"@0 "how"@1000).
+     * Pulling that word back to immediately follow the previous speech event's
+     * last word restores both its spoken timing and the real pause after it.
      */
     _repairShiftedTails(blocks) {
       const prevByWindow = new Map();
@@ -360,8 +361,18 @@
         const block = blocks[b];
         const bw = block.words;
         if (!bw?.length) continue;
+        let hasSpeech = false;
+        for (let k = 0; k < bw.length; k++) {
+          if (!bw[k].standalone && !isSoundTag(bw[k].text)) { hasSpeech = true; break; }
+        }
         const prev = prevByWindow.get(block.windowId);
-        if (prev && block.hasOffsets && prev.hasOffsets && !block.rolling && !block.drop && bw.length >= 2) {
+        if (!hasSpeech) {
+          if (bw[0].speakerStart) prevByWindow.delete(block.windowId);
+          else if (prev && bw[0].startMs < prev.firstTagStart) prev.firstTagStart = bw[0].startMs;
+          continue;
+        }
+        if (prev && block.hasOffsets && (prev.hasOffsets || prev.words.length === 1) &&
+            !block.rolling && !block.drop && bw.length >= 2) {
           const prevLast = prev.words[prev.words.length - 1];
           const cur0 = bw[0];
           const cur1 = bw[1];
@@ -370,16 +381,21 @@
               cur1.startMs - cur0.startMs === ASR_PRE_PAUSE_OFFSET_MS &&
               !cur0.speakerStart && !cur0.standalone && !prevLast.standalone &&
               !isSoundTag(cur0.text) && !isSoundTag(prevLast.text) &&
-              !this.text.sentenceIsComplete(prevLast.text, cur0.text, prev.words[prev.words.length - 2]?.text)) {
+              !this.text.sentenceIsComplete(prevLast.text, cur0.text, prev.words[prev.words.length - 2]?.text) &&
+              this.text.comparableWord(cur0.text) !== this.text.comparableWord(cur1.text)) {
             const prevBase = this._lastStart?.has(prevLast) ? this._lastStart.get(prevLast) : prevLast.startMs;
             const spoken = estimatedSpokenMs(prevLast.text);
             const gap = cur0.startMs - prevBase;
             if (gap >= spoken + MIN_SHIFTED_TAIL_GAP_MS && gap <= MAX_SHIFTED_TAIL_GAP_MS) {
-              cur0.startMs = prevBase + spoken;
+              const target = prevBase + spoken;
+              const newStart = prev.firstTagStart < Infinity
+                ? (prev.firstTagStart > prevBase + 80 ? Math.min(target, prev.firstTagStart - 1) : -1)
+                : target;
+              if (newStart > prevBase) cur0.startMs = newStart;
             }
           }
         }
-        prevByWindow.set(block.windowId, block);
+        prevByWindow.set(block.windowId, { words: bw, hasOffsets: block.hasOffsets, firstTagStart: Infinity });
       }
     }
 
