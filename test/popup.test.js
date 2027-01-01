@@ -197,3 +197,22 @@ test('popup exposes clean verbatim as a single on/off switch with no middle leve
   assert.doesNotMatch(popup, /cleanStrict|clean-level|cleanLevel/);
   assert.doesNotMatch(css, /data-clean-level/);
 });
+
+test("only Safari's build gets the macOS popup, without the shader backdrop", () => {
+  const { transformPopup } = require('../scripts/build-safari.js');
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'src/popup/popup.html'), 'utf8');
+  assert.doesNotMatch(html, /popup-safari/);
+  const safari = transformPopup(html);
+  assert.match(safari, /href="popup\.css">\s*<link rel="stylesheet" href="popup-safari\.css">/, 'after popup.css, which it overrides');
+  assert.doesNotMatch(safari, /paper-shaders|backdrop\.js/);
+  assert.match(safari, /<script src="popup\.js">/);
+  assert.throws(() => transformPopup('<html></html>'), /no longer has/);
+  const crlf = transformPopup(html.replace(/\r?\n/g, '\r\n')); // a Windows checkout
+  assert.match(crlf, /popup-safari\.css/);
+  assert.doesNotMatch(crlf, /paper-shaders|backdrop\.js/);
+
+  assert.match(fs.readFileSync(path.join(root, 'scripts/build-chrome.js'), 'utf8'), /exclude: \['src\/popup\/popup-safari\.css'\]/);
+  const { scripts } = require('../package.json');
+  for (const name of ['firefox', 'firefox:lint', 'firefox:build']) assert.ok(scripts[name].includes('src/popup/popup-safari.css'), name);
+});

@@ -4,6 +4,7 @@ const { stageExtension } = require('./stage-extension.js');
 
 stageExtension({
   target: 'chrome',
+  exclude: ['src/popup/popup-safari.css'],
   transformManifest(manifest) {
     delete manifest.browser_specific_settings;
     delete manifest.background.scripts; // Firefox's event page; Chrome runs the service worker
