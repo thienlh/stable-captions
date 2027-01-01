@@ -753,4 +753,24 @@ test('ASR pre-pause shifted tail words anchored 1000 ms before the next utteranc
     ],
   }, { asr: true });
   assert.equal(multiSegFar.find((w) => w.text === 'go').startMs, 650 + 300);
+
+  // Terminal abbreviations followed by a new sentence are not shifted backward or merged as a growing turn.
+  const afterUs = parser.parseWords({
+    events: [
+      { tStartMs: 1000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'the' }, { utf8: ' U.S.', tOffsetMs: 600 }] },
+      { tStartMs: 4500, dDurationMs: 3000, wWinId: 1, segs: [{ utf8: 'Next' }, { utf8: ' up', tOffsetMs: 1000 }] },
+    ],
+  }, { asr: true });
+  assert.equal(afterUs.find((w) => w.text === 'Next').startMs, 4500);
+
+  const overlappingPm = parser.parseWords({
+    events: [
+      { tStartMs: 0, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: '>> At 5 p.m.' }] },
+      { tStartMs: 1000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: '>> At 5 p.m. Then what?' }] },
+    ],
+  });
+  assert.deepEqual(
+    overlappingPm.map((w) => `${w.speakerStart ? '>> ' : ''}${w.text}`),
+    ['>> At', '5', 'p.m.', '>> At', '5', 'p.m.', 'Then', 'what?']
+  );
 });

@@ -108,6 +108,16 @@ test('a sentence too long for the tray is cut into even parts, at a comma where 
   // Full-width characters take twice the room, and a single long word stays whole.
   assert.equal(partsOf(`${'字'.repeat(20)} ${'字'.repeat(20)}`).length, 2);
   assert.deepEqual(partsOf(`one ${'x'.repeat(80)}`), ['one', 'x'.repeat(80)]);
+
+  // Abbreviations like "Dr. Oz" never split a secondary sentence segment, while "5 ms." / "Main St." still break.
+  assert.deepEqual(partsOf('I watched Dr. Oz talk about sleep habits yesterday.'), [
+    'I watched Dr. Oz talk about sleep habits yesterday.',
+  ]);
+  assert.deepEqual(partsOf('It took 5 ms. Then it ran.'), ['It took 5 ms.', 'Then it ran.']);
+  assert.deepEqual(partsOf('Meet me on Main St. Then go.'), ['Meet me on Main St.', 'Then go.']);
+  const longWithTitle = 'Yesterday afternoon everyone tuned in to watch the live interview with Dr. Oz on national television.';
+  const titleParts = partsOf(longWithTitle);
+  assert.ok(titleParts.some((p) => p.includes('Dr. Oz')), titleParts.join(' | '));
 });
 
 // ---------- CueLookup.recentBefore ----------

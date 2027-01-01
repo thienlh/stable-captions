@@ -789,3 +789,85 @@ test('unpunctuated ASR keeps shifted sentence-final words, negated closers, and 
     ['the show was really wonderful', 'now we can go home']
   );
 });
+
+test('titles, abbreviations, and name initials stay in the same chunk as their following word', () => {
+  const build = (text, opts) => new CaptionChunker(opts).build(sentence(text)).map((c) => c.text);
+
+  // Mid-chunk and sentence-opening honorifics never trigger a sentence break.
+  assert.deepEqual(build('I watched Dr. Oz yesterday.'), ['I watched Dr. Oz yesterday.']);
+  assert.deepEqual(build('Dr. Oz said it works.'), ['Dr. Oz said it works.']);
+  assert.deepEqual(build('Mr. Beast and Mrs. Smith visited St. Louis.'), [
+    'Mr. Beast and',
+    'Mrs. Smith visited St. Louis.',
+  ]);
+  assert.deepEqual(build('We saw Prof. Cox talk about Mt. Everest.'), [
+    'We saw Prof. Cox talk',
+    'about Mt. Everest.',
+  ]);
+  assert.deepEqual(build('Dr. Who is No. 1 on my list.'), ['Dr. Who is No. 1 on my list.']);
+  assert.deepEqual(build('No. I do not think so.'), ['No.', 'I do not think so.']);
+
+  // Bound prefix landing at maxWords or maxChars moves into the next chunk with its name.
+  assert.deepEqual(
+    build('Yesterday I went to see Dr. Oz on television last night.'),
+    ['Yesterday I went to see', 'Dr. Oz on television', 'last night.']
+  );
+  assert.deepEqual(
+    build('Earlier this morning I met Dr. Oz on the show.'),
+    ['Earlier this morning I met', 'Dr. Oz on the show.']
+  );
+
+  // earlyCut avoids splitting between a title and its name even when that cut looks more even.
+  assert.deepEqual(
+    build('Remembering Dr. Oz really helped.'),
+    ['Remembering Dr. Oz', 'really helped.']
+  );
+  assert.deepEqual(
+    build('Dr. Oz vs. Mr. Beast in St. Louis!'),
+    ['Dr. Oz vs. Mr. Beast', 'in St. Louis!']
+  );
+
+  // Middle initials, multi-initials, and scientific names stay together; real single-letter stops still break.
+  assert.deepEqual(build('John F. Kennedy spoke today.'), ['John F. Kennedy spoke today.']);
+  assert.deepEqual(build('J. K. Rowling wrote that book.'), ['J. K. Rowling wrote that book.']);
+  assert.deepEqual(build('A T. rex was huge.'), ['A T. rex was huge.']);
+  assert.deepEqual(build('I got an A. Then I celebrated.'), ['I got an A.', 'Then I celebrated.']);
+  assert.deepEqual(build('It is Plan B. Now we wait.'), ['It is Plan B.', 'Now we wait.']);
+
+  // Chained titles/initials move together across a chunk boundary.
+  assert.deepEqual(
+    build('Yesterday evening I read J. K. Rowling on the train.'),
+    ['Yesterday evening I read', 'J. K. Rowling on the train.']
+  );
+
+  // General abbreviations stay mid-sentence but still break before a new sentence.
+  assert.deepEqual(build('The U.S. government announced it.'), ['The U.S. government', 'announced it.']);
+  assert.deepEqual(build('We left at 5 p.m. Then we ate.'), ['We left at 5 p.m.', 'Then we ate.']);
+  assert.deepEqual(build('We left at 5 p.m. yesterday.'), ['We left at 5 p.m. yesterday.']);
+  assert.deepEqual(build('AT 5 P.M. WE LEFT.'), ['AT 5 P.M.', 'WE LEFT.']);
+  assert.deepEqual(build('It took 5 ms. Then it ran.'), ['It took 5 ms.', 'Then it ran.']);
+  assert.deepEqual(build('Meet me on Main St. Then go.'), ['Meet me on Main St.', 'Then go.']);
+  assert.deepEqual(build('Ms. Smith met us in St. Louis.'), ['Ms. Smith met us in St. Louis.']);
+
+  // Stretched ASR onset pause on "Dr." does not split "Dr. Oz".
+  const stretchedDr = [
+    { text: 'I', startMs: 0, endMs: 150 },
+    { text: 'met', startMs: 150, endMs: 350 },
+    { text: 'Dr.', startMs: 350, endMs: 1350 }, // 1000ms onset step (800ms estimated pause)
+    { text: 'Oz', startMs: 1350, endMs: 1600 },
+    { text: 'today.', startMs: 1600, endMs: 1950 },
+  ];
+  assert.deepEqual(
+    new CaptionChunker().build(stretchedDr).map((c) => c.text),
+    ['I met', 'Dr. Oz today.']
+  );
+  const soloStretchedDr = [
+    { text: 'Dr.', startMs: 0, endMs: 1000 },
+    { text: 'Oz', startMs: 1000, endMs: 1300 },
+    { text: 'agreed.', startMs: 1300, endMs: 1700 },
+  ];
+  assert.deepEqual(
+    new CaptionChunker().build(soloStretchedDr).map((c) => c.text),
+    ['Dr. Oz agreed.']
+  );
+});

@@ -171,7 +171,11 @@
         // window. Only a strict extension of an unfinished, overlapping turn
         // can reuse one; a separately carried marker always starts a new turn.
         const sameMarkedWindow = Boolean(previous?.words[0].speakerStart && grew &&
-          startMs < previous.endMs && !this.text.sentenceIsComplete(prevTexts[prevTexts.length - 1]));
+          startMs < previous.endMs && !this.text.sentenceIsComplete(
+            prevTexts[prevTexts.length - 1],
+            texts[overlap],
+            prevTexts[prevTexts.length - 2]
+          ));
         let rolling = false;
         if (!carriedSpeaker) {
           if (hasOffsets) {
@@ -366,7 +370,7 @@
               cur1.startMs - cur0.startMs === ASR_PRE_PAUSE_OFFSET_MS &&
               !cur0.speakerStart && !cur0.standalone && !prevLast.standalone &&
               !isSoundTag(cur0.text) && !isSoundTag(prevLast.text) &&
-              !this.text.sentenceIsComplete(prevLast.text)) {
+              !this.text.sentenceIsComplete(prevLast.text, cur0.text, prev.words[prev.words.length - 2]?.text)) {
             const prevBase = this._lastStart?.has(prevLast) ? this._lastStart.get(prevLast) : prevLast.startMs;
             const spoken = estimatedSpokenMs(prevLast.text);
             const gap = cur0.startMs - prevBase;

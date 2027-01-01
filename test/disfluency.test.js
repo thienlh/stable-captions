@@ -489,3 +489,18 @@ test('live cleaning keeps heat when the previous chunk ended mid-phrase', () => 
     []
   );
 });
+
+test('standalone letter labels like "World War I." are not deleted before lowercase ASR pronouns', () => {
+  const words = [
+    { text: 'World', startMs: 0, endMs: 250 },
+    { text: 'War', startMs: 250, endMs: 500 },
+    { text: 'I.', startMs: 500, endMs: 750 },
+    { text: 'i', startMs: 800, endMs: 950 },
+    { text: 'was', startMs: 950, endMs: 1150 },
+    { text: 'there.', startMs: 1150, endMs: 1450 },
+  ];
+  assert.equal(
+    new Disfluency().clean(words, { language: 'en' }).map((w) => w.text).join(' '),
+    'World War I. i was there.'
+  );
+});

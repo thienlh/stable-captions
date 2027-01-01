@@ -108,6 +108,18 @@ test('repairs lowercase sentence starts and English first-person pronouns withou
     normText('We used e.g. python and iPhone works with U.S. adapters.'),
     'We used e.g. python and iPhone works with U.S. adapters.'
   );
+  assert.equal(
+    normText('I watched Dr. Oz yesterday. I WATCHED DR. OZ YESTERDAY.'),
+    'I watched Dr. Oz yesterday. I watched Dr. Oz yesterday.'
+  );
+  assert.equal(
+    normText('I LIVE IN THE U.S. THEN I MOVED. The U.S. government agreed.'),
+    'I live in the U.S. Then I moved. The U.S. government agreed.'
+  );
+  assert.equal(
+    normText('AT 5 P.M. WE LEFT. AT 5 P.M. EST WE ARRIVED.'),
+    'At 5 p.m. We left. At 5 p.m. est we arrived.'
+  );
 });
 
 test('handles speaker starts conservatively: capitalizes de-shouted turns and real pauses, skips mid-clause misfires', () => {
