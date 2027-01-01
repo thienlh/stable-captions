@@ -144,8 +144,9 @@ setting shortcuts work inside the popup (except `c`, which belongs to YouTube, a
 `Shift+K`/`Shift+J`, which control the video). Kanagawa blue accent; follows the system light/dark mode.
 
 Safari's popup has its own macOS look (`src/popup/popup-safari.css`, over the shared `popup.css`): system
-font, raised cards, gel switches, and a status capsule and power button in the TV's place. Preview it with
-`playground/popup-preview.html?browser=safari`.
+font, raised cards, gel switches, a status capsule and power button in the TV's place, and the accent colour
+from System Settings. Preview it with `playground/popup-preview.html?browser=safari&accent=orange` (a web page
+can't read the real accent colour, so it shows blue without `accent`).
 
 ## Keyboard shortcuts
 

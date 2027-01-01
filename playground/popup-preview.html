@@ -6,6 +6,7 @@
   // ?size=<name> pretends that size was saved by an older version (before the size ladder moved).
   // ?style=<key>, ?tiktokColor=<pink|yellow> and ?frostedWindow=<level> pretend those were saved.
   // ?browser=safari stands in for Safari's build (its look, extension URLs and the Glass lens level).
+  // ?accent=<CSS colour> stands in for the macOS accent colour, which Safari only gives to real extension pages.
   // ?access=false pretends site access is missing.
   // ?festive=false pretends the festive theme was switched off (it shows 1 Dec – 1 Jan).
   const params = new URLSearchParams(location.search);
@@ -35,6 +36,7 @@
   document.head.insertAdjacentHTML('beforeend', `<link rel="stylesheet" href="../src/popup/popup.css${bust}">`);
   const safari = params.get('browser') === 'safari'; // as scripts/build-safari.js stages it
   if (safari) document.head.insertAdjacentHTML('beforeend', `<link rel="stylesheet" href="../src/popup/popup-safari.css${bust}">`);
+  if (params.get('accent')) document.documentElement.style.setProperty('--accent', params.get('accent'));
   fetch('../src/popup/popup.html', { cache: 'no-store' }).then(r => r.text()).then(html => {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     document.getElementById('mount').replaceWith(...[...doc.body.children].filter((el) => el.tagName !== 'SCRIPT'));
