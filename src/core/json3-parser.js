@@ -11,8 +11,37 @@
   // word onset, then interpolate interior offsets uniformly. Allow ~1 word
   // after that last onset so real pauses stay pauses without cutting speech.
   const TRANSLATED_TAIL_MS = 500;
+  // Unpunctuated word-timed ASR often flushes a sentence-final word onto the
+  // start of the next event, anchoring it exactly 1000 ms before the next
+  // utterance starts instead of where it was spoken before the pause.
+  const ASR_PRE_PAUSE_OFFSET_MS = 1000;
+  const MIN_SHIFTED_TAIL_GAP_MS = 250;
+  const MAX_SHIFTED_TAIL_GAP_MS = 10000;
   const HAN = /\p{Script=Han}/gu;
   const isAsciiSpace = (c) => c === 32 || (c >= 9 && c <= 13);
+  const isAsciiAlnum = (c) => (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57);
+
+  function estimatedSpokenMs(text) {
+    if (!text) return 200;
+    const s = typeof text === 'string' ? text : String(text);
+    let len = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c >= 128) {
+        len = s.replace(/[^\p{L}\p{N}]/gu, '').length;
+        break;
+      }
+      if (isAsciiAlnum(c)) len++;
+    }
+    return Math.min(550, Math.max(200, 100 + len * 50));
+  }
+
+  function isSoundTag(text) {
+    if (!text) return false;
+    const s = typeof text === 'string' ? text : String(text);
+    const len = s.length;
+    return len >= 2 && s.charCodeAt(0) === 91 && s.charCodeAt(len - 1) === 93;
+  }
 
   const withoutLineBreak = (word) => {
     const clean = { text: word.text, startMs: word.startMs, endMs: word.endMs };
@@ -175,7 +204,7 @@
         // Overlapping manual cues don't roll up, so they never use it.
         const lastLineMs = asr && !hasOffsets ? untimedEndMs.get(windowId) : null;
         const edges = asr ? this._spacedEdges(event) : null;
-        blocks.push({ event, startMs, endMs, hasOffsets, rolling, drop, lastLineMs, carriedSpeaker, edges, eventWords });
+        blocks.push({ event, windowId, startMs, endMs, hasOffsets, rolling, drop, lastLineMs, carriedSpeaker, edges, eventWords });
         if (hasOffsets) untimedEndMs.delete(windowId);
         else untimedEndMs.set(windowId, endMs);
         previousBlocks.set(windowId, { words: eventWords, texts, hasOffsets, endMs });
@@ -255,6 +284,8 @@
           eventWords[0].cueStart = true;
         }
       }
+      if (asr && !translated) this._repairShiftedTails(blocks);
+
       let words = new Array(totalWords);
       // Start times of words that open an ASR line with no space written before them.
       const lineStarts = new Set();
@@ -309,6 +340,42 @@
         this._timed = null;
         this._lastStart = null;
         this._continuous = null;
+      }
+    }
+
+    /**
+     * Repairs word-timed ASR events where YouTube flushed the previous sentence's
+     * final word onto the start of the next line with a synthetic 1000 ms offset
+     * before the next utterance ("no it's" --4.7s--> "disgusting"@0 "now"@1000).
+     * Pulling that word back to immediately follow the previous event's last word
+     * restores both its spoken timing and the real pause after it.
+     */
+    _repairShiftedTails(blocks) {
+      const prevByWindow = new Map();
+      for (let b = 0; b < blocks.length; b++) {
+        const block = blocks[b];
+        const bw = block.words;
+        if (!bw?.length) continue;
+        const prev = prevByWindow.get(block.windowId);
+        if (prev && block.hasOffsets && prev.hasOffsets && !block.rolling && !block.drop && bw.length >= 2) {
+          const prevLast = prev.words[prev.words.length - 1];
+          const cur0 = bw[0];
+          const cur1 = bw[1];
+          if (cur0.startMs === block.startMs &&
+              this._timed?.has(cur0) && !this._lastStart?.has(cur0) &&
+              cur1.startMs - cur0.startMs === ASR_PRE_PAUSE_OFFSET_MS &&
+              !cur0.speakerStart && !cur0.standalone && !prevLast.standalone &&
+              !isSoundTag(cur0.text) && !isSoundTag(prevLast.text) &&
+              !this.text.sentenceIsComplete(prevLast.text)) {
+            const prevBase = this._lastStart?.has(prevLast) ? this._lastStart.get(prevLast) : prevLast.startMs;
+            const spoken = estimatedSpokenMs(prevLast.text);
+            const gap = cur0.startMs - prevBase;
+            if (gap >= spoken + MIN_SHIFTED_TAIL_GAP_MS && gap <= MAX_SHIFTED_TAIL_GAP_MS) {
+              cur0.startMs = prevBase + spoken;
+            }
+          }
+        }
+        prevByWindow.set(block.windowId, block);
       }
     }
 

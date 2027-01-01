@@ -648,3 +648,144 @@ test('a full Japanese chunk is cut before a phrase, not inside one, and stays ab
   for (const chunk of chunks) assert.ok(TextUtils.columns(chunk.text) <= 30, chunk.text);
   assert.ok(chunks.some((c) => c.text.startsWith('編集')), chunks.map((c) => c.text).join(' | '));
 });
+
+test('unpunctuated ASR keeps shifted sentence-final words, negated closers, and soft-pause tails intact', () => {
+  // 1. Shifted pre-pause word ("disgusting") stays with "no it's" instead of spilling into the next chunk.
+  const shiftedWords = new Json3Parser().parseWords({
+    events: [
+      {
+        tStartMs: 424199,
+        dDurationMs: 4840,
+        wWinId: 1,
+        segs: [
+          { utf8: 'have' },
+          { utf8: ' you', tOffsetMs: 81 },
+          { utf8: ' made', tOffsetMs: 241 },
+          { utf8: ' your', tOffsetMs: 400 },
+        ],
+      },
+      { tStartMs: 425710, dDurationMs: 3329, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      {
+        tStartMs: 425720,
+        dDurationMs: 3319,
+        wWinId: 1,
+        segs: [
+          { utf8: 'own' },
+          { utf8: ' sausages', tOffsetMs: 280 },
+          { utf8: ' no', tOffsetMs: 919 },
+          { utf8: " it's", tOffsetMs: 1080 },
+        ],
+      },
+      { tStartMs: 431469, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      {
+        tStartMs: 431479,
+        dDurationMs: 4601,
+        wWinId: 1,
+        segs: [
+          { utf8: 'disgusting' },
+          { utf8: ' now', tOffsetMs: 1000 },
+          { utf8: ' I', tOffsetMs: 1160 },
+          { utf8: ' feel', tOffsetMs: 1321 },
+          { utf8: ' better', tOffsetMs: 1681 },
+        ],
+      },
+    ],
+  }, { asr: true });
+  assert.deepEqual(
+    new CaptionChunker().build(shiftedWords, { language: 'en' }).map((c) => c.text),
+    ['have you made', 'your own sausages', "no it's disgusting", 'now I feel better']
+  );
+
+  // 2. Negated clause-closers ("isn't") are not pulled across a real pause into the next sentence.
+  const negPause = [
+    { text: 'it', startMs: 0, endMs: 200 },
+    { text: 'sounds', startMs: 200, endMs: 500 },
+    { text: 'erotic', startMs: 500, endMs: 1180 },
+    { text: 'it', startMs: 1180, endMs: 1340 },
+    { text: 'really', startMs: 1340, endMs: 1620 },
+    { text: "isn't", startMs: 1620, endMs: 2820 }, // 1.6s onset pause after "isn't"
+    { text: "it's", startMs: 3260, endMs: 3460 },
+    { text: 'the', startMs: 3460, endMs: 3580 },
+    { text: 'least', startMs: 3580, endMs: 3860 },
+    { text: 'erotic', startMs: 3860, endMs: 4200 },
+    { text: 'thing', startMs: 4200, endMs: 4500 },
+  ];
+  assert.deepEqual(
+    new CaptionChunker().build(negPause, { language: 'en' }).map((c) => c.text),
+    ['it sounds erotic', "it really isn't", "it's the least erotic thing"]
+  );
+
+  // 3. A single sentence-final word before a 400-700 ms conversational pause stays with its sentence.
+  const softTailFit = [
+    { text: 'was', startMs: 0, endMs: 150 },
+    { text: 'to', startMs: 150, endMs: 260 },
+    { text: 'kind', startMs: 260, endMs: 440 },
+    { text: 'of', startMs: 440, endMs: 560 },
+    { text: 'laugh', startMs: 560, endMs: 820 },
+    { text: 'it', startMs: 820, endMs: 960 },
+    { text: 'off', startMs: 960, endMs: 1720 }, // ~510 ms onset pause after "off"
+    { text: 'like', startMs: 1720, endMs: 1880 },
+    { text: 'it', startMs: 1880, endMs: 1960 },
+    { text: 'was', startMs: 1960, endMs: 2120 },
+    { text: 'no', startMs: 2120, endMs: 2280 },
+    { text: 'big', startMs: 2280, endMs: 2480 },
+    { text: 'deal', startMs: 2480, endMs: 2780 },
+  ];
+  assert.deepEqual(
+    new CaptionChunker().build(softTailFit, { language: 'en' }).map((c) => c.text),
+    ['was to kind of laugh it off', 'like it was no big deal']
+  );
+
+  const softTailBalance = [
+    { text: 'so', startMs: 0, endMs: 120 },
+    { text: 'I', startMs: 120, endMs: 200 },
+    { text: "don't", startMs: 200, endMs: 520 },
+    { text: 'piss', startMs: 520, endMs: 840 },
+    { text: 'anybody', startMs: 840, endMs: 1200 },
+    { text: 'else', startMs: 1200, endMs: 1520 },
+    { text: 'off', startMs: 1520, endMs: 2360 }, // ~590 ms onset pause after "off"
+    { text: 'and', startMs: 2360, endMs: 2440 },
+    { text: 'I', startMs: 2440, endMs: 2560 },
+    { text: 'see', startMs: 2560, endMs: 2840 },
+    { text: 'this', startMs: 2840, endMs: 3080 },
+    { text: 'guy', startMs: 3080, endMs: 3320 },
+  ];
+  assert.deepEqual(
+    new CaptionChunker().build(softTailBalance, { language: 'en' }).map((c) => c.text),
+    ["so I don't piss", 'anybody else off', 'and I see this guy']
+  );
+
+  // 4. Tie-breaking in earlyCut prefers the fuller non-dangling first chunk.
+  const tiedBalance = [
+    { text: 'times', startMs: 0, endMs: 240 },
+    { text: 'more', startMs: 240, endMs: 480 },
+    { text: 'disgusting', startMs: 480, endMs: 960 },
+    { text: 'than', startMs: 960, endMs: 1080 },
+    { text: 'a', startMs: 1080, endMs: 1640 },
+    { text: 'rat', startMs: 1640, endMs: 2640 }, // 750 ms onset pause after "rat"
+    { text: 'you', startMs: 2640, endMs: 2760 },
+    { text: 'know', startMs: 2760, endMs: 3040 },
+  ];
+  assert.deepEqual(
+    new CaptionChunker().build(tiedBalance, { language: 'en' }).map((c) => c.text),
+    ['times more disgusting', 'than a rat', 'you know']
+  );
+
+  // 5. A weaker soft pause after the next word does not override a stronger clean boundary before it.
+  const strongerBoundary = [
+    { text: 'the', startMs: 0, endMs: 150 },
+    { text: 'show', startMs: 150, endMs: 350 },
+    { text: 'was', startMs: 350, endMs: 550 },
+    { text: 'really', startMs: 550, endMs: 900 },
+    { text: 'wonderful', startMs: 900, endMs: 2100 }, // 1200 ms step -> 650 ms onset pause
+    { text: 'now', startMs: 2100, endMs: 2850 }, // 750 ms step -> 500 ms onset pause
+    { text: 'we', startMs: 2850, endMs: 3000 },
+    { text: 'can', startMs: 3000, endMs: 3150 },
+    { text: 'go', startMs: 3150, endMs: 3300 },
+    { text: 'home', startMs: 3300, endMs: 3600 },
+  ];
+  assert.deepEqual(
+    new CaptionChunker().build(strongerBoundary, { language: 'en' }).map((c) => c.text),
+    ['the show was really wonderful', 'now we can go home']
+  );
+});
