@@ -25,7 +25,8 @@ const SKIP_FILES = new Set([
 ].map((name) => path.join(root, 'fonts', name)));
 
 // exclude: extra files (relative to the repo root) this build leaves out.
-function stageExtension({ target, transformManifest, exclude = [] }) {
+// transformFiles: { file: (text) => text }, files this build changes.
+function stageExtension({ target, transformManifest, exclude = [], transformFiles = {} }) {
   const out = path.join(root, 'dist', target);
   const skip = new Set([...SKIP_FILES, ...exclude.map((file) => path.join(root, file))]);
   fs.rmSync(out, { recursive: true, force: true });
@@ -37,6 +38,11 @@ function stageExtension({ target, transformManifest, exclude = [] }) {
       recursive: true,
       filter: (src) => path.basename(src) !== '.DS_Store' && !skip.has(src),
     });
+  }
+
+  for (const [file, transform] of Object.entries(transformFiles)) {
+    const staged = path.join(out, file);
+    fs.writeFileSync(staged, transform(fs.readFileSync(staged, 'utf8')));
   }
 
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));

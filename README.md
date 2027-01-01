@@ -143,6 +143,10 @@ button requests it. The same
 setting shortcuts work inside the popup (except `c`, which belongs to YouTube, and `Shift+L` and
 `Shift+K`/`Shift+J`, which control the video). Kanagawa blue accent; follows the system light/dark mode.
 
+Safari's popup has its own macOS look (`src/popup/popup-safari.css`, over the shared `popup.css`): system
+font, raised cards, gel switches, and a status capsule and power button in the TV's place. Preview it with
+`playground/popup-preview.html?browser=safari`.
+
 ## Keyboard shortcuts
 
 Same keys as YouTube's own captions:
@@ -228,7 +232,7 @@ Move `safari/` aside first and pass `DEVELOPMENT_TEAM`.
 The Safari build differs in its toolbar icon: a monochrome glyph
 (`icons/toolbar-*.png`, source in `design/icons/toolbar.svg`) that Safari renders as a
 template image — grey normally, accent-tinted when the extension can run on the tab.
-Chrome and Firefox keep the colour icon. Switched off in the popup (click the TV), the toolbar shows
+Chrome and Firefox keep the colour icon. Switched off in the popup, the toolbar shows
 `*-off.png` instead: the glyph with a slash on Safari (`design/icons/toolbar-off.svg`),
 a greyed colour icon elsewhere.
 
@@ -271,6 +275,7 @@ Open directly in Chromium (no build step); both run the real `src/core` code:
 - `playground/caption-styles.html` — compare caption styles, chunk sizes, highlight modes
 - `playground/speaker-marks.html` — ways to handle YouTube's `>>` speaker-change marks
 - `playground/popup-ui.html` — popup designs; A2 is what shipped
+- `playground/popup-aqua.html` — popup redesign in Aqua Voice's materials: three macOS-style layouts on shared state; A, with B's power button and status, shipped on Safari
 - `playground/disfluency.html` — verbatim vs dimmed vs cleaned fillers/repeats, both styles
 - `playground/liquid-glass.html` — liquid glass caption panel (WebGL2 refraction), A/B against the CSS panel; Lens shipped as the Glass lens panel
 

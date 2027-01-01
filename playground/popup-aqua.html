@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Popup redesign: Aqua materials</title>
+<!--
+  Three popup layouts in one material set, after Aqua Voice (app.aquavoice.com):
+  raised ceramic, recessed wells, blue gel for "on", black glass for status.
+  All three share one state, and take their labels and levels from src/core/settings.js.
+  Serve the repo root (python3 -m http.server) to compare with the shipped popup.
+-->
+<style>
+@font-face { font-family: "YTSC Inter"; src: url("../fonts/InterVariable.woff2") format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "YTSC Mono"; src: url("../fonts/PaperMono-Regular-latin.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "YTSC Mono"; src: url("../fonts/PaperMono-SemiBold-latin.woff2") format("woff2"); font-weight: 600; }
+
+/* ================= Materials ================= */
+:root {
+  color-scheme: light dark;
+  --k: 1; /* depth: 0 flat, 1 as on Aqua, 1.6 heavy */
+  --ui: system-ui, -apple-system, "YTSC Inter", sans-serif;
+  --spring: cubic-bezier(.3, 1.35, .5, 1);
+
+  --page: light-dark(#f4f4f3, #0e0f11);
+  --ink: light-dark(#34322f, rgb(255 255 255 / .92));
+  --dim: light-dark(#686764, rgb(255 255 255 / .6));
+  --line: light-dark(rgb(40 36 30 / .1), rgb(255 255 255 / .08));
+  --tint: light-dark(rgb(40 36 30 / .045), rgb(255 255 255 / .06));
+
+  /* Raised: a white face, a half-pixel edge, and a lip along the bottom. */
+  --raised: linear-gradient(light-dark(#fff, #212226), light-dark(#f9f9f8, #1a1b1e));
+  --raised-shadow:
+    inset 0 0 0 .5px light-dark(rgb(60 56 48 / .2), rgb(255 255 255 / .1)),
+    inset 0 1px 0 light-dark(#fff, rgb(255 255 255 / .07)),
+    inset 0 -1px 0 light-dark(rgb(40 36 30 / .07), rgb(0 0 0 / .3)),
+    0 calc(1px * var(--k)) calc(1px * var(--k)) light-dark(rgb(40 36 30 / .09), rgb(0 0 0 / .4)),
+    0 calc(3.5px * var(--k)) calc(4px * var(--k)) -1px light-dark(rgb(40 36 30 / .15), rgb(0 0 0 / .5));
+  /* A small raised part: stepper keys, the chosen segment, key caps. */
+  --key: linear-gradient(light-dark(#fff, #3b3c42), light-dark(#f8f8f7, #323338));
+  --key-shadow:
+    inset 0 0 0 .5px light-dark(rgb(60 56 48 / .18), rgb(255 255 255 / .12)),
+    inset 0 1px 0 light-dark(#fff, rgb(255 255 255 / .1)),
+    0 calc(1px * var(--k)) calc(1.5px * var(--k)) light-dark(rgb(40 36 30 / .18), rgb(0 0 0 / .45));
+  /* Recessed: shade falls in from the top edge, light catches the bottom one. */
+  --well: light-dark(#eeeeec, #0b0c0e);
+  --well-shadow:
+    inset 0 0 0 .5px light-dark(rgb(60 56 48 / .24), rgb(255 255 255 / .08)),
+    inset 0 calc(1.5px * var(--k)) calc(3px * var(--k)) light-dark(rgb(40 36 30 / .16), rgb(0 0 0 / .7)),
+    0 .5px 0 light-dark(#fff, rgb(255 255 255 / .1));
+  /* Gel: lit from above, glowing from below, a bright rim at top and bottom. */
+  --gel:
+    radial-gradient(ellipse 65% 105% at 50% 82%, var(--gel-glow), transparent 70%),
+    linear-gradient(var(--gel-hi), var(--gel-mid) 38%, var(--gel-lo) 72%, var(--gel-mid));
+  --gel-shadow:
+    inset 0 0 0 .5px color-mix(in srgb, var(--gel-lo) 70%, #000 30%),
+    inset 0 1.5px 1px -.5px rgb(255 255 255 / .6),
+    inset 0 -1.5px 1px -.5px rgb(255 255 255 / .5),
+    0 calc(1px * var(--k)) calc(2px * var(--k)) color-mix(in srgb, var(--gel-lo) 35%, transparent),
+    0 calc(3px * var(--k)) calc(6px * var(--k)) -1px color-mix(in srgb, var(--gel-mid) 40%, transparent);
+  /* Glass: the black capsule, rim-lit from below. */
+  --capsule: linear-gradient(rgb(10 11 14 / .82), rgb(30 32 38 / .82));
+  --capsule-shadow:
+    inset 0 0 0 .5px rgb(255 255 255 / .16), inset 0 -1px .5px rgb(255 255 255 / .42),
+    0 2px 6px rgb(0 0 0 / .3);
+
+  --yellow: #ffe135; --pink: #e283a5;
+  --scene: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 180' preserveAspectRatio='xMidYMid slice'%3E%3Cdefs%3E%3ClinearGradient id='s' x2='0' y2='1'%3E%3Cstop stop-color='%23314a78'/%3E%3Cstop offset='.45' stop-color='%23877fa6'/%3E%3Cstop offset='.66' stop-color='%23eda882'/%3E%3C/linearGradient%3E%3ClinearGradient id='w' x2='0' y2='1'%3E%3Cstop stop-color='%23c98d80'/%3E%3Cstop offset='.5' stop-color='%23566089'/%3E%3Cstop offset='1' stop-color='%23253154'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23s)' d='M0 0h320v122H0z'/%3E%3Ccircle cx='222' cy='88' r='15' fill='%23ffe6bd'/%3E%3Cpath fill='%236d6b93' d='M0 92l42-24 30 18 46-38 52 44 34-16 46 26 30-14 40 20v16H0z'/%3E%3Cpath fill='%23424b74' d='M0 106l60-18 44 16 50-12 62 18 48-12 56 12v14H0z'/%3E%3Cpath fill='url(%23w)' d='M0 120h320v60H0z'/%3E%3Cg fill='%23ffdcb0'%3E%3Cpath opacity='.75' d='M206 124h34v1.6h-34zM212 129h24v1.6h-24zM202 135h38v1.8h-38z'/%3E%3Cpath opacity='.45' d='M214 142h22v2h-22zM196 149h44v2h-44zM210 157h34v2.4h-34zM190 166h50v2.6h-50z'/%3E%3C/g%3E%3Cpath fill='%23b9c0e0' opacity='.28' d='M30 134h60v1.4H30zM76 144h70v1.6H76zM18 154h48v1.8H18zM92 163h60v2H92zM260 146h44v1.6h-44zM270 160h40v2h-40z'/%3E%3C/svg%3E");
+}
+:root, [data-accent="aqua"] { --gel-hi: #6bb5ff; --gel-mid: #4992ff; --gel-lo: #3d8bef; --gel-glow: #58acfc; --accent-ink: light-dark(#1f62c9, #8fbcff); }
+[data-accent="kanagawa"] { --gel-hi: #a5bdee; --gel-mid: #7e9cd8; --gel-lo: #6c8bcb; --gel-glow: #94b0e8; --accent-ink: light-dark(#4464a8, #a5bdee); }
+[data-accent="graphite"] { --gel-hi: #96979d; --gel-mid: #6f7077; --gel-lo: #606167; --gel-glow: #85868d; --accent-ink: light-dark(#4c4d53, #c9cad0); }
+:root[data-mode="light"] { color-scheme: light; }
+:root[data-mode="dark"] { color-scheme: dark; }
+:root[data-font="inter"] { --ui: "YTSC Inter", Inter, system-ui, sans-serif; }
+:root[data-font="mono"] { --ui: "YTSC Mono", ui-monospace, monospace; }
+
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: light-dark(#dfe2e6, #050608); color: var(--ink); font: 13px/1.35 system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; text-align: inherit; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 2.5px solid color-mix(in srgb, var(--gel-mid) 75%, transparent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+/* ================= Shared controls ================= */
+.seg { position: relative; display: flex; padding: 3px; border-radius: 99px; background: var(--well); box-shadow: var(--well-shadow); }
+.seg::before { /* the chosen segment slides */
+  content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--n));
+  border-radius: 99px; background: var(--key); box-shadow: var(--key-shadow);
+  transform: translateX(calc(100% * var(--i))); transition: transform 280ms var(--spring);
+}
+.seg button { position: relative; flex: 1 1 0; min-width: 0; height: 24px; border-radius: 99px; text-align: center; font-size: 12px; font-weight: 500; color: var(--dim); transition: color 140ms; }
+.seg button:hover, .seg button[aria-pressed="true"] { color: var(--ink); }
+
+.switch { position: relative; flex: none; width: 42px; height: 22px; border-radius: 99px; background: var(--well); box-shadow: var(--well-shadow); }
+.switch::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--gel); box-shadow: var(--gel-shadow); opacity: 0; transition: opacity 180ms; }
+.switch::after { /* a capsule knob, as in current macOS */
+  content: ""; position: absolute; top: 2.5px; left: 2.5px; width: 24px; height: 17px; border-radius: 99px;
+  background: linear-gradient(#fff, #f3f3f2); box-shadow: 0 0 0 .5px rgb(0 0 0 / .1), 0 1px 2px rgb(0 0 0 / .28);
+  transition: transform 280ms var(--spring), width 160ms;
+}
+.switch[aria-checked="true"]::before { opacity: 1; }
+.switch[aria-checked="true"]::after { transform: translateX(13px); }
+.switch:active::after { width: 26px; }
+.switch[aria-checked="true"]:active::after { transform: translateX(11px); }
+
+.range { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; width: 100%; height: 22px; margin: 0; background: none; cursor: pointer; border-radius: 99px; }
+.range::-webkit-slider-runnable-track { height: 8px; border-radius: 99px; box-shadow: var(--well-shadow);
+  background: linear-gradient(var(--gel-hi), var(--gel-mid)) 0 / calc(11px + (100% - 22px) * var(--f)) 100% no-repeat, var(--well); }
+.range::-moz-range-track { height: 8px; border-radius: 99px; background: var(--well); box-shadow: var(--well-shadow); }
+.range::-moz-range-progress { height: 8px; border-radius: 99px; background: var(--gel-mid); }
+.range::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 18px; margin-top: -5px; border: 0; border-radius: 99px; background: linear-gradient(#fff, #f3f3f2); box-shadow: 0 0 0 .5px rgb(0 0 0 / .14), 0 1px 2.5px rgb(0 0 0 / .3); }
+.range::-moz-range-thumb { width: 22px; height: 18px; border: 0; border-radius: 99px; background: #fff; box-shadow: 0 0 0 .5px rgb(0 0 0 / .14), 0 1px 2.5px rgb(0 0 0 / .3); }
+
+.gel-btn { /* white text needs a deeper gel than the switches do */
+  height: 30px; padding: 0 16px; border-radius: 99px; font-size: 12.5px; font-weight: 600; color: #fff; white-space: nowrap;
+  background: linear-gradient(rgb(0 0 0 / .24), rgb(0 0 0 / .24)), var(--gel); box-shadow: var(--gel-shadow);
+}
+.gel-btn:active, .key:active { transform: scale(.96); }
+.key { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 99px; background: var(--key); box-shadow: var(--key-shadow); font-size: 15px; line-height: 1; transition: transform 200ms var(--spring); }
+
+.dots { display: flex; gap: 7px; }
+.dot { width: 17px; height: 17px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 .5px rgb(0 0 0 / .25), inset 0 1px 1px rgb(255 255 255 / .5); transition: box-shadow 160ms; }
+.dot[aria-checked="true"] { box-shadow: inset 0 0 0 .5px rgb(0 0 0 / .25), 0 0 0 2px light-dark(#fff, #1d1e21), 0 0 0 3.5px var(--gel-mid); }
+kbd { font: 500 11px/1 system-ui, sans-serif; color: var(--dim); letter-spacing: .04em; white-space: nowrap; }
+.cap-key kbd, kbd.cap-key { display: inline-grid; place-items: center; min-width: 19px; height: 18px; padding: 0 5px; border-radius: 5.5px; background: var(--key); box-shadow: var(--key-shadow); font-size: 10.5px; letter-spacing: 0; }
+.festive { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 9px 0 7px; border-radius: 99px; font-size: 11.5px; color: var(--dim); background: var(--tint); }
+.festive svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
+.festive[aria-checked="true"] { color: var(--accent-ink); background: color-mix(in srgb, var(--gel-mid) 16%, transparent); }
+
+/* ---------- Captions: mirrors src/popup/popup.css ---------- */
+.scene { position: relative; overflow: hidden; background: #253154 var(--scene) center / cover; }
+.cap { --fs: 11px; position: absolute; z-index: 1; left: 50%; bottom: 10%; transform: translateX(-50%); width: max-content; max-width: 90%; text-align: center; text-wrap: balance; color: #fff; }
+.cap.frosted { font: 600 var(--fs)/1.3 "YTSC Inter", Inter, system-ui, sans-serif; padding: .35em .7em; border-radius: .6em; background: rgb(28 28 32 / var(--frost)); -webkit-backdrop-filter: blur(calc(var(--blur) * .5)) saturate(1.4); backdrop-filter: blur(calc(var(--blur) * .5)) saturate(1.4); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14), 0 .2em .8em rgb(0 0 0 / .2); }
+.cap.frosted .w { opacity: .68; }
+.cap.frosted .cur { opacity: 1; text-shadow: 0 0 .4em rgb(255 255 255 / .45); }
+[data-lens="true"] .cap.frosted { border-radius: 99px; padding: .42em .85em; background: rgb(28 28 32 / .12); -webkit-backdrop-filter: blur(1px); backdrop-filter: blur(1px); box-shadow: inset 1px 1px 0 rgb(255 255 255 / .8), inset -1px -1px 0 rgb(255 255 255 / .4), inset 0 0 .7em rgb(255 255 255 / .22); text-shadow: 0 0 .3em rgb(0 0 0 / .5); }
+.cap.tiktok { font: 800 calc(var(--fs) * 1.1)/1.2 "YTSC Inter", Inter, sans-serif; word-spacing: .12em; padding: .12em .45em; border-radius: .3em; background: rgb(0 0 0 / var(--short)); text-shadow: -.06em -.06em 0 #000, .06em -.06em 0 #000, -.06em .06em 0 #000, .06em .06em 0 #000, 0 .12em .25em rgb(0 0 0 / .6); }
+.cap.tiktok .cur { display: inline-block; color: var(--mark); transform: scale(1.08); }
+.cap.boring { font: 500 var(--fs)/1.35 system-ui, sans-serif; padding: .2em .5em; border-radius: .15em; background: rgb(8 8 8 / var(--boring)); }
+.cap.boring .cur { color: var(--yellow); }
+.plain .cap .w { opacity: 1; color: inherit; transform: none; text-shadow: inherit; }
+[data-festive="true"] .scene::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .8; background: radial-gradient(circle at 30% 20%, #fff 1.1px, transparent 1.6px) 0 0 / 47px 61px, radial-gradient(circle at 70% 60%, rgb(255 255 255 / .75) .8px, transparent 1.3px) 0 0 / 29px 43px, radial-gradient(circle at 45% 85%, rgb(255 255 255 / .55) .6px, transparent 1.1px) 0 0 / 19px 31px; animation: snow 14s linear infinite; }
+@keyframes snow { to { background-position: 0 244px, 0 129px, 0 62px; } }
+
+/* ================= Popup frames ================= */
+.popup { position: relative; width: 340px; padding: 16px; display: grid; gap: 12px; align-content: start; overflow: hidden; border-radius: 12px; background: var(--page); font: 13px/1.3 var(--ui); box-shadow: 0 0 0 .5px light-dark(rgb(0 0 0 / .18), rgb(255 255 255 / .2)), 0 20px 50px -14px rgb(0 0 0 / .4); }
+.popup h2 { margin: 0; font-size: 17px; line-height: 20px; font-weight: 600; letter-spacing: -.015em; }
+:root[data-font="mono"] .popup h2 { letter-spacing: -.04em; }
+.card { background: var(--raised); box-shadow: var(--raised-shadow); border-radius: 18px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 14px; min-height: 42px; }
+.row + .row { border-top: .5px solid var(--line); }
+.row b { font-weight: 500; }
+.row small, .status { color: var(--dim); font-size: 11.5px; line-height: 15px; }
+.row label, .row .txt { display: grid; gap: 1px; }
+.right { display: flex; align-items: center; gap: 11px; }
+[data-needs-on] { transition: opacity 200ms, filter 200ms; }
+[data-enabled="false"] [data-needs-on] { opacity: .4; filter: saturate(0); }
+
+/* ---------- A: Ceramic ---------- */
+.a header { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
+.a header > div { display: grid; gap: 1px; }
+.tv { width: 50px; height: 44px; margin: -4px -4px -4px 0; border-radius: 12px; display: grid; place-items: center; }
+.tv svg { width: 42px; height: 38px; overflow: visible; filter: drop-shadow(0 calc(1.5px * var(--k)) calc(1.5px * var(--k)) rgb(40 36 30 / .22)); transition: transform 260ms var(--spring); }
+.tv:hover svg { transform: translateY(-1px); } .tv:active svg { transform: scale(.95); }
+.tv .ln { fill: none; stroke: var(--dim); stroke-width: 1.5; stroke-linecap: round; }
+.tv .body { fill: light-dark(#fff, #34353a); stroke: light-dark(rgb(60 56 48 / .35), rgb(255 255 255 / .22)); stroke-width: .75; }
+.tv .tube { fill: #1b1c20; }
+.tv .lit { opacity: 0; transform-box: fill-box; transform-origin: center; }
+.tv .word { fill: #fff; opacity: 0; }
+.tv .knob { fill: var(--well); stroke: var(--dim); stroke-width: .75; }
+[data-enabled="true"] .tv .knob { fill: var(--gel-mid); }
+[data-page="standby"][data-enabled="true"] .tv .lit { opacity: .45; }
+[data-page="on"][data-enabled="true"] .tv .lit, [data-page="on"][data-enabled="true"] .tv .word { opacity: 1; }
+[data-page="on"][data-enabled="true"] .tv .lit { animation: crt 420ms ease-out; }
+@keyframes crt { 0%, 40% { transform: scaleY(.05); filter: brightness(2.5); } }
+[data-enabled="true"][data-page="access"] .a .style .scene { height: 62px; } /* makes room for the banner */
+.a .banner { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 14px; }
+.a .styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+.a .style { position: relative; padding: 5px 5px 9px; border-radius: 16px; transition: transform 240ms var(--spring); }
+.a .style:active { transform: scale(.97); }
+.a .style .cap { --fs: 10px; max-width: 94%; bottom: 8%; }
+.a .style .scene { display: block; height: 70px; border-radius: 11.5px; box-shadow: inset 0 0 0 .5px rgb(0 0 0 / .3); }
+.a .style .n { display: block; padding: 7px 7px 0; font-weight: 600; line-height: 16px; }
+.a .style small { display: block; padding: 0 7px; color: var(--dim); font-size: 11.5px; }
+.a .style[aria-pressed="true"] { box-shadow: var(--raised-shadow), 0 0 0 2px var(--gel-mid); }
+.a .tick { position: absolute; right: 7px; bottom: 9px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--gel); box-shadow: var(--gel-shadow); transform: scale(0); transition: transform 280ms var(--spring); }
+.a .style[aria-pressed="true"] .tick { transform: scale(1); }
+.tick svg { width: 11px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.a .row { min-height: 47px; }
+.a .row.stack { flex-direction: column; align-items: stretch; gap: 8px; padding-block: 10px 11px; }
+.a .row.stack .seg { margin: 0 -4px; }
+.a .nm { display: flex; align-items: center; gap: 7px; }
+.a .bars { display: flex; align-items: flex-end; gap: 4px; height: 16px; }
+.a .bars i { width: 4px; border-radius: 9px; background: var(--well); box-shadow: inset 0 0 0 .5px light-dark(rgb(60 56 48 / .3), rgb(255 255 255 / .16)); }
+.a .bars i.lit { background: linear-gradient(var(--gel-hi), var(--gel-lo)); box-shadow: none; }
+.a footer { display: flex; flex-wrap: wrap; gap: 7px 12px; padding: 0 4px; color: var(--dim); font-size: 11.5px; }
+.a footer span { display: inline-flex; align-items: center; gap: 5px; }
+.a footer .festive { margin-left: auto; }
+
+/* ---------- B: Screen ---------- */
+.b { gap: 11px; }
+.b header { display: flex; align-items: center; justify-content: space-between; }
+.power { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--key); box-shadow: var(--key-shadow); color: var(--dim); transition: transform 200ms var(--spring); }
+.power:active { transform: scale(.93); }
+.power svg { width: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.power[aria-checked="true"] { background: var(--gel); box-shadow: var(--gel-shadow); color: #fff; }
+.b .tube { position: relative; height: 173px; border-radius: 18px; overflow: hidden; background: #0b0c0f; box-shadow: 0 .5px 0 light-dark(#fff, rgb(255 255 255 / .12)), 0 calc(3px * var(--k)) calc(6px * var(--k)) -1px rgb(0 0 0 / .3); }
+.b .tube::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 .5px rgb(0 0 0 / .6), inset 0 0 0 1.5px rgb(255 255 255 / .12), inset 0 1.5px 0 rgb(255 255 255 / .22); }
+.b .scene { position: absolute; inset: 0; transition: transform 300ms cubic-bezier(.6, 0, .3, 1), filter 300ms, opacity 120ms 220ms; }
+.b .cap { --fs: var(--stage-fs); transition: font-size 260ms var(--spring); }
+[data-enabled="false"] .b .scene { transform: scale(1, .008); filter: brightness(4); opacity: 0; } /* the picture folds into a line */
+[data-enabled="true"][data-page="access"] .b .scene { filter: brightness(.35) saturate(.4); }
+.capsule { position: absolute; left: 9px; top: 9px; display: inline-flex; align-items: center; gap: 7px; height: 25px; padding: 0 11px 0 8px; border-radius: 99px; background: var(--capsule); box-shadow: var(--capsule-shadow); color: rgb(255 255 255 / .92); font-size: 11.5px; font-weight: 500; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.orb { width: 10px; height: 10px; border-radius: 50%; background: #54565d; box-shadow: inset 0 .5px .5px rgb(255 255 255 / .4); }
+[data-enabled="true"][data-page="on"] .orb { background: var(--gel); box-shadow: inset 0 .5px .5px #fff, 0 0 7px var(--gel-mid); }
+[data-enabled="true"][data-page="access"] .orb { background: linear-gradient(#ffd27a, #f0a030); }
+.b .ask { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; color: #fff; padding-top: 14px; }
+.b .styles button { height: 27px; font-size: 12.5px; }
+.b .swap { display: grid; } .b .swap > * { grid-area: 1 / 1; transition: opacity 160ms; }
+.b .swap > [inert] { opacity: 0; }
+.b .row .range { max-width: 158px; }
+.b .lenses { display: flex; gap: 6px; }
+.b .lenses button { width: 23px; height: 23px; border-radius: 50%; overflow: hidden; background: linear-gradient(rgb(12 12 16 / var(--a)), rgb(12 12 16 / var(--a))), var(--scene) 62% 70% / 120px; box-shadow: inset 0 0 0 .5px rgb(0 0 0 / .4), inset 0 1px 1px rgb(255 255 255 / .5); transition: box-shadow 160ms, transform 200ms var(--spring); }
+.b .lenses button:hover { transform: scale(1.08); }
+.b .lenses button[aria-pressed="true"] { box-shadow: inset 0 0 0 .5px rgb(0 0 0 / .4), 0 0 0 2px light-dark(#fff, #1d1e21), 0 0 0 4px var(--gel-mid); }
+.keys { display: grid; align-content: space-evenly; grid-template-columns: 1fr; padding: 6px 14px; }
+.keys div { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; }
+.keys .cap-key { display: flex; gap: 4px; }
+.b footer { display: flex; justify-content: space-between; align-items: center; min-height: 20px; padding: 0 4px; }
+.link { color: var(--dim); font-size: 12px; border-radius: 6px; } .link:hover { color: var(--ink); }
+
+/* ---------- C: Control Center ---------- */
+.c { gap: 10px; padding: 14px; background:
+  radial-gradient(circle at 12% 0%, color-mix(in srgb, var(--gel-hi) 55%, transparent), transparent 52%),
+  radial-gradient(circle at 100% 38%, light-dark(rgb(190 176 232 / .6), rgb(86 66 150 / .45)), transparent 50%),
+  radial-gradient(circle at 20% 100%, light-dark(rgb(150 214 222 / .6), rgb(20 92 104 / .5)), transparent 55%),
+  light-dark(#e4e9f0, #11141b); }
+.tile { border-radius: 22px; background: light-dark(rgb(255 255 255 / .58), rgb(255 255 255 / .085)); box-shadow:
+  inset 0 0 0 .5px light-dark(rgb(255 255 255 / .9), rgb(255 255 255 / .16)), inset 1px 1px .5px light-dark(#fff, rgb(255 255 255 / .2)),
+  inset -1px -1px .5px light-dark(rgb(255 255 255 / .8), rgb(255 255 255 / .1)), 0 calc(2px * var(--k)) calc(8px * var(--k)) -2px light-dark(rgb(40 50 80 / .2), rgb(0 0 0 / .5)); }
+.c .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.c .col { display: grid; gap: 10px; }
+.c .now { padding: 6px; display: grid; gap: 6px; grid-template-rows: 1fr auto; }
+.c .now .scene { min-height: 92px; border-radius: 16px; }
+.c .now .seg button { font-size: 10.5px; letter-spacing: -.02em; height: 22px; } .c .now .seg { padding: 2px; }
+.c .now .seg::before { top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--n)); }
+.toggle { position: relative; }
+.toggle > button:first-child { width: 100%; height: 100%; min-height: 60px; display: flex; align-items: center; gap: 9px; padding: 9px 10px; border-radius: inherit; }
+.toggle .ic { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); background: light-dark(rgb(40 50 70 / .1), rgb(255 255 255 / .12)); transition: transform 240ms var(--spring); }
+.toggle button:active .ic { transform: scale(.92); }
+.toggle [aria-checked="true"] .ic { background: var(--gel); box-shadow: var(--gel-shadow); color: #fff; }
+.toggle .ic svg { width: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.toggle b { display: block; font-weight: 600; font-size: 12.5px; line-height: 15px; letter-spacing: -.01em; }
+.toggle small { display: block; color: var(--dim); font-size: 11px; line-height: 14px; margin-top: 1px; }
+.toggle .dots { position: absolute; right: 9px; bottom: 9px; gap: 6px; } .toggle .dot { width: 13px; height: 13px; }
+.toggle .corner { position: absolute; right: 12px; top: 11px; font-size: 10.5px; }
+.toggle.has-dots small { visibility: hidden; }
+.toggle .dots { left: 53px; right: auto; bottom: 11px; }
+.c .slide { padding: 9px 13px 8px; }
+.c .slide > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.c .slide b { font-weight: 600; font-size: 12.5px; } .c .slide div > span { color: var(--dim); font-size: 11.5px; }
+.c .slide .end { width: 15px; text-align: center; color: var(--dim); font-weight: 600; }
+.c .slide .end svg { display: block; width: 15px; }
+.c .short { padding: 10px 13px; display: flex; flex-wrap: wrap; gap: 7px 13px; color: var(--dim); font-size: 11.5px; }
+.c .short span { display: inline-flex; gap: 5px; align-items: center; } .c .short .festive { margin-left: auto; }
+.c .banner { padding: 7px 7px 7px 14px; display: flex; align-items: center; justify-content: space-between; }
+
+/* ================= The page around them ================= */
+.bar { position: sticky; top: 0; z-index: 9; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 13px; padding: 10px 16px; background: light-dark(rgb(244 244 243 / .86), rgb(18 19 22 / .86)); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border-bottom: .5px solid var(--line); }
+.bar h1 { margin: 0 auto 0 0; font-size: 14px; font-weight: 600; }
+.bar .ctl { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 12px; }
+.bar .seg button { padding: 0 9px; flex: 1 0 0; white-space: nowrap; } .bar .seg { display: grid; grid-template-columns: repeat(var(--n), 1fr); }
+.bar .range { width: 64px; } .bar .dot { width: 18px; height: 18px; }
+.stage { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 36px 40px; padding: 28px 20px 40px; }
+.stage figure { margin: 0; display: grid; gap: 14px; width: 340px; }
+figcaption { min-height: 72px; } figcaption b { font-size: 15px; font-weight: 600; } figcaption p { margin: 3px 0 0; color: light-dark(#55565a, #a5a6ab); text-wrap: pretty; }
+figcaption output { float: right; color: light-dark(#55565a, #a5a6ab); font-size: 12px; font-variant-numeric: tabular-nums; } figcaption output.over { color: light-dark(#b3261e, #ff8a80); font-weight: 600; }
+iframe { width: 340px; height: 600px; border: 0; border-radius: 12px; box-shadow: 0 20px 50px -14px rgb(0 0 0 / .4); }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition-duration: 1ms !important; } }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <h1>Popup redesign</h1>
+  <div class="ctl">Tab <div class="seg" data-knob="page"></div></div>
+  <div class="ctl">Look <div class="seg" data-knob="mode"></div></div>
+  <div class="ctl">Font <div class="seg" data-knob="font"></div></div>
+  <div class="ctl">Accent <div class="dots" data-knob="accent"></div></div>
+  <label class="ctl">Depth <input class="range" id="depth" type="range" min="0" max="1.6" step="0.1" value="1"></label>
+  <label class="ctl">Lens <button class="switch" role="switch" data-flag="lens" aria-label="Safari lens"></button></label>
+  <label class="ctl">Season <button class="switch" role="switch" data-flag="season" aria-label="In season"></button></label>
+  <label class="ctl" id="compare">Shipped <button class="switch" role="switch" data-flag="shipped" aria-label="Show the shipped popup"></button></label>
+</div>
+<main class="stage" id="stage"></main>
+
+<script src="../src/core/settings.js"></script>
+<script>
+(() => {
+  'use strict';
+  const S = globalThis.YTSC.Settings;
+  const root = document.documentElement;
+  const state = { ...S.DEFAULTS };
+  const knobs = { page: 'on', mode: 'auto', font: 'sf', accent: 'aqua', lens: false, season: S.isFestiveSeason(), shipped: false, keys: false };
+  const KNOBS = {
+    page: { on: 'Video', standby: 'YouTube', idle: 'Other', access: 'No access' },
+    mode: { auto: 'Auto', light: 'Light', dark: 'Dark' },
+    font: { sf: 'SF', inter: 'Inter', mono: 'Mono' },
+    accent: { aqua: ['#4992ff', 'Aqua blue'], kanagawa: ['#7e9cd8', 'Kanagawa, the shipped accent'], graphite: ['#6f7077', 'Graphite'] },
+  };
+  const STATUS = { on: 'on the tube', standby: 'pick a video', idle: 'no video here', access: 'needs access' };
+  const FROST = { lens: [.12, 2], clear: [.12, 10], light: [.25, 14], medium: [.38, 16], dark: [.55, 18], solid: [.78, 20] };
+  const alphaOf = (level) => FROST[level]?.[0] ?? (level === 'off' ? 0 : Number(level) / 100);
+
+  // ---------- Parts ----------
+  const cap = (style) => `<span class="cap ${style}"><span class="w">learn</span> <span class="w cur">something</span> <span class="w">useful</span></span>`;
+  const sw = (key, label) => `<button class="switch" role="switch" data-toggle="${key}" aria-label="${label}"></button>`;
+  const swatches = `<div class="dots" data-swatches role="radiogroup" aria-label="Highlight colour">${S.TIKTOK_COLORS.map((c) => `<button class="dot" role="radio" data-color="${c}" style="--c:var(--${c})" aria-label="${S.TIKTOK_COLOR_LABELS[c]}"></button>`).join('')}</div>`;
+  const styleSeg = `<div class="seg styles" style="--n:3" data-seg="style" role="group" aria-label="Caption style">${S.STYLES.map((s) => `<button data-style="${s}">${S.STYLE_LABELS[s]}</button>`).join('')}</div>`;
+  const size = '<input class="range" type="range" min="0" max="6" step="1" data-size aria-label="Text size">';
+  const grant = '<button class="gel-btn" data-grant>Allow video sites</button>';
+  const festive = '<button class="festive" role="switch" data-toggle="festive" data-season><svg viewBox="0 0 12 12"><path d="M6 1v10M1.7 3.5l8.6 5M1.7 8.5l8.6-5"/></svg>festive</button>';
+  const k = (...keys) => `<span class="cap-key" style="display:inline-flex;gap:3px">${keys.map((x) => `<kbd>${x}</kbd>`).join('')}</span>`;
+  const icon = (d) => `<span class="ic"><svg viewBox="0 0 20 20" aria-hidden="true">${d}</svg></span>`;
+  const ICONS = {
+    tv: '<rect x="2.5" y="6.5" width="15" height="10" rx="3"/><path d="M10 6.5 7 3M10 6.5 13 3M6 13h4M12.5 13h1.5"/>',
+    mark: '<path d="M4 16.5h12"/><path d="m7 12.5-.6-2.6L13 3.3l2.5 2.5-6.600 6.600z"/>',
+    clean: '<path d="M3 6h14M3 10.500h7M3 15h5"/><path d="m12.500 11.500 4 4M16.500 11.500l-4 4"/>',
+    tray: '<rect x="2.500" y="3.500" width="15" height="5.500" rx="2"/><rect x="4.500" y="12" width="11" height="4.500" rx="2" stroke-dasharray="2.200 2.200"/>',
+  };
+  const KEYS = { highlight: 'H', clean: '⇧C' };
+  const tile = (key, name, d, extra = '') => `<div class="tile toggle" data-tile="${key}"><button role="switch" data-toggle="${key}" aria-label="${name}">${icon(d)}<span><b>${name}</b><small data-hint="${key}"></small></span></button>${KEYS[key] ? `<kbd class="corner">${KEYS[key]}</kbd>` : ''}${extra}</div>`;
+
+  // ---------- The three layouts ----------
+  const LAYOUTS = {
+    a: ['Ceramic', 'Today’s layout in the new materials. The TV is still the power switch; a gel tick marks the pick.', `
+      <header><div><h2>Stable Captions</h2><span class="status" data-status></span></div>
+        <button class="tv" role="switch" data-toggle="enabled" aria-label="Stable Captions"><svg viewBox="0 0 42 38" aria-hidden="true">
+          <defs><linearGradient id="tvg" x2="0" y2="1"><stop style="stop-color:var(--gel-hi)"/><stop offset=".5" style="stop-color:var(--gel-mid)"/><stop offset="1" style="stop-color:var(--gel-glow)"/></linearGradient></defs>
+          <path class="ln" d="M21 10 13.500 2.500M21 10l7-6.500M10 34.200 8.500 37M32 34.200l1.500 2.800"/><rect class="body" x="2" y="10" width="38" height="24" rx="7"/>
+          <rect class="tube" x="5.500" y="13.500" width="25" height="17" rx="4.500"/><rect class="lit" x="5.500" y="13.500" width="25" height="17" rx="4.500" fill="url(#tvg)"/>
+          <rect class="word" x="9" y="24" width="9" height="2.600" rx="1.300"/><rect class="word" x="19.500" y="24" width="7" height="2.600" rx="1.300"/>
+          <circle class="knob" cx="35.200" cy="18" r="2"/><path class="ln" d="M33.600 24.500h3.200M33.600 27.500h3.200"/></svg></button></header>
+      <div class="card banner" data-access><span>Needs site access</span>${grant}</div>
+      <section class="styles" data-needs-on aria-label="Caption style">${S.STYLES.map((s) => `<button class="card style" data-style="${s}"><span class="scene" data-scene="${s}">${cap(s)}</span><span class="n">${S.STYLE_LABELS[s]}</span><small>${s === 'boring' ? 'accessible' : S.STYLE_TAGS[s]}</small><i class="tick"><svg viewBox="0 0 12 12"><path d="m2.500 6.500 2.500 2.500 4.500-6"/></svg></i></button>`).join('')}</section>
+      <section class="card" data-needs-on>
+        <div class="row"><div class="txt"><b class="nm">Text size ${k('−', '+')}</b><small data-size-label></small></div><div class="right"><button class="key" data-step="-1" aria-label="Smaller text">−</button><span class="bars" data-bars></span><button class="key" data-step="1" aria-label="Larger text">+</button></div></div>
+        <div class="row stack"><b class="nm"><span data-window-title></span> ${k('W')}</b><div class="seg" data-seg="window" data-levels="text" role="group"></div></div>
+        <div class="row"><div class="txt"><b class="nm">Highlight words ${k('H')}</b><small data-hint="highlight"></small></div><div class="right">${swatches}${sw('highlight', 'Highlight words')}</div></div>
+        <div class="row"><div class="txt"><b class="nm">Clean verbatim ${k('⇧C')}</b><small>Hide fillers, [sound tags], &gt;&gt;</small></div>${sw('clean', 'Clean verbatim')}</div>
+        <div class="row"><div class="txt"><b>Translation tray</b><small data-hint="dualTray"></small></div>${sw('dualTray', 'Translation tray')}</div>
+      </section>
+      <footer><span data-needs-on>${k('C')} on/off</span><span data-needs-on>${k('⌥C')} style</span><span data-needs-on>${k('⇧L')} language</span><span data-needs-on>${k('⇧K', '⇧J')} move</span>${festive}</footer>`],
+    b: ['Screen', 'One large preview is the TV. It shows the real size, panel and highlight, and folds to a line when you switch off.', `
+      <header><h2>Stable Captions</h2><button class="power" role="switch" data-toggle="enabled" aria-label="Stable Captions"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v5.500M4.300 4.300a5.200 5.200 0 1 0 7.400 0"/></svg></button></header>
+      <div class="tube"><div class="scene" data-scene="current"></div><div class="ask" data-access>${grant}</div><div class="capsule"><i class="orb"></i><span data-status></span></div></div>
+      <div data-needs-on>${styleSeg}</div>
+      <section class="swap" data-needs-on>
+        <div class="card" data-panel="settings">
+          <div class="row"><b>Text size</b><div class="right">${size}</div></div>
+          <div class="row"><div class="txt"><b data-window-title></b><small data-window-label></small></div><div class="lenses" data-levels="lens" role="group"></div></div>
+          <div class="row"><b>Highlight words</b><div class="right">${swatches}${sw('highlight', 'Highlight words')}</div></div>
+          <div class="row"><b>Clean verbatim</b><div class="right">${sw('clean', 'Clean verbatim')}</div></div>
+          <div class="row"><div class="txt"><b>Translation tray</b><small data-hint="dualTray"></small></div>${sw('dualTray', 'Translation tray')}</div>
+        </div>
+        <div class="card keys" data-panel="keys">${[['Captions on/off', 'C'], ['Switch style', '⌥C'], ['Text size', '−', '+'], ['Panel', 'W'], ['Highlight words', 'H'], ['Clean verbatim', '⇧C'], ['Language, hold to peek', '⇧L'], ['Move up, down', '⇧K', '⇧J']].map(([n, ...keys]) => `<div><span>${n}</span>${k(...keys)}</div>`).join('')}</div>
+      </section>
+      <footer><button class="link" data-keys></button>${festive}</footer>`],
+    c: ['Control Center', 'The most like macOS, and the shortest. Glass tiles with round gel icons; the whole tile is the button.', `
+      <div class="tile banner" data-access><span>Needs site access</span>${grant}</div>
+      <div class="duo"><div class="tile now" data-needs-on><div class="scene" data-scene="current"></div>${styleSeg}</div>
+        <div class="col">${tile('enabled', 'Captions', ICONS.tv)}<div data-needs-on style="display:grid">${tile('highlight', 'Highlight', ICONS.mark, swatches)}</div></div></div>
+      <div class="tile slide" data-needs-on><div><b>Text size &nbsp;<kbd>− +</kbd></b><span data-size-label></span></div><div><i class="end" style="font-size:10px;font-style:normal">A</i>${size}<i class="end" style="font-size:16px;font-style:normal">A</i></div></div>
+      <div class="tile slide" data-needs-on><div><b><span class="t" data-window-title></span> &nbsp;<kbd>W</kbd></b><span data-window-label></span></div><div><i class="end"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.500" fill="none" stroke="currentColor" stroke-width="1.500"/></svg></i><input class="range" type="range" min="0" step="1" data-window-range aria-label="Background"><i class="end"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.200" fill="currentColor"/></svg></i></div></div>
+      <div class="duo" data-needs-on>${tile('clean', 'Clean', ICONS.clean)}${tile('dualTray', 'Translation', ICONS.tray)}</div>
+      <div class="tile short"><span data-needs-on>${k('C')} on/off</span><span data-needs-on>${k('⌥C')} style</span><span data-needs-on>${k('⇧L')} language</span><span data-needs-on>${k('⇧K', '⇧J')} move</span>${festive}</div>`],
+  };
+  const stage = document.getElementById('stage');
+  stage.innerHTML = Object.entries(LAYOUTS).map(([id, [name, note, html]]) =>
+    `<figure><figcaption><output data-height="${id}"></output><b>${id.toUpperCase()}. ${name}</b><p>${note}</p></figcaption><section class="popup ${id}" aria-label="${name}">${html}</section></figure>`).join('')
+    + '<figure id="shipped" hidden><figcaption><b>Shipped</b><p>The popup as it is today, for comparison. It keeps its own state.</p></figcaption></figure>';
+
+  const all = (sel, el = document) => [...el.querySelectorAll(sel)];
+  for (const el of all('[data-knob]')) {
+    const name = el.dataset.knob;
+    const entries = Object.entries(KNOBS[name]);
+    el.style.setProperty('--n', entries.length);
+    el.innerHTML = entries.map(([v, l]) => name === 'accent'
+      ? `<button class="dot" role="radio" data-set="${name}:${v}" style="--c:${l[0]}" aria-label="${l[1]}" title="${l[1]}"></button>`
+      : `<button data-set="${name}:${v}">${l}</button>`).join('');
+  }
+  all('[data-bars]').forEach((el) => { el.innerHTML = S.SIZES.map((_, i) => `<i style="height:${4 + i * 2}px"></i>`).join(''); });
+
+  // ---------- Render ----------
+  const win = () => {
+    const { key, label } = S.WINDOWS[state.style];
+    return { key, label, levels: S.windowLevels(state.style, knobs.lens) };
+  };
+  const checked = (els, on) => els.forEach((el) => el.setAttribute('aria-checked', String(on(el))));
+  let levelsFor = '';
+  function render() {
+    const w = win();
+    if (!knobs.lens && state.frostedWindow === 'lens') state.frostedWindow = 'clear'; // Without the lens it shows as Clear, whichever style is picked
+    const level = state[w.key], levelIndex = w.levels.indexOf(level), sizeIndex = S.SIZES.indexOf(state.size);
+    const highlightKey = S.highlightSetting(state.style);
+    const isFestive = knobs.season && state.festive;
+
+    Object.assign(root.dataset, { page: knobs.page, font: knobs.font, accent: knobs.accent, mode: knobs.mode, enabled: state.enabled, festive: isFestive, lens: state.frostedWindow === 'lens' });
+    const [frost, blur] = FROST[state.frostedWindow] ?? FROST.clear;
+    const vars = { '--frost': frost, '--blur': `${blur}px`, '--short': alphaOf(state.tiktokWindow), '--boring': alphaOf(state.boringWindow), '--mark': `var(--${state.tiktokColor})`, '--stage-fs': `${(S.SIZE_VALUES[state.size] * 173 * 2.6).toFixed(1)}px` };
+    for (const [n, v] of Object.entries(vars)) root.style.setProperty(n, v);
+
+    // Level pickers, rebuilt only when the style (or the lens) changes what they offer.
+    if (levelsFor !== w.levels.join() + state.style) {
+      levelsFor = w.levels.join() + state.style;
+      for (const el of all('[data-levels]')) {
+        el.style.setProperty('--n', w.levels.length);
+        el.innerHTML = w.levels.map((l) => el.dataset.levels === 'text'
+          ? `<button data-window="${l}">${S.windowShortLabel(l)}</button>`
+          : `<button data-window="${l}" style="--a:${alphaOf(l)}" aria-label="${S.windowLabel(l)}" title="${S.windowLabel(l)}"></button>`).join('');
+      }
+    }
+    all('[data-seg="window"]').forEach((el) => el.style.setProperty('--i', levelIndex));
+    all('[data-seg="style"]').forEach((el) => el.style.setProperty('--i', S.STYLES.indexOf(state.style)));
+    all('[data-window]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.window === level)));
+    all('button[data-style]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.style === state.style)));
+    all('[data-window-title]').forEach((el) => { el.textContent = w.label; });
+    all('[data-window-label]').forEach((el) => { el.textContent = S.windowLabel(level); });
+    all('[data-window-range]').forEach((el) => { el.max = w.levels.length - 1; el.value = levelIndex; el.style.setProperty('--f', levelIndex / (w.levels.length - 1)); el.setAttribute('aria-valuetext', S.windowLabel(level)); });
+    all('[data-size]').forEach((el) => { el.value = sizeIndex; el.style.setProperty('--f', sizeIndex / 6); el.setAttribute('aria-valuetext', S.SIZE_LABELS[state.size]); });
+    all('[data-size-label]').forEach((el) => { el.textContent = S.SIZE_LABELS[state.size]; });
+    all('[data-bars] i').forEach((el, i) => el.classList.toggle('lit', i % 7 <= sizeIndex));
+
+    for (const el of all('[data-scene]')) {
+      const style = el.dataset.scene === 'current' ? state.style : el.dataset.scene;
+      if (el.dataset.scene === 'current' && el.dataset.shown !== style) { el.innerHTML = cap(style); el.dataset.shown = style; }
+      el.classList.toggle('plain', !state[S.highlightSetting(style)]);
+    }
+    const showSwatches = state.style === 'tiktok' && state[highlightKey];
+    all('[data-swatches]').forEach((el) => { el.hidden = !showSwatches; });
+    all('[data-tile="highlight"]').forEach((el) => el.classList.toggle('has-dots', showSwatches));
+    checked(all('[data-color]'), (el) => el.dataset.color === state.tiktokColor);
+    checked(all('[data-toggle]'), (el) => state[el.dataset.toggle === 'highlight' ? highlightKey : el.dataset.toggle]);
+
+    const status = state.enabled ? STATUS[knobs.page] : 'switched off';
+    all('[data-status]').forEach((el) => { el.textContent = status; });
+    const hints = { enabled: status, highlight: state[highlightKey] ? 'Spoken word' : 'Off', clean: state.clean ? 'No fillers' : 'Every word', dualTray: state.dualTray ? 'On pause' : 'Hold ⇧L' };
+    const long = { highlight: state[highlightKey] ? 'Mark the spoken word' : 'Show each caption plainly', dualTray: state.dualTray ? 'Pause shows the other language' : 'Hold ⇧L to peek translation' };
+    all('[data-hint]').forEach((el) => { const key = el.dataset.hint; el.textContent = el.closest('.c') ? hints[key] : long[key]; });
+    all('[data-access]').forEach((el) => { el.hidden = !(state.enabled && knobs.page === 'access'); });
+    all('[data-season]').forEach((el) => { el.hidden = !knobs.season; });
+    all('[data-needs-on]').forEach((el) => { el.inert = !state.enabled; });
+    all('[data-panel]').forEach((el) => { el.inert = (el.dataset.panel === 'keys') !== knobs.keys; });
+    all('[data-keys]').forEach((el) => { el.textContent = knobs.keys ? 'Back to settings' : 'Keyboard shortcuts'; });
+
+    for (const el of all('[data-knob]')) el.style.setProperty('--i', Object.keys(KNOBS[el.dataset.knob]).indexOf(knobs[el.dataset.knob]));
+    for (const el of all('[data-set]')) { const [n, v] = el.dataset.set.split(':'); el.setAttribute(n === 'accent' ? 'aria-checked' : 'aria-pressed', String(knobs[n] === v)); }
+    checked(all('[data-flag]'), (el) => knobs[el.dataset.flag]);
+    const shipped = document.getElementById('shipped');
+    shipped.hidden = !knobs.shipped;
+    if (knobs.shipped && !shipped.querySelector('iframe')) shipped.insertAdjacentHTML('beforeend', '<iframe src="popup-preview.html" title="Shipped popup"></iframe>');
+  }
+
+  // ---------- Input ----------
+  const set = (patch) => { Object.assign(state, patch); render(); };
+  const step = (d) => set({ size: S.SIZES[Math.min(6, Math.max(0, S.SIZES.indexOf(state.size) + d))] });
+  const toggle = (key) => { const real = key === 'highlight' ? S.highlightSetting(state.style) : key; set({ [real]: !state[real] }); };
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const d = b.dataset;
+    if (d.toggle) toggle(d.toggle);
+    else if (d.style) set({ style: d.style });
+    else if (d.window) set({ [win().key]: d.window });
+    else if (d.color) set({ tiktokColor: d.color });
+    else if (d.step) step(Number(d.step));
+    else if (d.set) { const [n, v] = d.set.split(':'); knobs[n] = v; render(); }
+    else if (d.flag) { knobs[d.flag] = !knobs[d.flag]; if (d.flag === 'lens' && knobs.lens) Object.assign(state, { style: 'frosted', frostedWindow: 'lens' }); render(); }
+    else if ('grant' in d) { knobs.page = 'standby'; render(); }
+    else if ('keys' in d) { knobs.keys = !knobs.keys; render(); }
+  });
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.id === 'depth') { root.style.setProperty('--k', t.value); t.style.setProperty('--f', t.value / 1.6); }
+    else if ('size' in t.dataset) set({ size: S.SIZES[t.value] });
+    else if ('windowRange' in t.dataset) { const w = win(); set({ [w.key]: w.levels[t.value] }); }
+  });
+  document.addEventListener('keydown', (e) => { // the popup's own shortcuts
+    if (e.ctrlKey || e.metaKey || e.repeat || !state.enabled) return;
+    if (e.altKey) { if (e.code === 'KeyC') { e.preventDefault(); set({ style: S.STYLES[(S.STYLES.indexOf(state.style) + 1) % 3] }); } }
+    else if (e.key === '=' || e.key === '+') step(1);
+    else if (e.key === '-') step(-1);
+    else if (e.key === 'h') toggle('highlight');
+    else if (e.key === 'w') { const w = win(); set({ [w.key]: w.levels[(w.levels.indexOf(state[w.key]) + 1) % w.levels.length] }); }
+    else if (e.key === 'C') toggle('clean');
+  });
+
+  // Chrome and Safari cap a toolbar popup at 600px.
+  const heights = new ResizeObserver(() => {
+    for (const out of all('[data-height]')) {
+      const h = Math.ceil(document.querySelector(`.popup.${out.dataset.height}`).getBoundingClientRect().height);
+      out.textContent = `${h} of 600px`;
+      out.classList.toggle('over', h > 600);
+    }
+  });
+  all('.popup').forEach((el) => heights.observe(el));
+  document.getElementById('compare').hidden = !location.protocol.startsWith('http');
+  document.getElementById('depth').style.setProperty('--f', 1 / 1.6);
+  render();
+})();
+</script>
+</body>
+</html>
