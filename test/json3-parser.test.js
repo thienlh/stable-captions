@@ -773,4 +773,57 @@ test('ASR pre-pause shifted tail words anchored 1000 ms before the next utteranc
     overlappingPm.map((w) => `${w.speakerStart ? '>> ' : ''}${w.text}`),
     ['>> At', '5', 'p.m.', '>> At', '5', 'p.m.', 'Then', 'what?']
   );
+
+  // Intervening sound-tag events ([Applause], [Music]) during a long walkout pause
+  // must not block repairing the shifted final word ("Jimmy" -> "Fallon", gclE4ZFSmnM).
+  const walkout = parser.parseWords({
+    events: [
+      {
+        tStartMs: 6720,
+        dDurationMs: 3000,
+        wWinId: 1,
+        segs: [
+          { utf8: 'very' },
+          { utf8: ' funny', tOffsetMs: 159 },
+          { utf8: ' guy', tOffsetMs: 480 },
+          { utf8: ' Jimmy', tOffsetMs: 679 },
+        ],
+      },
+      { tStartMs: 11230, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      { tStartMs: 11240, dDurationMs: 3140, wWinId: 1, segs: [{ utf8: '[Applause]' }] },
+      { tStartMs: 16240, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      { tStartMs: 16250, dDurationMs: 3829, wWinId: 1, segs: [{ utf8: '[Music]' }] },
+      { tStartMs: 16910, dDurationMs: 3169, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      { tStartMs: 16920, dDurationMs: 3159, wWinId: 1, segs: [{ utf8: '[Applause]' }] },
+      { tStartMs: 21070, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] },
+      {
+        tStartMs: 21080,
+        dDurationMs: 5000,
+        wWinId: 1,
+        segs: [
+          { utf8: 'Fallon' },
+          { utf8: ' how', tOffsetMs: 1000 },
+          { utf8: ' old', tOffsetMs: 1160 },
+        ],
+      },
+    ],
+  }, { asr: true });
+  assert.deepEqual(
+    walkout.map((w) => w.text),
+    ['very', 'funny', 'guy', 'Jimmy', 'Fallon', '[Applause]', '[Music]', '[Applause]', 'how', 'old']
+  );
+  const jimmy = walkout.find((w) => w.text === 'Jimmy');
+  const fallon = walkout.find((w) => w.text === 'Fallon');
+  assert.equal(fallon.startMs, jimmy.startMs + 350);
+  assert.equal(jimmy.endMs, fallon.startMs);
+  assert.ok(fallon.endMs < 11240, 'repaired word ends before the applause starts');
+
+  // Stuttered duplicate openings ("this"@0 "this"@1000) stay with the next sentence.
+  const stutter = parser.parseWords({
+    events: [
+      { tStartMs: 1000, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: "that's" }, { utf8: ' right', tOffsetMs: 300 }] },
+      { tStartMs: 3300, dDurationMs: 2000, wWinId: 1, segs: [{ utf8: 'this' }, { utf8: ' this', tOffsetMs: 1000 }, { utf8: ' show', tOffsetMs: 1120 }] },
+    ],
+  }, { asr: true });
+  assert.equal(stutter.find((w) => w.text === 'this').startMs, 3300);
 });
